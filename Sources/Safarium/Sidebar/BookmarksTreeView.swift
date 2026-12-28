@@ -281,7 +281,7 @@ private struct BookmarkNodeView: View {
                 }
                 .padding(.leading, CGFloat(depth) * 14 + 6)
                 .padding(.trailing, 8)
-                .frame(height: SafariMetrics.Sidebar.rowHeight)
+                .frame(height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
                         .fill(isHovered ? SafariColors.capsuleHoverBackground : Color.clear)
@@ -351,7 +351,7 @@ private struct BookmarkNodeView: View {
             }
             .padding(.leading, CGFloat(depth) * 14 + 18)
             .padding(.trailing, 8)
-            .frame(height: 29)
+            .frame(height: 27)
             .background(
                 RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
                     .fill(isHovered ? SafariColors.capsuleHoverBackground : Color.clear)

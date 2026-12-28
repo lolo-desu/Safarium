@@ -551,10 +551,13 @@ public struct SafariRootWindowView: View {
                     mainViewport
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    // Tab Overview Overlay (Shift+Cmd+\) — extends full-bleed behind 52pt toolbar so no scrollbar peeks at y=0..52
+                    // Tab Overview Overlay (Shift+Cmd+\) — native Safari zoom-out/zoom-in spring transition
                     if windowState.isTabOverviewVisible {
                         TabOverviewView(appState: appState, windowState: windowState)
-                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                            .transition(.asymmetric(
+                                insertion: .opacity.combined(with: .scale(scale: 1.05)),
+                                removal: .opacity.combined(with: .scale(scale: 0.96))
+                            ))
                             .zIndex(3.5)
                     }
 
@@ -631,6 +634,7 @@ public struct SafariRootWindowView: View {
         .background(SafariColors.startPageBackground)
         .ignoresSafeArea(.all)
         .animation(SafariAnimation.sidebarToggle, value: windowState.isSidebarVisible)
+        .animation(SafariAnimation.tabOverview, value: windowState.isTabOverviewVisible)
         .animation(SafariAnimation.tabSwitch, value: showSeparateTabBar)
         .animation(SafariAnimation.popover, value: windowState.isFindBarVisible)
         .sheet(item: $windowState.pendingJSDialog) { request in

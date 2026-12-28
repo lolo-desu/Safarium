@@ -10,6 +10,7 @@ public struct SafariSeparateTabBarView: View {
 
     @State private var draggedTabId: UUID?
     @State private var hoveredTabId: UUID?
+    @Namespace private var separateTabNamespace
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -43,7 +44,7 @@ public struct SafariSeparateTabBarView: View {
                     }
                     .onChange(of: windowState.activeTabId) { _, activeId in
                         guard let activeId else { return }
-                        withAnimation(SafariAnimation.tabSwitch) {
+                        withAnimation(SafariAnimation.tabSlide) {
                             proxy.scrollTo(activeId, anchor: .center)
                         }
                     }
@@ -68,6 +69,10 @@ public struct SafariSeparateTabBarView: View {
         .padding(.horizontal, SafariMetrics.TabBar.separateHorizontalInset)
         .padding(.bottom, SafariMetrics.TabBar.separateBottomPadding)
         .frame(height: SafariMetrics.TabBar.separateTotalHeight)
+        .animation(SafariAnimation.tabSlide, value: windowState.activeTabId)
+        .onChange(of: windowState.activeTabId) { _, _ in
+            hoveredTabId = nil
+        }
     }
 
     @ViewBuilder
@@ -81,7 +86,7 @@ public struct SafariSeparateTabBarView: View {
                         && !isActive
                         && prev.id != hoveredTabId
                         && tab.id != hoveredTabId
-                    TabSeparatorDivider(height: 14, isVisible: showDivider)
+                    TabSeparatorDivider(height: SafariMetrics.TabBar.compactDividerHeight, isVisible: showDivider)
                 }
 
                 SafariTabCellView(
@@ -92,6 +97,8 @@ public struct SafariSeparateTabBarView: View {
                     isCompactTrack: false,
                     canClose: tabs.count > 1 || !tab.isStartPage,
                     fixedWidth: tab.isPinned ? SafariMetrics.TabBar.pinnedTabWidth : regularTabWidth,
+                    activeSlideNamespace: separateTabNamespace,
+                    activeSlideID: "separateActiveTabPill",
                     onHoverChanged: { hovering in
                         if hovering {
                             hoveredTabId = tab.id
@@ -119,19 +126,17 @@ public struct SafariSeparateTabBarView: View {
 // MARK: - Compact Tab Strip (36 pt inline track inside 52 pt toolbar; active tab = Address Bar)
 
 public struct SafariCompactTabStripView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
 
     @State private var draggedTabId: UUID?
     @State private var hoveredTabId: UUID?
+    @Namespace private var compactTabNamespace
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
         self.windowState = windowState
-    }
-
-    private var focusAnimation: Animation {
-        .spring(response: 0.24, dampingFraction: 0.88)
     }
 
     public var body: some View {
@@ -149,8 +154,22 @@ public struct SafariCompactTabStripView: View {
             .frame(height: SafariMetrics.Toolbar.addressBarHeight)
         } else {
             GeometryReader { geo in
-                let innerWidth = max(0, geo.size.width - 4)
-                let innerHeight = max(0, geo.size.height - 4)
+                let availableSpan = max(0, geo.size.width)
+                // Graceful centered max track width on wide displays (Photo 4: 2 tabs ~740pt centered, expanding smoothly for 3+)
+                let maxTrackWidth: CGFloat = {
+                    switch tabs.count {
+                    case 2: return SafariMetrics.TabBar.compactTwoTabMaxTrackWidth
+                    case 3: return SafariMetrics.TabBar.compactThreeTabMaxTrackWidth
+                    default: return availableSpan
+                    }
+                }()
+                let trackWidth = min(availableSpan, maxTrackWidth)
+
+                // Concentric flush 0pt edge inset (36pt / r=18pt) matching `SafariAddressBarView.pillHeight` & Photo 4 (zero leaking outer rim!)
+                let edgePad: CGFloat = 0
+                let innerWidth = max(0, trackWidth - edgePad * 2)
+                let innerHeight = SafariMetrics.TabBar.compactActiveHeight
+
                 let activeIsPinned = windowState.activeTab?.isPinned == true
                 let pinnedCount = tabs.filter(\.isPinned).count
                 let inactiveRegularCount = max(0, tabs.count - pinnedCount - (activeIsPinned ? 0 : 1))
@@ -165,84 +184,98 @@ public struct SafariCompactTabStripView: View {
                     + dividerTotal
                 let needsScroll = innerWidth > 0 && requiredWidth > innerWidth
 
-                if needsScroll {
-                    let scrolledAddressWidth: CGFloat = isFocused
-                        ? min(440, max(260, innerWidth * 0.56))
-                        : min(278, max(180, innerWidth * 0.34))
-                    ScrollViewReader { proxy in
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            compactTabRow(
-                                tabs: tabs,
-                                innerHeight: innerHeight,
-                                inactiveRegularWidth: minRegularTabWidth,
-                                activeAddressWidth: scrolledAddressWidth
-                            )
-                            .padding(.horizontal, 2)
-                            .frame(height: geo.size.height)
-                        }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipShape(Capsule())
-                        .onAppear {
-                            if let activeId = windowState.activeTabId {
-                                proxy.scrollTo(activeId, anchor: .center)
+                Group {
+                    if needsScroll {
+                        let scrolledAddressWidth: CGFloat = isFocused
+                            ? min(440, max(260, innerWidth * 0.50))
+                            : min(278, max(180, innerWidth * 0.34))
+                        ScrollViewReader { proxy in
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                compactTabRow(
+                                    tabs: tabs,
+                                    innerHeight: innerHeight,
+                                    inactiveRegularWidth: minRegularTabWidth,
+                                    activeAddressWidth: scrolledAddressWidth
+                                )
+                                .padding(.horizontal, edgePad)
+                                .frame(height: SafariMetrics.TabBar.compactTrackHeight)
+                            }
+                            .frame(width: trackWidth, height: SafariMetrics.TabBar.compactTrackHeight)
+                            .clipShape(Capsule())
+                            .onAppear {
+                                if let activeId = windowState.activeTabId {
+                                    proxy.scrollTo(activeId, anchor: .center)
+                                }
+                            }
+                            .onChange(of: windowState.activeTabId) { _, activeId in
+                                guard let activeId else { return }
+                                withAnimation(SafariAnimation.tabSlide) {
+                                    proxy.scrollTo(activeId, anchor: .center)
+                                }
+                            }
+                            .onChange(of: windowState.isAddressBarFocused) { _, focused in
+                                guard focused, let activeId = windowState.activeTabId else { return }
+                                withAnimation(SafariAnimation.focusExpand) {
+                                    proxy.scrollTo(activeId, anchor: .center)
+                                }
                             }
                         }
-                        .onChange(of: windowState.activeTabId) { _, activeId in
-                            guard let activeId else { return }
-                            withAnimation(SafariAnimation.tabSwitch) {
-                                proxy.scrollTo(activeId, anchor: .center)
+                    } else {
+                        // Exact native macOS 26 Safari Compact width distribution:
+                        // - Unfocused: equal split when equalShare >= ~280pt (2-tab 50/50, 3-tab 33/33/33);
+                        //   for 4+ tabs, active URL pill holds ~278.5pt (31% of track) and inactive tabs split remainder equally (~206.5pt x 3)!
+                        // - Focused: 2-tab matches Photo 4 (~384pt focused + ~354pt inactive); 3+ tabs expand gently so inactive titles stay readable.
+                        let activeWidth: CGFloat = {
+                            guard inactiveRegularCount > 0 else { return usableWidth }
+                            if isFocused {
+                                if tabs.count == 2 {
+                                    return min(404, max(320, usableWidth * 0.52))
+                                }
+                                let expandedTarget = min(460, max(320, usableWidth * 0.46))
+                                let maxSafeExpanded = max(220, usableWidth - CGFloat(inactiveRegularCount) * 84)
+                                return min(expandedTarget, maxSafeExpanded)
+                            } else {
+                                let equalShare = usableWidth / CGFloat(inactiveRegularCount + 1)
+                                let minActivePreferred = min(
+                                    SafariMetrics.TabBar.compactActiveUnfocusedMinWidth,
+                                    max(180, usableWidth * 0.31)
+                                )
+                                return max(equalShare, minActivePreferred)
                             }
-                        }
-                        .onChange(of: windowState.isAddressBarFocused) { _, focused in
-                            guard focused, let activeId = windowState.activeTabId else { return }
-                            withAnimation(focusAnimation) {
-                                proxy.scrollTo(activeId, anchor: .center)
-                            }
-                        }
-                    }
-                } else {
-                    // Exact native macOS 26 Safari Compact width distribution (measured from active/04 & 3-tab 04):
-                    // - Unfocused: equal split when equalShare >= ~278.5pt (2-tab 50/50, 3-tab 33/33/33);
-                    //   for 4+ tabs, active URL pill holds ~278.5pt (31% of track) and inactive tabs split remainder equally (206.5pt x 3)!
-                    // - Focused: active URL pill smoothly expands horizontally while inactive tabs gently compress.
-                    let activeWidth: CGFloat = {
-                        guard inactiveRegularCount > 0 else { return usableWidth }
-                        if isFocused {
-                            let expandedTarget = min(520, max(340, usableWidth * 0.54))
-                            let maxSafeExpanded = max(220, usableWidth - CGFloat(inactiveRegularCount) * 72)
-                            return min(expandedTarget, maxSafeExpanded)
-                        } else {
-                            let equalShare = usableWidth / CGFloat(inactiveRegularCount + 1)
-                            let minActivePreferred = min(
-                                SafariMetrics.TabBar.compactActiveUnfocusedMinWidth,
-                                max(180, usableWidth * 0.31)
-                            )
-                            return max(equalShare, minActivePreferred)
-                        }
-                    }()
-                    let inactiveWidth: CGFloat = inactiveRegularCount > 0
-                        ? max(0, (usableWidth - activeWidth) / CGFloat(inactiveRegularCount))
-                        : 0
+                        }()
+                        let inactiveWidth: CGFloat = inactiveRegularCount > 0
+                            ? max(0, (usableWidth - activeWidth) / CGFloat(inactiveRegularCount))
+                            : 0
 
-                    compactTabRow(
-                        tabs: tabs,
-                        innerHeight: innerHeight,
-                        inactiveRegularWidth: inactiveWidth,
-                        activeAddressWidth: activeWidth
-                    )
-                    .frame(width: innerWidth, height: innerHeight)
-                    .frame(width: geo.size.width, height: geo.size.height)
+                        compactTabRow(
+                            tabs: tabs,
+                            innerHeight: innerHeight,
+                            inactiveRegularWidth: inactiveWidth,
+                            activeAddressWidth: activeWidth
+                        )
+                        .frame(width: innerWidth, height: innerHeight)
+                        .frame(width: trackWidth, height: SafariMetrics.TabBar.compactTrackHeight)
+                    }
                 }
+                .safariGlass(
+                    .capsuleTrack,
+                    in: Capsule(),
+                    tint: windowState.isPrivate ? SafariColors.privateModeChromeTint : nil,
+                    interactive: false
+                )
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
+                    radius: 8,
+                    x: 0,
+                    y: 2
+                )
+                .frame(width: availableSpan, height: SafariMetrics.TabBar.compactTrackHeight, alignment: .center)
             }
             .frame(minWidth: 160, maxWidth: .infinity)
             .frame(height: SafariMetrics.TabBar.compactTrackHeight)
-            .safariGlass(
-                .capsuleTrack,
-                in: Capsule(),
-                tint: windowState.isPrivate ? SafariColors.privateModeChromeTint : nil,
-                interactive: false
-            )
-            .animation(focusAnimation, value: isFocused)
+            .animation(SafariAnimation.focusExpand, value: isFocused)
+            .animation(SafariAnimation.tabSlide, value: windowState.activeTabId)
+            .animation(SafariAnimation.tabSlide, value: tabs.count)
             .onChange(of: windowState.activeTabId) { _, _ in
                 hoveredTabId = nil
             }
@@ -270,7 +303,7 @@ public struct SafariCompactTabStripView: View {
                         && !isActive
                         && prev?.id != hoveredTabId
                         && tab.id != hoveredTabId
-                    TabSeparatorDivider(height: 16, isVisible: showDivider)
+                    TabSeparatorDivider(height: SafariMetrics.TabBar.compactDividerHeight, isVisible: showDivider)
                 }
 
                 if isActive && !tab.isPinned {
@@ -284,6 +317,8 @@ public struct SafariCompactTabStripView: View {
                         }
                     )
                     .frame(width: max(140, activeAddressWidth), height: innerHeight)
+                    .matchedGeometryEffect(id: "compactActiveTabPill", in: compactTabNamespace)
+                    .zIndex(2)
                     .id(tab.id)
                     .contextMenu {
                         tabContextMenu(for: tab)
@@ -303,6 +338,8 @@ public struct SafariCompactTabStripView: View {
                         isCompactTrack: true,
                         canClose: true,
                         fixedWidth: tab.isPinned ? SafariMetrics.TabBar.pinnedTabWidth : inactiveRegularWidth,
+                        activeSlideNamespace: compactTabNamespace,
+                        activeSlideID: "compactActiveTabPill",
                         onHoverChanged: { hovering in
                             if hovering {
                                 hoveredTabId = tab.id
@@ -355,7 +392,7 @@ private struct TabSeparatorDivider: View {
     var body: some View {
         let isActiveWindow = controlActiveState != .inactive
         Rectangle()
-            .fill(Color.primary.opacity(isVisible ? (isActiveWindow ? 0.14 : 0.08) : 0.0))
+            .fill(Color.primary.opacity(isVisible ? (isActiveWindow ? SafariMetrics.TabBar.compactDividerOpacity : 0.07) : 0.0))
             .frame(width: 1, height: height)
             .allowsHitTesting(false)
     }
@@ -373,6 +410,8 @@ private struct SafariTabCellView: View {
     let isCompactTrack: Bool
     let canClose: Bool
     var fixedWidth: CGFloat? = nil
+    var activeSlideNamespace: Namespace.ID? = nil
+    var activeSlideID: String = "activeTabPill"
     var onHoverChanged: (Bool) -> Void = { _ in }
 
     @State private var isHovering: Bool = false
@@ -385,7 +424,7 @@ private struct SafariTabCellView: View {
                 if windowState.isAddressBarFocused {
                     appState.dismissAddressBarFocus(in: windowState)
                 }
-                withAnimation(SafariAnimation.tabSwitch) {
+                withAnimation(SafariAnimation.tabSlide) {
                     appState.selectTab(tab.id, in: windowState)
                 }
             } label: {
@@ -416,7 +455,9 @@ private struct SafariTabCellView: View {
         .modifier(TabCellSurfaceModifier(
             isActive: isActive,
             isHovering: isHovering,
-            isPrivate: windowState.isPrivate
+            isPrivate: windowState.isPrivate,
+            activeSlideNamespace: activeSlideNamespace,
+            activeSlideID: activeSlideID
         ))
         .contentShape(Capsule())
         .onHover { hovering in
@@ -459,8 +500,14 @@ private struct SafariTabCellView: View {
     }
 
     private var regularLabelContent: some View {
-        // Centered favicon + title matching native Safari 26 (active/04, active/05, active/05b)
-        HStack(spacing: 6) {
+        // Tight resting padding (8pt) prevents 1-char truncation (`哔...`) when 4-5 tabs are open (Photo 3 vs Photo 4)
+        let leadingPad: CGFloat = (isHovering && canClose)
+            ? 24
+            : SafariMetrics.TabBar.compactTabHorizontalPadding
+        let trailingPad: CGFloat = (tab.isAudioPlaying || tab.isMuted || tab.isLoading)
+            ? 22
+            : SafariMetrics.TabBar.compactTabHorizontalPadding
+        return HStack(spacing: 5) {
             if appState.settingsStore.settings.showWebsiteIconsInTabs {
                 tabFavicon
                     .opacity(isActiveWindow ? 1.0 : 0.55)
@@ -471,7 +518,8 @@ private struct SafariTabCellView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
-        .padding(.horizontal, 24)
+        .padding(.leading, leadingPad)
+        .padding(.trailing, trailingPad)
     }
 
     private var tabTitleInk: Color {
@@ -586,22 +634,21 @@ private struct SafariTabCellView: View {
     }
 }
 
-/// Pure native macOS 26 Liquid Glass active tab pill (no fake hand-drawn fills/borders/shadows).
+/// Pure native macOS 26 Liquid Glass active tab pill with optional `matchedGeometryEffect` slide animation.
 private struct TabCellSurfaceModifier: ViewModifier {
     let isActive: Bool
     let isHovering: Bool
     let isPrivate: Bool
+    var activeSlideNamespace: Namespace.ID? = nil
+    var activeSlideID: String = "activeTabPill"
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if isActive {
             content
-                .safariGlass(
-                    .activeCapsule,
-                    in: Capsule(),
-                    tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
-                    interactive: true
-                )
+                .background {
+                    activeGlassPill
+                }
         } else if isHovering {
             content
                 .background {
@@ -610,6 +657,28 @@ private struct TabCellSurfaceModifier: ViewModifier {
                 }
         } else {
             content
+        }
+    }
+
+    @ViewBuilder
+    private var activeGlassPill: some View {
+        if let ns = activeSlideNamespace {
+            Color.clear
+                .safariGlass(
+                    .activeCapsule,
+                    in: Capsule(),
+                    tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
+                    interactive: true
+                )
+                .matchedGeometryEffect(id: activeSlideID, in: ns)
+        } else {
+            Color.clear
+                .safariGlass(
+                    .activeCapsule,
+                    in: Capsule(),
+                    tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
+                    interactive: true
+                )
         }
     }
 }

@@ -510,6 +510,7 @@ public protocol BrowserEngineProtocol: AnyObject {
     func loadedExtensions() -> [BrowserExtensionInfo]
     func clearBrowsingData(cache: Bool, cookies: Bool, completion: (@MainActor @Sendable () -> Void)?)
     func fetchURL(_ urlString: String, completion: @escaping @MainActor @Sendable (Data?) -> Void)
+    func captureSnapshot(_ tab: BrowserTabHandle, completion: @escaping @MainActor @Sendable (NSImage?) -> Void)
 }
 
 public extension BrowserEngineProtocol {
@@ -526,6 +527,10 @@ public extension BrowserEngineProtocol {
     }
 
     func fetchURL(_ urlString: String, completion: @escaping @MainActor @Sendable (Data?) -> Void) {
+        completion(nil)
+    }
+
+    func captureSnapshot(_ tab: BrowserTabHandle, completion: @escaping @MainActor @Sendable (NSImage?) -> Void) {
         completion(nil)
     }
 }

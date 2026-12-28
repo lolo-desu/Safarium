@@ -229,6 +229,11 @@ typedef NS_ENUM(NSInteger, CEFBridgeColorScheme) {
 - (void)fetchURL:(NSString *)urlString
       completion:(void (^)(NSData * _Nullable data, NSInteger statusCode))completion;
 
+/// Capture a GPU-composited screenshot thumbnail of a tab via Chrome DevTools Protocol
+/// (`Page.captureScreenshot`), working cleanly even for Video/WebGL/Metal content.
+- (void)captureSnapshotForTabWithId:(NSString *)tabId
+                         completion:(void (^)(NSImage * _Nullable image))completion;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -95,7 +95,7 @@ All values below were measured directly from live Safari 26 Accessibility frames
 | **Separate Tab Bar** | `w = 460–540 pt` (measured `513.0 pt` @1250w), `h = 36.0 pt`, `r = 18.0 pt` | Centered between left controls and right capsule. Left: Page Settings/Site Info (`28 pt`). Center: domain (`apple.com`). Right: Reload/Stop (`28 pt`). |
 | **Compact Tab Bar (1 tab)** | `w = 280–320 pt` (measured `309.0 pt` @1280w), `h = 36.0 pt`, `r = 18.0 pt` | Centered floating capsule. Left: `magnifyingglass` (Start Page) or favicon (webpage). |
 | **Compact Tab Bar (N tabs)** | Active tab acts as URL capsule (`h = 36.0 pt`, `r = 18.0 pt`) inside shared track | Elevated bright white/glass pill inside the shared `h = 36.0 pt` recessed track |
-| **Focus Ring** | `2.5–3.0 pt` soft `#007AFF` (`Color.accentColor`) outer stroke | Matches native Tahoe blue focus ring around capsule; fades/scales smoothly with **0.0 pt vertical shift** (`y = 8..44 pt`, `cy = 26.0 pt` locked!) |
+| **Focus Ring** | `3.0 pt` vivid Tahoe blue (`SafariColors.focusRing`: `#5396F7` Light / `#3C99FF` Dark, cursor `#0091FF`) — NEVER desaturated gray-blue `#9DB3CE` | Concentrically flush with the `36 pt` (`r = 18 pt`) Compact capsule (0 pt dirty outer rim); fades smoothly (`SafariAnimation.focusRing`) with **0.0 pt vertical shift** (`y = 8..44 pt`, `cy = 26.0 pt` locked!) |
 | **Inline Search Suffix (Focused)** | `— 搜索“<Engine>”` in `13–14 pt Regular` `secondaryLabelColor` immediately after insertion cursor | Appears while typing a non-URL search query inside focused URL capsule |
 | **Suggestions Floating Glass Card** | Anchored **`6–8 pt`** directly below URL capsule in window-level overlay (never inside toolbar `VStack`); centered on URL capsule, wider than capsule (`~560–640 pt`, expanding `~60–75 pt` left/right); **`r = 20 pt`** pure native `.glassEffect(.regular)` card | Section header `12 pt Semibold` secondary (`谷歌建议` / `书签和历史记录` / `最佳匹配`). Row height `40 pt` (single-line) / `46 pt` (two-line with subtitle), horizontal inset `10 pt`, `r = 10 pt` `#007AFF` selected highlight with white text + `white@78%` subtitle. Leading `26×26 pt` (`r = 6 pt`) icon badge (`clock` / `magnifyingglass` / favicon; `black@6%` unselected, `white@18%` selected). Typed prefix `14 pt Medium` primary, autocompleted suffix `14 pt Regular` secondary. |
 | **Inline Loading Progress Bar** | `height = 2.5 pt`, `#007AFF` | Clipped to bottom inner edge of active URL capsule (`Capsule()` clip mask), animates `0.0 → 1.0` smoothly then fades out |
@@ -118,8 +118,8 @@ All values below were measured directly from live Safari 26 Accessibility frames
 | Width | **`242.0 pt`** (default; resizable `200–340 pt`) | `x = 7.0`, `y = 7.0`, `h = windowHeight - 14.0` |
 | Corner radius | **`18.0 pt`** | Smooth continuous corners with `.regular` Liquid Glass + subtle 0.5pt border + ambient shadow |
 | Sidebar header (`y = 0..52`) | Traffic lights on left (`x = 18, 41, 64`) + `NewTabGroupButton` (`plus.square.on.square`, `34×30`) & `SidebarButton` (`sidebar.left`, `35.5×30`) on right (`x = 177.5, 209.5`, `y = 11`) | When sidebar opens, `SidebarButton` moves inside sidebar's top-right! |
-| List row height | **`32.0 pt`** | Width `240 pt`, inner pill corner radius `8.0 pt`, horizontal padding `8 pt` |
-| Section header height | **`19.0 pt`** | Top spacing `13.0 pt`, `11 pt Semibold` secondary label |
+| List row height | **`28.0 pt`** (tightened to Photo 2 density) | Width `240 pt`, inner pill corner radius `8.0 pt`, horizontal padding `8 pt`, `13 pt Regular` label, `14 pt` icon; header count without space (`4个标签页`); active child tab uses clean regular text + hover-only lightweight `×` |
+| Section header height | **`18.0 pt`** | Top spacing `10.0 pt`, `11 pt Semibold` secondary label |
 | Selected row style | Translucent highlight pill + `Color.accentColor` icon & text | |
 
 ### 3.6 Start Page & Customization Popover

@@ -308,6 +308,14 @@ public final class CEFEngineAdapter: NSObject, BrowserEngineProtocol {
         }
     }
 
+    public func captureSnapshot(_ tab: BrowserTabHandle, completion: @escaping @MainActor @Sendable (NSImage?) -> Void) {
+        bridge.captureSnapshotForTab(withId: tab.id.uuidString) { image in
+            Task { @MainActor in
+                completion(image)
+            }
+        }
+    }
+
     // MARK: - Mapping Helpers
 
     private static func mapColorScheme(_ scheme: BrowserColorScheme) -> CEFBridgeColorScheme {

@@ -137,6 +137,7 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
     // Runtime Collections
     @Published public var downloads: [DownloadItem] = []
     @Published public var faviconImages: [String: NSImage] = [:]
+    @Published public var tabThumbnails: [UUID: NSImage] = [:]
     @Published public var engineCapabilities: BrowserEngineCapabilities = BrowserEngineCapabilities()
     @Published public var windows: [BrowserWindowState] = []
     @Published public var activeWindowId: UUID?
@@ -306,12 +307,15 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         guard let targetWindow = window ?? primaryWindow else { return }
         guard let idx = targetWindow.tabs.firstIndex(where: { $0.id == tabId }) else { return }
 
-        // Hide previous engine tab
+        // Hide previous engine tab (capturing thumbnail first for Tab Overview)
         if let prevId = targetWindow.activeTabId,
            prevId != tabId,
            let prevTab = targetWindow.tabs.first(where: { $0.id == prevId }),
            let prevHandle = prevTab.engineHandle
         {
+            if !prevTab.isStartPage {
+                captureThumbnail(for: prevId, in: targetWindow)
+            }
             engine.hideTab(prevHandle)
         }
 
@@ -412,6 +416,7 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
             handleToLocation.removeValue(forKey: handle)
             engine.destroyTab(handle)
         }
+        tabThumbnails.removeValue(forKey: tabId)
 
         let sameGroupBefore = targetWindow.visibleTabs
         let groupPos = sameGroupBefore.firstIndex(where: { $0.id == tabId }) ?? 0
@@ -1317,6 +1322,112 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         return faviconImages[host] ?? faviconImages[urlString]
     }
 
+    // MARK: - Tab Overview Thumbnails
+
+    public func thumbnail(for tabId: UUID) -> NSImage? {
+        tabThumbnails[tabId]
+    }
+
+    public func setThumbnail(_ image: NSImage?, for tabId: UUID) {
+        if let image {
+            tabThumbnails[tabId] = image
+        } else {
+            tabThumbnails.removeValue(forKey: tabId)
+        }
+    }
+
+    public func captureActiveTabThumbnail(in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow,
+              let activeId = targetWindow.activeTabId
+        else { return }
+        captureThumbnail(for: activeId, in: targetWindow)
+    }
+
+    public func captureThumbnail(for tabId: UUID, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow,
+              let tab = targetWindow.tabs.first(where: { $0.id == tabId }),
+              !tab.isStartPage,
+              let handle = tab.engineHandle
+        else { return }
+
+        // Primary path: GPU-composited CDP Page.captureScreenshot (works for Metal/Video/WebGL with zero TCC)
+        engine.captureSnapshot(handle) { [weak self] image in
+            guard let self, let image else { return }
+            let scaled = Self.downscaleThumbnail(image, maxWidth: 546, maxHeight: 360)
+            if Self.imageHasNonTrivialContent(scaled) {
+                self.tabThumbnails[tabId] = scaled
+            }
+        }
+
+        // Fast synchronous fallback if host view already has cached AppKit content
+        if tabThumbnails[tabId] == nil,
+           let hostView = engine.view(for: handle),
+           hostView.window != nil
+        {
+            let bounds = hostView.bounds
+            if bounds.width > 40, bounds.height > 40,
+               let rep = hostView.bitmapImageRepForCachingDisplay(in: bounds)
+            {
+                hostView.cacheDisplay(in: bounds, to: rep)
+                let raw = NSImage(size: bounds.size)
+                raw.addRepresentation(rep)
+                let scaled = Self.downscaleThumbnail(raw, maxWidth: 546, maxHeight: 360)
+                if Self.imageHasNonTrivialContent(scaled) {
+                    tabThumbnails[tabId] = scaled
+                }
+            }
+        }
+    }
+
+    private static func downscaleThumbnail(_ image: NSImage, maxWidth: CGFloat, maxHeight: CGFloat) -> NSImage {
+        let srcSize = image.size
+        guard srcSize.width > 1, srcSize.height > 1 else { return image }
+        let scale = min(maxWidth / srcSize.width, maxHeight / srcSize.height, 1.0)
+        let targetSize = NSSize(
+            width: max(64, round(srcSize.width * scale)),
+            height: max(48, round(srcSize.height * scale))
+        )
+        let scaled = NSImage(size: targetSize)
+        scaled.lockFocus()
+        NSGraphicsContext.current?.imageInterpolation = .high
+        image.draw(
+            in: NSRect(origin: .zero, size: targetSize),
+            from: NSRect(origin: .zero, size: srcSize),
+            operation: .copy,
+            fraction: 1.0
+        )
+        scaled.unlockFocus()
+        return scaled
+    }
+
+    private static func imageHasNonTrivialContent(_ image: NSImage) -> Bool {
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff)
+        else { return false }
+        let w = rep.pixelsWide
+        let h = rep.pixelsHigh
+        guard w >= 16, h >= 16 else { return false }
+        var firstColor: NSColor?
+        for gy in 1...4 {
+            for gx in 1...4 {
+                let x = (w * gx) / 5
+                let y = (h * gy) / 5
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if let ref = firstColor {
+                    let diff = abs(c.redComponent - ref.redComponent)
+                        + abs(c.greenComponent - ref.greenComponent)
+                        + abs(c.blueComponent - ref.blueComponent)
+                    if diff > 0.04 {
+                        return true
+                    }
+                } else {
+                    firstColor = c
+                }
+            }
+        }
+        return false
+    }
+
     // MARK: - BrowserEngineDelegate
 
     public func engine(_ engine: any BrowserEngineProtocol, didUpdateNavigationState state: BrowserNavigationState, for tab: BrowserTabHandle) {
@@ -1331,6 +1442,7 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
 
         let previousURL = win.tabs[idx].urlString
         let previousTitle = win.tabs[idx].title
+        let wasLoading = win.tabs[idx].isLoading
 
         if !state.urlString.isEmpty {
             win.tabs[idx].urlString = state.urlString
@@ -1358,6 +1470,16 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
            (!state.isLoading || state.urlString != previousURL || (!state.title.isEmpty && state.title != previousTitle))
         {
             recordHistoryVisit(urlString: state.urlString, title: state.title, faviconURL: state.faviconURL)
+        }
+
+        // Capture a fresh GPU webpage thumbnail once an active tab finishes loading
+        if wasLoading && !state.isLoading && win.activeTabId == loc.tabId && !win.tabs[idx].isStartPage {
+            let capturedTabId = loc.tabId
+            Task { @MainActor [weak self, weak win] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard let self, let win, win.activeTabId == capturedTabId else { return }
+                self.captureThumbnail(for: capturedTabId, in: win)
+            }
         }
     }
 

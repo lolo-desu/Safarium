@@ -22,6 +22,7 @@
 #include "include/cef_command_line.h"
 #include "include/cef_context_menu_handler.h"
 #include "include/cef_cookie.h"
+#include "include/cef_devtools_message_observer.h"
 #include "include/cef_display_handler.h"
 #include "include/cef_download_handler.h"
 #include "include/cef_find_handler.h"
@@ -64,7 +65,11 @@
 
 - (void)sendEvent:(NSEvent *)event {
     CefScopedSendingEvent sendingEventScoper;
-    [super sendEvent:event];
+    @try {
+        [super sendEvent:event];
+    } @catch (NSException *ex) {
+        NSLog(@"[Safarium] Caught NSException in sendEvent: %@ (%@)", ex.name, ex.reason);
+    }
 }
 
 @end
@@ -162,79 +167,90 @@ std::string OverlayScrollbarInjectJS(bool enabled) {
 }
 
 bool ShouldForwardShortcutToApp(const CefKeyEvent &event, NSEvent *nsEvent) {
-    if (!nsEvent) return false;
-    bool cmd = (event.modifiers & EVENTFLAG_COMMAND_DOWN) != 0;
-    bool ctrl = (event.modifiers & EVENTFLAG_CONTROL_DOWN) != 0;
-    bool alt = (event.modifiers & EVENTFLAG_ALT_DOWN) != 0;
-    bool shift = (event.modifiers & EVENTFLAG_SHIFT_DOWN) != 0;
-
-    NSString *chars = [[nsEvent charactersIgnoringModifiers] lowercaseString];
-    unichar ch = chars.length > 0 ? [chars characterAtIndex:0] : 0;
-
-    // Ctrl+Tab / Ctrl+Shift+Tab -> switch tabs
-    if (ctrl && !cmd && (ch == '\t' || event.native_key_code == 48)) {
-        return true;
+    // CRITICAL: Pressing modifier keys alone (Cmd/Shift/Option/Ctrl/CapsLock) delivers
+    // NSEventTypeFlagsChanged. Calling -charactersIgnoringModifiers on non-key events
+    // throws NSInternalInconsistencyException -> SIGILL crash!
+    if (!nsEvent || (nsEvent.type != NSEventTypeKeyDown && nsEvent.type != NSEventTypeKeyUp)) {
+        return false;
     }
 
-    // F12 -> toggle Web Inspector / DevTools
-    if (!cmd && !ctrl && !alt && event.native_key_code == 111) {
-        return true;
-    }
+    @try {
+        bool cmd = (event.modifiers & EVENTFLAG_COMMAND_DOWN) != 0;
+        bool ctrl = (event.modifiers & EVENTFLAG_CONTROL_DOWN) != 0;
+        bool alt = (event.modifiers & EVENTFLAG_ALT_DOWN) != 0;
+        bool shift = (event.modifiers & EVENTFLAG_SHIFT_DOWN) != 0;
 
-    if (!cmd) return false;
+        NSString *chars = [[nsEvent charactersIgnoringModifiers] lowercaseString];
+        unichar ch = chars.length > 0 ? [chars characterAtIndex:0] : 0;
 
-    // Keep text editing shortcuts inside web content!
-    if (!alt && !ctrl && !shift) {
-        if (ch == 'c' || ch == 'v' || ch == 'x' || ch == 'a' || ch == 'z') {
-            return false;
-        }
-    }
-    if (!alt && !ctrl && shift && ch == 'z') {
-        return false;  // Redo inside page
-    }
-
-    // Standard Safari chrome shortcuts
-    switch (ch) {
-        case 't':  // Cmd+T new tab, Cmd+Shift+T reopen closed tab
-        case 'w':  // Cmd+W close tab, Cmd+Shift+W close window
-        case 'l':  // Cmd+L focus address bar, Cmd+Shift+L toggle sidebar
-        case 'r':  // Cmd+R reload
-        case 'f':  // Cmd+F find in page
-        case 'g':  // Cmd+G find next, Cmd+Shift+G find previous
-        case 'y':  // Cmd+Y show history
-        case 'n':  // Cmd+N new window, Cmd+Shift+N private window
-        case ',':  // Cmd+, settings
-        case '[':  // Cmd+[ back, Cmd+Shift+[ prev tab
-        case ']':  // Cmd+] forward, Cmd+Shift+] next tab
-        case '{':  // Cmd+Shift+[
-        case '}':  // Cmd+Shift+]
-        case '+':  // Zoom in
-        case '=':  // Zoom in
-        case '-':  // Zoom out
-        case '0':  // Reset zoom
-        case '\\': // Shift+Cmd+\ tab overview
-        case 'd':  // Cmd+D add bookmark
-        case 'p':  // Cmd+P print
-        case 'q':  // Cmd+Q quit
-        case 'h':  // Cmd+H hide
-        case 'm':  // Cmd+M minimize
+        // Ctrl+Tab / Ctrl+Shift+Tab -> switch tabs
+        if (ctrl && !cmd && (ch == '\t' || event.native_key_code == 48)) {
             return true;
-        default:
-            break;
-    }
+        }
 
-    // Cmd+1..9 tab switching
-    if (ch >= '1' && ch <= '9' && !alt && !ctrl) {
-        return true;
-    }
+        // F12 -> toggle Web Inspector / DevTools
+        if (!cmd && !ctrl && !alt && event.native_key_code == 111) {
+            return true;
+        }
 
-    // Option+Cmd+I (DevTools), Option+Cmd+U (View Source), Option+Cmd+L (Downloads), Option+Cmd+B (Bookmarks)
-    if (alt && (ch == 'i' || ch == 'u' || ch == 'l' || ch == 'b' ||
-                event.native_key_code == 34 || event.native_key_code == 11)) {
-        return true;
-    }
+        if (!cmd) return false;
 
-    return false;
+        // Keep text editing shortcuts inside web content!
+        if (!alt && !ctrl && !shift) {
+            if (ch == 'c' || ch == 'v' || ch == 'x' || ch == 'a' || ch == 'z') {
+                return false;
+            }
+        }
+        if (!alt && !ctrl && shift && ch == 'z') {
+            return false;  // Redo inside page
+        }
+
+        // Standard Safari chrome shortcuts
+        switch (ch) {
+            case 't':  // Cmd+T new tab, Cmd+Shift+T reopen closed tab
+            case 'w':  // Cmd+W close tab, Cmd+Shift+W close window
+            case 'l':  // Cmd+L focus address bar, Cmd+Shift+L toggle sidebar
+            case 'r':  // Cmd+R reload
+            case 'f':  // Cmd+F find in page
+            case 'g':  // Cmd+G find next, Cmd+Shift+G find previous
+            case 'y':  // Cmd+Y show history
+            case 'n':  // Cmd+N new window, Cmd+Shift+N private window
+            case ',':  // Cmd+, settings
+            case '[':  // Cmd+[ back, Cmd+Shift+[ prev tab
+            case ']':  // Cmd+] forward, Cmd+Shift+] next tab
+            case '{':  // Cmd+Shift+[
+            case '}':  // Cmd+Shift+]
+            case '+':  // Zoom in
+            case '=':  // Zoom in
+            case '-':  // Zoom out
+            case '0':  // Reset zoom
+            case '\\': // Shift+Cmd+\ tab overview
+            case 'd':  // Cmd+D add bookmark
+            case 'p':  // Cmd+P print
+            case 'q':  // Cmd+Q quit
+            case 'h':  // Cmd+H hide
+            case 'm':  // Cmd+M minimize
+                return true;
+            default:
+                break;
+        }
+
+        // Cmd+1..9 tab switching
+        if (ch >= '1' && ch <= '9' && !alt && !ctrl) {
+            return true;
+        }
+
+        // Option+Cmd+I (DevTools), Option+Cmd+U (View Source), Option+Cmd+L (Downloads), Option+Cmd+B (Bookmarks)
+        if (alt && (ch == 'i' || ch == 'u' || ch == 'l' || ch == 'b' ||
+                    event.native_key_code == 34 || event.native_key_code == 11)) {
+            return true;
+        }
+
+        return false;
+    } @catch (NSException *ex) {
+        NSLog(@"[Safarium] Caught NSException in ShouldForwardShortcutToApp: %@", ex);
+        return false;
+    }
 }
 
 NSString *UniqueDownloadPath(NSString *directory, NSString *suggestedName) {
@@ -377,7 +393,11 @@ NSString *UniqueDownloadPath(NSString *directory, NSString *suggestedName) {
         return;
     }
     self.pumping = YES;
-    CefDoMessageLoopWork();
+    @try {
+        CefDoMessageLoopWork();
+    } @catch (NSException *ex) {
+        NSLog(@"[Safarium] Caught NSException in CefDoMessageLoopWork: %@ (%@)", ex.name, ex.reason);
+    }
     self.pumping = NO;
 
     if (self.pendingWork && self.active) {
@@ -624,6 +644,78 @@ class SafariumDevToolsClient : public CefClient, public CefLifeSpanHandler {
  private:
   NSRect target_rect_;
   IMPLEMENT_REFCOUNTING(SafariumDevToolsClient);
+};
+
+class SnapshotDevToolsObserver : public CefDevToolsMessageObserver {
+ public:
+  explicit SnapshotDevToolsObserver(void (^completion)(NSImage * _Nullable))
+      : completion_([completion copy]) {}
+
+  void Attach(int messageId, CefRefPtr<CefRegistration> reg) {
+      expected_id_ = messageId;
+      registration_ = reg;
+      // Safety timeout so callback never hangs if tab closes mid-capture
+      CefRefPtr<SnapshotDevToolsObserver> selfRef(this);
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                     dispatch_get_main_queue(), ^{
+          selfRef->FinishWithImage(nil);
+      });
+  }
+
+  void OnDevToolsMethodResult(CefRefPtr<CefBrowser> browser,
+                              int message_id,
+                              bool success,
+                              const void *result,
+                              size_t result_size) override {
+      CEF_REQUIRE_UI_THREAD();
+      if (message_id != expected_id_) return;
+
+      NSImage *captured = nil;
+      if (success && result && result_size > 0) {
+          @try {
+              NSData *jsonData = [NSData dataWithBytes:result length:result_size];
+              NSDictionary *dict = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
+              NSString *b64 = [dict isKindOfClass:[NSDictionary class]] ? dict[@"data"] : nil;
+              if ([b64 isKindOfClass:[NSString class]] && b64.length > 0) {
+                  NSData *imgData = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
+                  if (imgData.length > 0) {
+                      captured = [[NSImage alloc] initWithData:imgData];
+                  }
+              }
+          } @catch (NSException *ex) {
+              NSLog(@"[Safarium] Snapshot decode exception: %@", ex);
+          }
+      }
+      FinishWithImage(captured);
+  }
+
+  void OnDevToolsAgentDetached(CefRefPtr<CefBrowser> browser) override {
+      CEF_REQUIRE_UI_THREAD();
+      FinishWithImage(nil);
+  }
+
+ private:
+  void FinishWithImage(NSImage * _Nullable image) {
+      if (finished_) return;
+      finished_ = true;
+      auto cb = completion_;
+      completion_ = nil;
+      // Release registration on UI thread
+      CefRefPtr<CefRegistration> reg = registration_;
+      registration_ = nullptr;
+      (void)reg;
+      if (cb) {
+          dispatch_async(dispatch_get_main_queue(), ^{
+              cb(image);
+          });
+      }
+  }
+
+  int expected_id_ = 0;
+  bool finished_ = false;
+  CefRefPtr<CefRegistration> registration_;
+  void (^completion_)(NSImage * _Nullable);
+  IMPLEMENT_REFCOUNTING(SnapshotDevToolsObserver);
 };
 
 }  // namespace
@@ -1369,31 +1461,38 @@ class SafariumCefClient : public CefClient,
       if (event.type != KEYEVENT_RAWKEYDOWN && event.type != KEYEVENT_KEYDOWN) {
           return false;
       }
-      NSEvent *nsEvent = (__bridge NSEvent *)os_event;
-      if (!ShouldForwardShortcutToApp(event, nsEvent)) {
-          return false;
-      }
-      NSMenu *mainMenu = [NSApp mainMenu];
-      if (mainMenu && [mainMenu performKeyEquivalent:nsEvent]) {
-          return true;
-      }
-      NSWindow *keyWin = [NSApp keyWindow];
-      if (keyWin && [keyWin performKeyEquivalent:nsEvent]) {
-          return true;
-      }
-      // Direct F12 toggle for Web Inspector / DevTools when menu doesn't bind F12
-      if (event.native_key_code == 111 &&
-          !(event.modifiers & (EVENTFLAG_COMMAND_DOWN | EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN))) {
-          CEFBridgeEngine *eng = engine_;
-          auto rec = eng ? [eng tabRecordForBrowserId:browser->GetIdentifier()] : nullptr;
-          if (eng && rec && rec->browser) {
-              if (rec->browser->GetHost()->HasDevTools()) {
-                  [eng closeDevToolsForTabWithId:[NSString stringWithUTF8String:rec->tabId.c_str()]];
-              } else {
-                  [eng openDevToolsWindowForRecord:rec inspectX:0 inspectY:0 hasInspectPoint:NO];
-              }
+      @try {
+          NSEvent *nsEvent = (__bridge NSEvent *)os_event;
+          if (!nsEvent || nsEvent.type != NSEventTypeKeyDown) {
+              return false;
+          }
+          if (!ShouldForwardShortcutToApp(event, nsEvent)) {
+              return false;
+          }
+          NSMenu *mainMenu = [NSApp mainMenu];
+          if (mainMenu && [mainMenu performKeyEquivalent:nsEvent]) {
               return true;
           }
+          NSWindow *keyWin = [NSApp keyWindow];
+          if (keyWin && [keyWin performKeyEquivalent:nsEvent]) {
+              return true;
+          }
+          // Direct F12 toggle for Web Inspector / DevTools when menu doesn't bind F12
+          if (event.native_key_code == 111 &&
+              !(event.modifiers & (EVENTFLAG_COMMAND_DOWN | EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN))) {
+              CEFBridgeEngine *eng = engine_;
+              auto rec = (eng && browser) ? [eng tabRecordForBrowserId:browser->GetIdentifier()] : nullptr;
+              if (eng && rec && rec->browser) {
+                  if (rec->browser->GetHost()->HasDevTools()) {
+                      [eng closeDevToolsForTabWithId:[NSString stringWithUTF8String:rec->tabId.c_str()]];
+                  } else {
+                      [eng openDevToolsWindowForRecord:rec inspectX:0 inspectY:0 hasInspectPoint:NO];
+                  }
+                  return true;
+              }
+          }
+      } @catch (NSException *ex) {
+          NSLog(@"[Safarium] Caught NSException in OnPreKeyEvent: %@ (%@)", ex.name, ex.reason);
       }
       return false;
   }
@@ -1956,6 +2055,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)goBackTabWithId:(NSString *)tabId {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it != _tabsById.end() && it->second->browser && it->second->browser->CanGoBack()) {
         it->second->browser->GoBack();
@@ -1963,6 +2063,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)goForwardTabWithId:(NSString *)tabId {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it != _tabsById.end() && it->second->browser && it->second->browser->CanGoForward()) {
         it->second->browser->GoForward();
@@ -1970,6 +2071,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)reloadTabWithId:(NSString *)tabId ignoreCache:(BOOL)ignoreCache {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it != _tabsById.end() && it->second->browser) {
         if (ignoreCache) it->second->browser->ReloadIgnoreCache();
@@ -1978,6 +2080,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)stopLoadingTabWithId:(NSString *)tabId {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it != _tabsById.end() && it->second->browser) {
         it->second->browser->StopLoad();
@@ -1985,6 +2088,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (NSArray<NSDictionary<NSString *, id> *> *)navigationHistoryForTabWithId:(NSString *)tabId {
+    if (!tabId) return @[];
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it == _tabsById.end() || !it->second->browser) return @[];
     CefRefPtr<HistoryEntryCollector> visitor(new HistoryEntryCollector());
@@ -1995,6 +2099,7 @@ class SafariumCefClient : public CefClient,
 // MARK: - Audio & Zoom
 
 - (void)setMuted:(BOOL)muted forTabWithId:(NSString *)tabId {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it == _tabsById.end()) return;
     it->second->isMuted = muted ? true : false;
@@ -2004,6 +2109,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)setZoomFactor:(double)factor forTabWithId:(NSString *)tabId {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it == _tabsById.end()) return;
     double clamped = std::max(0.25, std::min(5.0, factor));
@@ -2015,6 +2121,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)zoomInTabWithId:(NSString *)tabId {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it == _tabsById.end()) return;
     double cur = it->second->zoomFactor;
@@ -2032,6 +2139,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)zoomOutTabWithId:(NSString *)tabId {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it == _tabsById.end()) return;
     double cur = it->second->zoomFactor;
@@ -2050,6 +2158,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)resetZoomTabWithId:(NSString *)tabId {
+    if (!tabId) return;
     [self setZoomFactor:1.0 forTabWithId:tabId];
 }
 
@@ -2060,9 +2169,10 @@ class SafariumCefClient : public CefClient,
                 forward:(BOOL)forward
               matchCase:(BOOL)matchCase
                findNext:(BOOL)findNext {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it == _tabsById.end() || !it->second->browser) return;
-    if (text.length == 0) {
+    if (!text || text.length == 0) {
         it->second->browser->GetHost()->StopFinding(true);
         return;
     }
@@ -2070,6 +2180,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)stopFindingInTabWithId:(NSString *)tabId clearSelection:(BOOL)clearSelection {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it != _tabsById.end() && it->second->browser) {
         it->second->browser->GetHost()->StopFinding(clearSelection);
@@ -2129,6 +2240,7 @@ class SafariumCefClient : public CefClient,
                         inspectX:(NSInteger)x
                         inspectY:(NSInteger)y
                  hasInspectPoint:(BOOL)hasPoint {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it != _tabsById.end()) {
         [self openDevToolsWindowForRecord:it->second inspectX:x inspectY:y hasInspectPoint:hasPoint];
@@ -2136,6 +2248,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)closeDevToolsForTabWithId:(NSString *)tabId {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it == _tabsById.end()) return;
     if (it->second->browser) {
@@ -2148,6 +2261,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)printTabWithId:(NSString *)tabId {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it != _tabsById.end() && it->second->browser) {
         it->second->browser->GetHost()->Print();
@@ -2155,6 +2269,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)viewSourceForTabWithId:(NSString *)tabId {
+    if (!tabId) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it != _tabsById.end() && it->second->browser && it->second->browser->GetMainFrame()) {
         it->second->browser->GetMainFrame()->ViewSource();
@@ -2162,6 +2277,7 @@ class SafariumCefClient : public CefClient,
 }
 
 - (void)executeJavaScript:(NSString *)script inTabWithId:(NSString *)tabId {
+    if (!tabId || !script) return;
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it != _tabsById.end() && it->second->browser && it->second->browser->GetMainFrame()) {
         auto frame = it->second->browser->GetMainFrame();
@@ -2287,6 +2403,38 @@ class SafariumCefClient : public CefClient,
 
     CefRefPtr<SimpleURLRequestClient> client(new SimpleURLRequestClient(completion));
     CefURLRequest::Create(req, client, CefRequestContext::GetGlobalContext());
+}
+
+- (void)captureSnapshotForTabWithId:(NSString *)tabId
+                         completion:(void (^)(NSImage * _Nullable image))completion {
+    if (!completion) return;
+    if (!self.isInitialized || !tabId || tabId.length == 0) {
+        completion(nil);
+        return;
+    }
+
+    auto it = _tabsById.find(std::string([tabId UTF8String]));
+    if (it == _tabsById.end() || !it->second->browser || !it->second->browser->GetHost()) {
+        completion(nil);
+        return;
+    }
+
+    auto host = it->second->browser->GetHost();
+    CefRefPtr<SnapshotDevToolsObserver> observer(new SnapshotDevToolsObserver(completion));
+    CefRefPtr<CefRegistration> reg = host->AddDevToolsMessageObserver(observer.get());
+
+    CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+    params->SetString("format", "jpeg");
+    params->SetInt("quality", 68);
+    params->SetBool("fromSurface", true);
+
+    int msgId = host->ExecuteDevToolsMethod(0, "Page.captureScreenshot", params);
+    if (msgId <= 0) {
+        reg = nullptr;
+        completion(nil);
+        return;
+    }
+    observer->Attach(msgId, reg);
 }
 
 @end

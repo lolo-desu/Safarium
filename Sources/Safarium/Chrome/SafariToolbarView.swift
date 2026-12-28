@@ -345,8 +345,9 @@ public struct SafariToolbarView: View {
         switch segment {
         case .flexibleSpace:
             if settings.tabBarLayout == .compact && windowState.visibleTabs.count > 1 {
+                // Allow flanking spacers to center 2–3 tab Compact tracks gracefully (Fig 4),
+                // while compressing cleanly to 2pt when 4+ tabs request full width.
                 Spacer(minLength: 2)
-                    .frame(maxWidth: 6)
             } else {
                 Spacer(minLength: 6)
             }
@@ -583,6 +584,9 @@ public struct SafariToolbarView: View {
                 isActive: windowState.isTabOverviewVisible,
                 help: "显示标签页概览 (⇧⌘\\)"
             ) {
+                if !windowState.isTabOverviewVisible {
+                    appState.captureActiveTabThumbnail(in: windowState)
+                }
                 withAnimation(SafariAnimation.tabOverview) {
                     windowState.isTabOverviewVisible.toggle()
                 }

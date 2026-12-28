@@ -10,6 +10,9 @@ public struct TabOverviewView: View {
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var searchText: String = ""
     @State private var isHoveringNewTabCard: Bool = false
+    @State private var hasAppeared: Bool = false
+    @State private var zoomingTabId: UUID? = nil
+    @State private var isDismissing: Bool = false
     @FocusState private var isSearchFocused: Bool
 
     public init(appState: AppState, windowState: BrowserWindowState) {
@@ -87,20 +90,23 @@ public struct TabOverviewView: View {
                 .padding(.top, SafariMetrics.Toolbar.height + SafariMetrics.TabOverview.searchFieldTopInset - 2.5)
                 .padding(.trailing, SafariMetrics.TabOverview.searchFieldRightInset + 4)
                 .padding(.bottom, 33.5)
+                .opacity(hasAppeared && zoomingTabId == nil ? 1.0 : 0.0)
+                .offset(y: hasAppeared ? 0 : -6)
 
-                // Tab Grid
+                // Tab Grid with native Safari spring zoom-out entry & selected-card zoom-in exit
                 ScrollView {
                     LazyVGrid(columns: gridColumns, spacing: SafariMetrics.TabOverview.gridSpacing) {
                         ForEach(filteredTabs) { tab in
+                            let isThisZooming = zoomingTabId == tab.id
+                            let isAnotherZooming = zoomingTabId != nil && !isThisZooming
                             TabOverviewCard(
                                 appState: appState,
                                 windowState: windowState,
                                 tab: tab,
+                                isZoomingIn: isThisZooming,
+                                isReceding: isAnotherZooming,
                                 onSelect: {
-                                    withAnimation(SafariAnimation.tabOverview) {
-                                        appState.selectTab(tab.id, in: windowState)
-                                        windowState.isTabOverviewVisible = false
-                                    }
+                                    selectTabWithZoom(tab)
                                 },
                                 onClose: {
                                     withAnimation(SafariAnimation.tabSwitch) {
@@ -108,11 +114,14 @@ public struct TabOverviewView: View {
                                     }
                                 }
                             )
+                            .zIndex(isThisZooming ? 10 : 1)
                         }
 
                         // New Tab `+` Card (matching 07-tab-overview.png muted rounded rectangle)
                         if searchText.isEmpty {
                             Button {
+                                guard !isDismissing else { return }
+                                isDismissing = true
                                 withAnimation(SafariAnimation.tabOverview) {
                                     _ = appState.createTab(in: windowState, select: true)
                                     windowState.isTabOverviewVisible = false
@@ -129,11 +138,15 @@ public struct TabOverviewView: View {
                                     width: SafariMetrics.TabOverview.cardWidth,
                                     height: SafariMetrics.TabOverview.cardHeight
                                 )
+                                .scaleEffect(isHoveringNewTabCard ? 1.018 : 1.0)
+                                .offset(y: isHoveringNewTabCard ? -2 : 0)
                             }
                             .buttonStyle(.plain)
                             .help("新建标签页")
+                            .opacity(zoomingTabId == nil ? 1.0 : 0.25)
+                            .scaleEffect(zoomingTabId == nil ? 1.0 : 0.96)
                             .onHover { hovering in
-                                withAnimation(SafariAnimation.hover) {
+                                withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
                                     isHoveringNewTabCard = hovering
                                 }
                             }
@@ -141,7 +154,18 @@ public struct TabOverviewView: View {
                     }
                     .padding(.horizontal, SafariMetrics.TabOverview.gridHorizontalPadding)
                     .padding(.bottom, 40)
+                    .scaleEffect(hasAppeared ? 1.0 : 1.07)
+                    .opacity(hasAppeared ? 1.0 : 0.0)
                 }
+            }
+        }
+        .onAppear {
+            appState.captureActiveTabThumbnail(in: windowState)
+            hasAppeared = false
+            zoomingTabId = nil
+            isDismissing = false
+            withAnimation(SafariAnimation.tabOverview) {
+                hasAppeared = true
             }
         }
         .onExitCommand {
@@ -149,8 +173,27 @@ public struct TabOverviewView: View {
         }
     }
 
+    private func selectTabWithZoom(_ tab: TabItem) {
+        guard !isDismissing else { return }
+        isDismissing = true
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+            zoomingTabId = tab.id
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) {
+            withAnimation(SafariAnimation.tabOverview) {
+                appState.selectTab(tab.id, in: windowState)
+                windowState.isTabOverviewVisible = false
+            }
+        }
+    }
+
     private func dismiss() {
-        withAnimation(SafariAnimation.tabOverview) {
+        guard !isDismissing else { return }
+        isDismissing = true
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.90)) {
+            hasAppeared = false
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
             windowState.isTabOverviewVisible = false
         }
     }
@@ -162,6 +205,8 @@ private struct TabOverviewCard: View {
     @ObservedObject var appState: AppState
     @ObservedObject var windowState: BrowserWindowState
     let tab: TabItem
+    let isZoomingIn: Bool
+    let isReceding: Bool
     let onSelect: () -> Void
     let onClose: () -> Void
 
@@ -212,12 +257,22 @@ private struct TabOverviewCard: View {
             .frame(height: SafariMetrics.TabOverview.cardHeaderHeight)
             .background(Color(nsColor: .textBackgroundColor))
 
-            // Preview body
+            // Preview body: live captured webpage thumbnail, miniature Start Page preview, or clean domain fallback
             ZStack {
                 Color(nsColor: .textBackgroundColor)
 
                 if tab.isStartPage {
-                    Color(nsColor: .textBackgroundColor)
+                    startPageMiniPreview
+                } else if let thumbnail = appState.thumbnail(for: tab.id) {
+                    Image(nsImage: thumbnail)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(
+                            width: SafariMetrics.TabOverview.cardWidth,
+                            height: SafariMetrics.TabOverview.cardHeight - SafariMetrics.TabOverview.cardHeaderHeight,
+                            alignment: .top
+                        )
+                        .clipped()
                 } else {
                     VStack(spacing: 8) {
                         if let img = appState.favicon(for: tab.urlString) {
@@ -249,14 +304,24 @@ private struct TabOverviewCard: View {
         .overlay {
             RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous)
                 .strokeBorder(
-                    isHovering ? Color.accentColor.opacity(0.65) : SafariColors.capsuleBorder.opacity(0.6),
-                    lineWidth: isHovering ? 1.5 : 0.5
+                    isZoomingIn
+                        ? SafariColors.focusRing
+                        : (isHovering ? Color.accentColor.opacity(0.65) : SafariColors.capsuleBorder.opacity(0.6)),
+                    lineWidth: isZoomingIn ? 2 : (isHovering ? 1.5 : 0.5)
                 )
         }
-        .shadow(color: .black.opacity(isHovering ? 0.12 : 0.04), radius: isHovering ? 8 : 3, x: 0, y: 1)
+        .shadow(
+            color: .black.opacity(isZoomingIn ? 0.22 : (isHovering ? 0.14 : 0.05)),
+            radius: isZoomingIn ? 18 : (isHovering ? 12 : 3),
+            x: 0,
+            y: isZoomingIn ? 8 : (isHovering ? 5 : 1.5)
+        )
+        .scaleEffect(isZoomingIn ? 1.07 : (isReceding ? 0.96 : (isHovering ? 1.022 : 1.0)))
+        .offset(y: isHovering && !isZoomingIn && !isReceding ? -2 : 0)
+        .opacity(isReceding ? 0.28 : 1.0)
         .contentShape(RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous))
         .onHover { hovering in
-            withAnimation(SafariAnimation.hover) {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
                 isHovering = hovering
             }
         }
@@ -273,6 +338,59 @@ private struct TabOverviewCard: View {
                 appState.closeOtherTabs(except: tab.id, in: windowState)
             }
             .disabled(windowState.visibleTabs.count <= 1)
+        }
+    }
+
+    /// Crisp scaled miniature Start Page preview matching `active/07-tab-overview.png` Card 1.
+    private var startPageMiniPreview: some View {
+        let favs = Array(appState.favoriteBookmarks.prefix(16))
+        return ZStack {
+            SafariColors.startPageBackground
+
+            VStack(alignment: .leading, spacing: 8) {
+                if !favs.isEmpty {
+                    let cols = Array(repeating: GridItem(.fixed(15), spacing: 5), count: 8)
+                    LazyVGrid(columns: cols, spacing: 6) {
+                        ForEach(favs) { fav in
+                            miniFavoriteTile(for: fav)
+                        }
+                    }
+                }
+
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(SafariColors.privacyCardBackground)
+                    .frame(height: 36)
+                    .overlay(alignment: .leading) {
+                        Image(systemName: SafariSymbols.privacyShield)
+                            .font(.system(size: 10))
+                            .foregroundStyle(SafariColors.privacyShieldGreen)
+                            .padding(.leading, 8)
+                    }
+            }
+            .frame(width: 155)
+            .padding(.top, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    @ViewBuilder
+    private func miniFavoriteTile(for fav: BookmarkItem) -> some View {
+        if let img = appState.favicon(for: fav.urlString) {
+            Image(nsImage: img)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 15, height: 15)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .fill(StartPageColorHelper.color(fromHex: fav.iconColorHex) ?? StartPageColorHelper.deterministicColor(for: fav.urlString))
+                Text(String(fav.title.prefix(1)).uppercased())
+                    .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 15, height: 15)
         }
     }
 

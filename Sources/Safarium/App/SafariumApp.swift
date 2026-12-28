@@ -350,6 +350,9 @@ public final class SafariumAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func menuToggleTabOverview(_ sender: Any?) {
         guard let win = currentWindowState else { return }
+        if !win.isTabOverviewVisible {
+            appState.captureActiveTabThumbnail(in: win)
+        }
         withAnimation(SafariAnimation.tabOverview) {
             win.isTabOverviewVisible.toggle()
         }

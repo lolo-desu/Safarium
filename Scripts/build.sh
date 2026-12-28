@@ -4,8 +4,13 @@ set -euo pipefail
 export DEVELOPER_DIR="/Volumes/XcodeDev/Applications/Xcode-26.6.0.app/Contents/Developer"
 
 PROJECT_ROOT="/Volumes/XcodeDev/Projects/Safarium"
-CEF_ROOT="${PROJECT_ROOT}/ThirdParty/cef/current"
-WRAPPER_DIR="${PROJECT_ROOT}/ThirdParty/cef/build_wrapper"
+if [[ -d "${PROJECT_ROOT}/ThirdParty/cef-proprietary/current/Release/Chromium Embedded Framework.framework" ]]; then
+  CEF_ROOT="${PROJECT_ROOT}/ThirdParty/cef-proprietary/current"
+  WRAPPER_DIR="${PROJECT_ROOT}/ThirdParty/cef-proprietary/build_wrapper"
+else
+  CEF_ROOT="${PROJECT_ROOT}/ThirdParty/cef/current"
+  WRAPPER_DIR="${PROJECT_ROOT}/ThirdParty/cef/build_wrapper"
+fi
 WRAPPER_LIB="${WRAPPER_DIR}/libcef_dll_wrapper.a"
 BUILD_DIR="${PROJECT_ROOT}/build"
 OBJ_DIR="${BUILD_DIR}/obj"
@@ -172,8 +177,10 @@ create_helper " (Alerts)" ".alerts"
 # 7. Ad-hoc sign inside-out (nested frameworks & helpers first, outer app last)
 echo "==> Ad-hoc code signing ${APP_BUNDLE}..."
 CEF_FW="${APP_BUNDLE}/Contents/Frameworks/Chromium Embedded Framework.framework"
-if [[ -d "${CEF_FW}/Libraries" ]]; then
-  find "${CEF_FW}/Libraries" -type f -name '*.dylib' -exec codesign --force --sign - {} \;
+if [[ -d "${CEF_FW}/Versions/A/Libraries" ]]; then
+  find "${CEF_FW}/Versions/A/Libraries" -type f -name '*.dylib' -exec codesign --force --sign - {} \;
+elif [[ -d "${CEF_FW}/Libraries" ]]; then
+  find -L "${CEF_FW}/Libraries" -type f -name '*.dylib' -exec codesign --force --sign - {} \;
 fi
 codesign --force --sign - "${CEF_FW}"
 

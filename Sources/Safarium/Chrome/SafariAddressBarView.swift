@@ -19,8 +19,11 @@ final class FocusAwareURLTextField: NSTextField {
         if win.firstResponder !== currentEditor() {
             win.makeFirstResponder(self)
         }
-        if !stringValue.isEmpty {
-            currentEditor()?.selectAll(nil)
+        if let editor = currentEditor() as? NSTextView {
+            editor.insertionPointColor = NSColor(srgbRed: 0.0, green: 0.478, blue: 1.0, alpha: 1.0)
+            if !stringValue.isEmpty {
+                editor.selectAll(nil)
+            }
         }
     }
 
@@ -113,6 +116,11 @@ struct SafariURLTextField: NSViewRepresentable {
         }
 
         func controlTextDidBeginEditing(_ obj: Notification) {
+            if let field = obj.object as? NSTextField,
+               let editor = field.currentEditor() as? NSTextView
+            {
+                editor.insertionPointColor = NSColor(srgbRed: 0.0, green: 0.478, blue: 1.0, alpha: 1.0)
+            }
             if !parent.isFocused {
                 parent.isFocused = true
             }
@@ -209,7 +217,9 @@ public struct SafariAddressBarView: View {
     }
 
     private var pillHeight: CGFloat {
-        isCompactMode ? 32 : SafariMetrics.Toolbar.addressBarHeight
+        isCompactMode
+            ? SafariMetrics.TabBar.compactActiveHeight
+            : SafariMetrics.Toolbar.addressBarHeight
     }
 
     private var isActiveWindow: Bool {
@@ -300,8 +310,8 @@ public struct SafariAddressBarView: View {
             centerField
             trailingControls
         }
-        .padding(.leading, windowState.isAddressBarFocused ? 10 : (isCompactMode ? 8 : 6))
-        .padding(.trailing, windowState.isAddressBarFocused ? 10 : (isCompactMode ? 3.5 : 6))
+        .padding(.leading, windowState.isAddressBarFocused ? 11 : (isCompactMode ? 8 : 6))
+        .padding(.trailing, windowState.isAddressBarFocused ? 11 : (isCompactMode ? 3.5 : 6))
         .frame(height: pillHeight)
         .modifier(AddressPillGlassModifier(
             isCompactMode: isCompactMode,
@@ -314,16 +324,24 @@ public struct SafariAddressBarView: View {
             loadingProgressBar
         }
         .overlay {
-            // Smooth continuous macOS 26 Tahoe blue focus ring (matches media_1798472340084_10870c2a.jpg)
+            // Vibrant continuous macOS 26 Tahoe focus ring (`3.0pt` `#5396F7` + subtle outer halo, matching Fig 4!)
             ZStack {
                 Capsule()
-                    .stroke(Color.accentColor.opacity(showActiveFocusRing ? 0.24 : 0.0), lineWidth: 5.0)
+                    .stroke(SafariColors.focusRing.opacity(showActiveFocusRing ? 0.26 : 0.0), lineWidth: 5.5)
                 Capsule()
-                    .strokeBorder(Color.accentColor.opacity(showActiveFocusRing ? 0.72 : 0.0), lineWidth: 2.5)
+                    .strokeBorder(SafariColors.focusRing.opacity(showActiveFocusRing ? 0.96 : 0.0), lineWidth: SafariMetrics.Toolbar.focusRingWidth)
             }
+            .scaleEffect(showActiveFocusRing ? 1.0 : 0.992)
             .allowsHitTesting(false)
-            .animation(.easeOut(duration: 0.16), value: showActiveFocusRing)
+            .animation(SafariAnimation.focusRing, value: showActiveFocusRing)
         }
+        .shadow(
+            color: Color.black.opacity(showActiveFocusRing ? (colorScheme == .dark ? 0.28 : 0.09) : 0.0),
+            radius: 9,
+            x: 0,
+            y: 3
+        )
+        .animation(SafariAnimation.focusExpand, value: windowState.isAddressBarFocused)
         .contentShape(Capsule())
         .onHover { hovering in
             withAnimation(SafariAnimation.hover) {
@@ -825,11 +843,20 @@ private struct AddressPillGlassModifier: ViewModifier {
         let style: SafariGlassSurfaceStyle = (isFocused || isCompactMode || isStartPage)
             ? .activeCapsule
             : .regular
+        let resolvedTint: Color? = if isPrivate {
+            SafariColors.privateModeChromeTint
+        } else if isFocused {
+            colorScheme == .dark
+                ? Color(nsColor: NSColor(srgbRed: 0.20, green: 0.21, blue: 0.23, alpha: 0.88))
+                : Color.white.opacity(0.95)
+        } else {
+            nil
+        }
         content
             .safariGlass(
                 style,
                 in: Capsule(),
-                tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
+                tint: resolvedTint,
                 interactive: false
             )
     }

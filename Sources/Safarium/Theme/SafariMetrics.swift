@@ -52,7 +52,7 @@ public enum SafariMetrics {
         public static let addressBarHorizontalPadding: CGFloat = 10
         public static let addressBarInlineButtonWidth: CGFloat = 26
         public static let loadingBarHeight: CGFloat = 2.5
-        public static let focusRingWidth: CGFloat = 2.5
+        public static let focusRingWidth: CGFloat = 3.0
     }
 
     // MARK: Verified Active Toolbar & Sidebar Icon Sizes (Measured from docs/safari-ref/active/)
@@ -108,6 +108,16 @@ public enum SafariMetrics {
         /// Compact Tab Bar shares the 52 pt toolbar (track height = 36 pt).
         public static let compactTrackHeight: CGFloat = 36
         public static let compactTrackCornerRadius: CGFloat = 18
+        /// Active tab / focused URL pill is concentrically flush with the 36 pt track (0 pt dirty outer rim).
+        public static let compactActiveHeight: CGFloat = 36
+        public static let compactActiveCornerRadius: CGFloat = 18
+        /// Graceful centered max track widths on wide displays (Photo 4: 2 tabs centered ~740 pt, expanding smoothly for 3+).
+        public static let compactTwoTabMaxTrackWidth: CGFloat = 740
+        public static let compactThreeTabMaxTrackWidth: CGFloat = 940
+        /// Compact tab cell horizontal padding & subtle native vertical divider (prevents 1-char truncation at 4+ tabs).
+        public static let compactTabHorizontalPadding: CGFloat = 8
+        public static let compactDividerHeight: CGFloat = 14
+        public static let compactDividerOpacity: Double = 0.12
         /// Measured from `active/04-webpage-compact-tabs.png` (904pt track: 3×207pt inactive + 280pt active).
         public static let compactActiveUnfocusedMinWidth: CGFloat = 280
 
@@ -132,12 +142,13 @@ public enum SafariMetrics {
         public static let totalLeadingOccupation: CGFloat = 256
         public static let cornerRadius: CGFloat = 18
         public static let headerHeight: CGFloat = 52
-        public static let rowHeight: CGFloat = 32
+        /// Tightened to native macOS 26 Safari sidebar density (Photo 2: 28 pt rows, 14 pt icons, 10 pt section gap).
+        public static let rowHeight: CGFloat = 28
         public static let rowCornerRadius: CGFloat = 8
         public static let rowHorizontalPadding: CGFloat = 8
-        public static let sectionHeaderHeight: CGFloat = 19
-        public static let sectionTopSpacing: CGFloat = 13
-        public static let iconSize: CGFloat = 15
+        public static let sectionHeaderHeight: CGFloat = 18
+        public static let sectionTopSpacing: CGFloat = 10
+        public static let iconSize: CGFloat = 14
     }
 
     // MARK: Start Page
@@ -361,7 +372,16 @@ public enum SafariColors {
     )
 
     public static let loadingBarBlue = Color.accentColor
-    public static let focusRing = Color.accentColor
+    /// Vivid native macOS 26 Tahoe focus ring blue sampled directly from user Photo 4 (replaces washed-out #9DB3CE).
+    public static let focusRing = dynamic(
+        light: NSColor(srgbRed: 0.325, green: 0.588, blue: 0.969, alpha: 0.92), // #5396F7 vivid Tahoe ring
+        dark: NSColor(srgbRed: 0.235, green: 0.600, blue: 1.000, alpha: 0.92)   // #3C99FF vivid Dark ring
+    )
+    /// Crisp bright Tahoe insertion cursor / active highlight accent (`#0091FF`).
+    public static let focusCursorBlue = Color(red: 0.0, green: 0.569, blue: 1.0)
+    /// Clean cool-neutral Compact/Separate tab track fill (Photo 4 `#DBDADB`, prevents warm webpage bleed).
+    public static let coolNeutralTrackLight = Color(red: 0.855, green: 0.855, blue: 0.870)
+    public static let coolNeutralTrackDark = Color(red: 0.235, green: 0.245, blue: 0.260)
     public static let privacyShieldGreen = Color(red: 0.20, green: 0.78, blue: 0.35)
     public static let privateModeChromeTint = dynamic(
         light: NSColor(srgbRed: 0.24, green: 0.22, blue: 0.30, alpha: 0.18),
@@ -508,8 +528,11 @@ public enum SafariSymbols {
 
 public enum SafariAnimation {
     public static let sidebarToggle = Animation.spring(response: 0.28, dampingFraction: 0.88)
-    public static let tabSwitch = Animation.spring(response: 0.22, dampingFraction: 0.90)
-    public static let tabOverview = Animation.spring(response: 0.30, dampingFraction: 0.86)
+    public static let tabSwitch = Animation.spring(response: 0.24, dampingFraction: 0.88)
+    public static let tabSlide = Animation.spring(response: 0.26, dampingFraction: 0.86)
+    public static let focusExpand = Animation.spring(response: 0.24, dampingFraction: 0.86)
+    public static let focusRing = Animation.easeOut(duration: 0.18)
+    public static let tabOverview = Animation.spring(response: 0.32, dampingFraction: 0.86)
     public static let hover = Animation.easeOut(duration: 0.12)
     public static let loadingBar = Animation.easeOut(duration: 0.20)
     public static let popover = Animation.spring(response: 0.24, dampingFraction: 0.85)
@@ -565,12 +588,15 @@ public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
         if #available(macOS 26.0, *) {
             switch style {
             case .capsuleTrack:
-                // Measured 4x active luminance ladder:
-                // Light: #F1F1F1 recessed over #FFFFFF toolbar (black@3.5%)
-                // Dark:  #393F44 subtle translucent track over #242C31 toolbar (white@8.5%)
+                // Photo 4 cool-neutral translucent frosted track (#DCDCE0 Light / #3C3E42 Dark)
+                // preventing warm webpage bleed while preserving crisp elevation for the flush active capsule.
                 content
                     .background {
-                        shape.fill(isDark ? Color.white.opacity(0.085) : Color.black.opacity(0.035))
+                        shape.fill(
+                            isDark
+                                ? SafariColors.coolNeutralTrackDark.opacity(0.68)
+                                : SafariColors.coolNeutralTrackLight.opacity(0.76)
+                        )
                     }
                     .overlay {
                         if let tint {
