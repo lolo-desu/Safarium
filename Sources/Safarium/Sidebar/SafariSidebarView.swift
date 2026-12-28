@@ -12,6 +12,7 @@ public struct SafariSidebarView: View {
     @State private var expandedGroupIds: Set<UUID> = []
     @State private var isNewGroupSheetPresented: Bool = false
     @State private var renamingGroup: TabGroup? = nil
+    @State private var isShowingSharedWithYou: Bool = false
 
     private var isActiveWindow: Bool {
         controlActiveState != .inactive
@@ -31,24 +32,28 @@ public struct SafariSidebarView: View {
             // Top header matching native Safari 26 (traffic lights left + New Group & Hide Sidebar right)
             sidebarHeader
 
-            if windowState.sidebarSection == .tabGroups {
+            if windowState.sidebarSection == .tabGroups && !isShowingSharedWithYou {
                 // Native Safari 26 root sidebar layout (no heavy segmented tab bar!)
                 rootSidebarContent
                     .transition(.opacity.combined(with: .move(edge: .leading)))
             } else {
-                // Drilled-in subview (书签 / 阅读列表 / 历史记录) with crisp native "< 返回" header
+                // Drilled-in subview (书签 / 阅读列表 / 与你共享 / 历史记录) with crisp native "< 返回" header
                 VStack(spacing: 0) {
                     subviewNavigationHeader
                     Group {
-                        switch windowState.sidebarSection {
-                        case .bookmarks:
-                            BookmarksTreeView(appState: appState, windowState: windowState)
-                        case .readingList:
-                            ReadingListView(appState: appState, windowState: windowState)
-                        case .history:
-                            HistoryListView(appState: appState, windowState: windowState)
-                        case .tabGroups:
-                            EmptyView()
+                        if isShowingSharedWithYou && windowState.sidebarSection == .tabGroups {
+                            SharedWithYouPlaceholderView()
+                        } else {
+                            switch windowState.sidebarSection {
+                            case .bookmarks:
+                                BookmarksTreeView(appState: appState, windowState: windowState)
+                            case .readingList:
+                                ReadingListView(appState: appState, windowState: windowState)
+                            case .history:
+                                HistoryListView(appState: appState, windowState: windowState)
+                            case .tabGroups:
+                                EmptyView()
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -66,7 +71,13 @@ public struct SafariSidebarView: View {
         .padding(.top, SafariMetrics.Sidebar.outerInset)
         .padding(.bottom, SafariMetrics.Sidebar.outerInset)
         .animation(SafariAnimation.sidebarToggle, value: windowState.sidebarSection)
+        .animation(SafariAnimation.sidebarToggle, value: isShowingSharedWithYou)
         .animation(SafariAnimation.tabSwitch, value: expandedGroupIds)
+        .onChange(of: windowState.sidebarSection) { _, newSection in
+            if newSection != .tabGroups {
+                isShowingSharedWithYou = false
+            }
+        }
         .sheet(isPresented: $isNewGroupSheetPresented) {
             TabGroupEditorSheet(mode: .create, initialName: "", initialIcon: "square.on.square") { name, icon in
                 let created = appState.createTabGroup(name: name, iconName: icon)
@@ -119,22 +130,27 @@ public struct SafariSidebarView: View {
         }
         .padding(.trailing, 6.75)
         .frame(height: 37)
-        .padding(.bottom, 9.5)
+        .padding(.bottom, 8.75)
     }
 
-    // MARK: - Subview Back Header (Native "< 返回" drill-down header for Bookmarks / Reading List / History)
+    // MARK: - Subview Back Header (Native "< 返回" drill-down header for Bookmarks / Reading List / Shared / History)
 
     private var subviewNavigationHeader: some View {
-        HStack(spacing: 4) {
+        let headerTitle = (isShowingSharedWithYou && windowState.sidebarSection == .tabGroups)
+            ? "与你共享"
+            : windowState.sidebarSection.displayName
+
+        return HStack(spacing: 4) {
             Button {
                 withAnimation(SafariAnimation.tabSwitch) {
+                    isShowingSharedWithYou = false
                     windowState.sidebarSection = .tabGroups
                 }
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 11.5, weight: .semibold))
-                    Text(windowState.sidebarSection.displayName)
+                    Text(headerTitle)
                         .font(.system(size: 13, weight: .semibold))
                 }
                 .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.90 : 0.55))
@@ -192,7 +208,7 @@ public struct SafariSidebarView: View {
                         .foregroundStyle(sectionHeaderColor)
                         .frame(height: SafariMetrics.Sidebar.sectionHeaderHeight, alignment: .leading)
                         .padding(.leading, 8.5)
-                        .padding(.top, 11.5)
+                        .padding(.top, 12)
 
                     ForEach(appState.tabGroups) { group in
                         let groupTabs = windowState.tabs.filter { $0.groupId == group.id }
@@ -248,13 +264,13 @@ public struct SafariSidebarView: View {
                     }
                 }
 
-                // "已保存" section (matches native Safari 26 density & pitch: cy=134.0, rows cy=159/189/219)
+                // "已保存" section (0.0–0.5pt locked to `active/06-sidebar-clean.png` & Photo 2: cy=137.75, rows 164/196/228)
                 Text("已保存")
                     .font(SafariTypography.sidebarSectionHeader)
                     .foregroundStyle(sectionHeaderColor)
                     .frame(height: SafariMetrics.Sidebar.sectionHeaderHeight, alignment: .leading)
                     .padding(.leading, 8.5)
-                    .padding(.top, 11.5)
+                    .padding(.top, 12)
 
                 SidebarSelectableRow(
                     icon: SafariSymbols.bookmarks,
@@ -277,17 +293,18 @@ public struct SafariSidebarView: View {
                 }
 
                 SidebarSelectableRow(
-                    icon: SafariSymbols.history,
-                    title: "历史记录",
-                    isSelected: false
+                    icon: "shared.with.you",
+                    title: "与你共享",
+                    isSelected: false,
+                    hierarchicalIcon: true
                 ) {
                     withAnimation(SafariAnimation.sidebarToggle) {
-                        windowState.sidebarSection = .history
+                        isShowingSharedWithYou = true
                     }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 11)
+            .padding(.bottom, 12)
         }
     }
 }
@@ -353,14 +370,13 @@ struct SidebarSelectableRow: View {
     }
 
     private var iconFontSize: CGFloat {
-        if icon == SafariSymbols.readingList { return 13.5 }
-        if hierarchicalIcon { return 14.5 }
-        return SafariMetrics.Sidebar.iconSize
+        if icon == SafariSymbols.readingList { return 14.0 }
+        return SafariMetrics.ToolbarIcons.sidebarRowSize
     }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Image(systemName: icon)
                     .symbolRenderingMode(hierarchicalIcon ? .hierarchical : .monochrome)
                     .font(.system(size: iconFontSize, weight: .regular))
@@ -381,9 +397,9 @@ struct SidebarSelectableRow: View {
                         .monospacedDigit()
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
-            .frame(height: SafariMetrics.Sidebar.rowHeight)
+            .frame(height: 30)
             .contentShape(RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous))
             .background(
                 RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
@@ -455,9 +471,9 @@ private struct SidebarGroupHeaderRow: View {
             .buttonStyle(.plain)
 
             Button(action: onSelect) {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Image(systemName: icon)
-                        .font(.system(size: 14, weight: .regular))
+                        .font(.system(size: SafariMetrics.ToolbarIcons.sidebarRowSize - 0.5, weight: .regular))
                         .foregroundStyle(iconColor)
                         .frame(width: 18, alignment: .center)
 
@@ -479,8 +495,8 @@ private struct SidebarGroupHeaderRow: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.trailing, 10)
-        .frame(height: 28)
+        .padding(.trailing, 12)
+        .frame(height: 30)
         .background(
             RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
                 .fill(
@@ -527,12 +543,12 @@ private struct SidebarTabChildRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8) {
             Button(action: onSelect) {
-                HStack(spacing: 7) {
+                HStack(spacing: 8) {
                     if tab.isStartPage {
                         Image(systemName: SafariSymbols.favorites)
-                            .font(.system(size: 13.5, weight: .regular))
+                            .font(.system(size: 14.5, weight: .regular))
                             .foregroundStyle(iconColor)
                             .frame(width: 16, height: 16)
                     } else if let favicon {
@@ -545,7 +561,7 @@ private struct SidebarTabChildRow: View {
                             .opacity(isActiveWindow ? 1.0 : 0.72)
                     } else {
                         Image(systemName: SafariSymbols.globe)
-                            .font(.system(size: 13.5, weight: .regular))
+                            .font(.system(size: 14.5, weight: .regular))
                             .foregroundStyle(iconColor)
                             .frame(width: 16, height: 16)
                     }
@@ -580,9 +596,9 @@ private struct SidebarTabChildRow: View {
                     .foregroundStyle(SafariColors.tertiaryText)
             }
         }
-        .padding(.leading, 30)
-        .padding(.trailing, 8)
-        .frame(height: 28)
+        .padding(.leading, 32)
+        .padding(.trailing, 10)
+        .frame(height: 30)
         .background(
             RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
                 .fill(
@@ -604,6 +620,30 @@ private struct SidebarTabChildRow: View {
             isHovered = false
             isCloseHovered = false
         }
+    }
+}
+
+// MARK: - Shared With You Native Empty State
+
+private struct SharedWithYouPlaceholderView: View {
+    var body: some View {
+        VStack(spacing: 10) {
+            Spacer()
+            Image(systemName: "shared.with.you")
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size: 32, weight: .regular))
+                .foregroundStyle(SafariColors.secondaryText)
+            Text("暂无共享链接")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(SafariColors.primaryText)
+            Text("在“信息”中与你共享的网站链接会显示在这里。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(SafariColors.secondaryText)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

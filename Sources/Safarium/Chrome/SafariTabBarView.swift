@@ -257,17 +257,25 @@ public struct SafariCompactTabStripView: View {
                         .frame(width: trackWidth, height: SafariMetrics.TabBar.compactTrackHeight)
                     }
                 }
-                .safariGlass(
-                    .capsuleTrack,
-                    in: Capsule(),
-                    tint: windowState.isPrivate ? SafariColors.privateModeChromeTint : nil,
-                    interactive: false
-                )
+                .background {
+                    Capsule()
+                        .fill(
+                            colorScheme == .dark
+                                ? Color.white.opacity(0.085)
+                                : Color.black.opacity(0.058)
+                        )
+                        .overlay {
+                            if windowState.isPrivate {
+                                Capsule()
+                                    .fill(SafariColors.privateModeChromeTint.opacity(0.22))
+                            }
+                        }
+                }
                 .shadow(
-                    color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
-                    radius: 8,
+                    color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.04),
+                    radius: 6,
                     x: 0,
-                    y: 2
+                    y: 1.5
                 )
                 .frame(width: availableSpan, height: SafariMetrics.TabBar.compactTrackHeight, alignment: .center)
             }

@@ -313,6 +313,20 @@ public struct SafariAddressBarView: View {
         .padding(.leading, windowState.isAddressBarFocused ? 11 : (isCompactMode ? 8 : 6))
         .padding(.trailing, windowState.isAddressBarFocused ? 11 : (isCompactMode ? 3.5 : 6))
         .frame(height: pillHeight)
+        .overlay {
+            loadingProgressBar
+        }
+        .overlay {
+            // Inner crisp vibrant `#5396F7` focus ring placed INSIDE `.glassEffect` contentView
+            // so macOS 26 `GlassEffectContainer` renders it ON TOP of the bright white glass!
+            Capsule()
+                .strokeBorder(
+                    SafariColors.focusRing.opacity(showActiveFocusRing ? 0.95 : 0.0),
+                    lineWidth: 2.25
+                )
+                .allowsHitTesting(false)
+                .animation(SafariAnimation.focusRing, value: showActiveFocusRing)
+        }
         .modifier(AddressPillGlassModifier(
             isCompactMode: isCompactMode,
             isStartPage: isStartPage,
@@ -321,15 +335,14 @@ public struct SafariAddressBarView: View {
             colorScheme: colorScheme
         ))
         .overlay {
-            loadingProgressBar
-        }
-        .overlay {
-            // Vibrant continuous macOS 26 Tahoe focus ring (`3.0pt` `#5396F7` + subtle outer halo, matching Fig 4!)
+            // Outer crisp vibrant `#5396F7` focus ring wrapping the outer perimeter of the glass rim (matching Photo 4!)
             ZStack {
                 Capsule()
-                    .stroke(SafariColors.focusRing.opacity(showActiveFocusRing ? 0.26 : 0.0), lineWidth: 5.5)
+                    .stroke(SafariColors.focusRing.opacity(showActiveFocusRing ? 0.28 : 0.0), lineWidth: 4.5)
+                    .padding(-1.0)
                 Capsule()
-                    .strokeBorder(SafariColors.focusRing.opacity(showActiveFocusRing ? 0.96 : 0.0), lineWidth: SafariMetrics.Toolbar.focusRingWidth)
+                    .stroke(SafariColors.focusRing.opacity(showActiveFocusRing ? 0.92 : 0.0), lineWidth: 2.25)
+                    .padding(-0.75)
             }
             .scaleEffect(showActiveFocusRing ? 1.0 : 0.992)
             .allowsHitTesting(false)
