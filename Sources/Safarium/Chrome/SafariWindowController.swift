@@ -199,10 +199,10 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
             else {
                 return event
             }
-            // Never dismiss if the click hit the URL text field, its field editor, or the pill click catcher
+            // Never dismiss if the click hit the URL text field or its active field editor
             if let contentView = self.browserWindow.contentView,
                let hitView = contentView.hitTest(event.locationInWindow),
-               hitView is FocusAwareURLTextField || hitView is NSTextView || hitView is AddressPillClickNSView
+               hitView is FocusAwareURLTextField || hitView is NSTextView
             {
                 return event
             }
@@ -253,9 +253,7 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
 
     public func dismissAddressBarEditing() {
         guard windowState.isAddressBarFocused else { return }
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.90)) {
-            appState.dismissAddressBarFocus(in: windowState)
-        }
+        appState.dismissAddressBarFocus(in: windowState)
         suggestionsDropdownFrame = .zero
         if let first = browserWindow.firstResponder, first is NSTextView || first is NSTextField {
             browserWindow.makeFirstResponder(nil)
@@ -641,11 +639,6 @@ public struct SafariRootWindowView: View {
         .coordinateSpace(name: "SafariWindowRoot")
         .background(SafariColors.startPageBackground)
         .ignoresSafeArea(.all)
-        .onChange(of: windowState.activeTabId) { _, _ in
-            if windowState.isAddressBarFocused {
-                appState.dismissAddressBarFocus(in: windowState)
-            }
-        }
         .animation(SafariAnimation.sidebarToggle, value: windowState.isSidebarVisible)
         .animation(SafariAnimation.tabSwitch, value: showSeparateTabBar)
         .animation(SafariAnimation.popover, value: windowState.isFindBarVisible)

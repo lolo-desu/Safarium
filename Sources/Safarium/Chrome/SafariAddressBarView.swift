@@ -3,61 +3,12 @@ import SwiftUI
 
 // MARK: - Native NSTextField Wrapper for Safari Smart Search Field
 
-/// Non-draggable AppKit view that prevents `SafariWindowDragBackground` or `.onDrag` from stealing
-/// clicks inside the address/search capsule, and triggers immediate focus on `mouseDown`.
-final class AddressPillClickNSView: NSView {
-    var onMouseDownFocus: (() -> Void)?
-    var interceptsClicks: Bool = true
-
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard interceptsClicks else { return nil }
-        return super.hitTest(point)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if interceptsClicks, let onMouseDownFocus {
-            onMouseDownFocus()
-        } else {
-            super.mouseDown(with: event)
-        }
-    }
-}
-
-private struct AddressPillClickCatcher: NSViewRepresentable {
-    var interceptsClicks: Bool
-    var onFocus: () -> Void
-
-    func makeNSView(context: Context) -> AddressPillClickNSView {
-        let view = AddressPillClickNSView()
-        view.interceptsClicks = interceptsClicks
-        view.onMouseDownFocus = onFocus
-        return view
-    }
-
-    func updateNSView(_ nsView: AddressPillClickNSView, context: Context) {
-        nsView.interceptsClicks = interceptsClicks
-        nsView.onMouseDownFocus = onFocus
-    }
-}
-
-/// Pure drag-blocking shield behind the entire address pill so clicking any edge or padding
-/// of the pill never initiates a window drag via `SafariWindowDragBackground`.
-private struct AddressPillDragShield: NSViewRepresentable {
-    final class ShieldView: NSView {
-        override var mouseDownCanMoveWindow: Bool { false }
-    }
-
-    func makeNSView(context: Context) -> ShieldView { ShieldView() }
-    func updateNSView(_ nsView: ShieldView, context: Context) {}
-}
-
 /// NSTextField subclass that immediately claims first responder (and selects existing URL text)
-/// the instant SwiftUI attaches it to its NSWindow, so `Cmd+L` or a single click on the unfocused
-/// URL pill never drops the first keystroke, paste (`Cmd+V`), `Return`, or `Esc`.
+/// as soon as SwiftUI finishes attaching it to its NSWindow, so `Cmd+L`, `Cmd+T`, or a single click
+/// on the unfocused URL pill never drops the first keystroke, paste (`Cmd+V`), `Return`, or `Esc`.
 final class FocusAwareURLTextField: NSTextField {
     var shouldFocusOnAttach: Bool = false
+    let mountedAt: Date = Date()
 
     func claimFirstResponderAndSelectAll() {
         guard let win = window else {
@@ -76,15 +27,9 @@ final class FocusAwareURLTextField: NSTextField {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil, shouldFocusOnAttach else { return }
-        claimFirstResponderAndSelectAll()
         DispatchQueue.main.async { [weak self] in
-            guard let self, let win = self.window else { return }
-            if win.firstResponder !== self.currentEditor() {
-                win.makeFirstResponder(self)
-                if !self.stringValue.isEmpty {
-                    self.currentEditor()?.selectAll(nil)
-                }
-            }
+            guard let self, self.window != nil, self.shouldFocusOnAttach else { return }
+            self.claimFirstResponderAndSelectAll()
         }
     }
 }
@@ -134,13 +79,14 @@ struct SafariURLTextField: NSViewRepresentable {
 
         if isFocused {
             if let window = nsView.window {
-                nsView.shouldFocusOnAttach = false
                 if window.firstResponder !== nsView.currentEditor() {
-                    nsView.claimFirstResponderAndSelectAll()
+                    nsView.shouldFocusOnAttach = true
                     DispatchQueue.main.async {
-                        guard self.isFocused, window.firstResponder !== nsView.currentEditor() else { return }
+                        guard self.isFocused, nsView.window === window else { return }
                         nsView.claimFirstResponderAndSelectAll()
                     }
+                } else {
+                    nsView.shouldFocusOnAttach = false
                 }
             } else {
                 nsView.shouldFocusOnAttach = true
@@ -173,9 +119,17 @@ struct SafariURLTextField: NSViewRepresentable {
         }
 
         func controlTextDidEndEditing(_ obj: Notification) {
-            if let field = obj.object as? NSTextField, parent.text != field.stringValue {
+            guard let field = obj.object as? NSTextField else { return }
+            if parent.text != field.stringValue {
                 parent.text = field.stringValue
             }
+            // Guard against transient detach/layout notifications immediately after mount
+            if let focusField = field as? FocusAwareURLTextField,
+               Date().timeIntervalSince(focusField.mountedAt) < 0.18
+            {
+                return
+            }
+            guard field.window != nil else { return }
             if parent.isFocused {
                 parent.isFocused = false
             }
@@ -348,9 +302,6 @@ public struct SafariAddressBarView: View {
         }
         .padding(.horizontal, windowState.isAddressBarFocused ? 10 : (isCompactMode ? 8 : 6))
         .frame(height: pillHeight)
-        .background {
-            AddressPillDragShield()
-        }
         .modifier(AddressPillGlassModifier(
             isCompactMode: isCompactMode,
             isStartPage: isStartPage,
@@ -378,16 +329,11 @@ public struct SafariAddressBarView: View {
                 isHovering = hovering
             }
         }
-        .onTapGesture {
-            activateAddressBarFocus()
-        }
     }
 
     private func activateAddressBarFocus() {
         if !windowState.isAddressBarFocused {
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
-                windowState.isAddressBarFocused = true
-            }
+            windowState.isAddressBarFocused = true
         }
     }
 
@@ -447,9 +393,7 @@ public struct SafariAddressBarView: View {
                                 commitNavigation(rawInput: raw)
                             },
                             onCancel: {
-                                withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
-                                    appState.dismissAddressBarFocus(in: windowState)
-                                }
+                                appState.dismissAddressBarFocus(in: windowState)
                             },
                             onMoveSelection: { delta in
                                 moveSelection(delta: delta)
@@ -476,62 +420,61 @@ public struct SafariAddressBarView: View {
                 .frame(maxWidth: .infinity, maxHeight: 20)
             }
             .frame(maxWidth: .infinity)
-            .transition(.opacity)
         } else {
-            // Centered search prompt (Start Page) or centered domain display (Separate & Compact modes)
-            HStack(spacing: 6) {
-                Spacer(minLength: 0)
+            // Pure SwiftUI Button exposes genuine AXButton and passes full-capsule hit-testing
+            // over SafariWindowDragBackground without NSViewRepresentable glass portal interference!
+            Button {
+                activateAddressBarFocus()
+            } label: {
+                HStack(spacing: 6) {
+                    Spacer(minLength: 0)
 
-                if let tab = activeTab {
-                    if tab.isStartPage {
+                    if let tab = activeTab {
+                        if tab.isStartPage {
+                            Image(systemName: SafariSymbols.search)
+                                .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
+                                .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
+                        } else if isCompactMode {
+                            if let favicon = appState.favicon(for: tab.urlString) {
+                                Image(nsImage: favicon)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .frame(width: 15, height: 15)
+                                    .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                                    .opacity(isActiveWindow ? 1.0 : 0.65)
+                            } else {
+                                Image(systemName: SafariSymbols.globe)
+                                    .font(.system(size: 12.5, weight: .regular))
+                                    .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
+                            }
+                        }
+
+                        Text(unfocusedDisplayText)
+                            .font(SafariTypography.urlBar)
+                            .foregroundStyle(
+                                tab.isStartPage
+                                    ? SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow)
+                                    : SafariColors.tabTitleColor(isActiveWindow: isActiveWindow, isActiveTab: true)
+                            )
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    } else {
                         Image(systemName: SafariSymbols.search)
                             .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
                             .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
-                    } else if isCompactMode {
-                        if let favicon = appState.favicon(for: tab.urlString) {
-                            Image(nsImage: favicon)
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(width: 15, height: 15)
-                                .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
-                                .opacity(isActiveWindow ? 1.0 : 0.65)
-                        } else {
-                            Image(systemName: SafariSymbols.globe)
-                                .font(.system(size: 12.5, weight: .regular))
-                                .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
-                        }
+                        Text("搜索或输入网站名称")
+                            .font(SafariTypography.urlBar)
+                            .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
                     }
 
-                    Text(unfocusedDisplayText)
-                        .font(SafariTypography.urlBar)
-                        .foregroundStyle(
-                            tab.isStartPage
-                                ? SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow)
-                                : SafariColors.tabTitleColor(isActiveWindow: isActiveWindow, isActiveTab: true)
-                        )
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                } else {
-                    Image(systemName: SafariSymbols.search)
-                        .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
-                        .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
-                    Text("搜索或输入网站名称")
-                        .font(SafariTypography.urlBar)
-                        .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
+                    Spacer(minLength: 0)
                 }
-
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.primary.opacity(0.0001))
+                .contentShape(Capsule())
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .overlay {
-                // Native AppKit mouseDown catcher ensures clicking ANY pixel in the unfocused pill
-                // immediately expands & focuses on shot #1 without being swallowed by window drag or .onDrag!
-                AddressPillClickCatcher(interceptsClicks: !windowState.isAddressBarFocused) {
-                    activateAddressBarFocus()
-                }
-            }
-            .transition(.opacity)
+            .buttonStyle(.plain)
+            .accessibilityLabel("地址和搜索栏")
         }
     }
 
@@ -867,6 +810,9 @@ public struct SafariSearchSuggestionsOverlay: View {
 
 // MARK: - Pure Native macOS 26 Tahoe Liquid Glass Surface for Address Pill
 
+/// Pure native macOS 26 Tahoe Liquid Glass surface for Address Pill.
+/// Uses ONE unconditional modifier call (never `_ConditionalContent` if/else) so toggling
+/// `isFocused` NEVER tears down or recreates `capsuleBar` / `FocusAwareURLTextField`!
 private struct AddressPillGlassModifier: ViewModifier {
     let isCompactMode: Bool
     let isStartPage: Bool
@@ -874,33 +820,16 @@ private struct AddressPillGlassModifier: ViewModifier {
     let isPrivate: Bool
     let colorScheme: ColorScheme
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if isFocused {
-            // Focused input capsule uses crisp active Tahoe Liquid Glass under the blue focus ring
-            content
-                .safariGlass(
-                    .activeCapsule,
-                    in: Capsule(),
-                    tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
-                    interactive: false
-                )
-        } else if isCompactMode || isStartPage {
-            content
-                .safariGlass(
-                    .activeCapsule,
-                    in: Capsule(),
-                    tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
-                    interactive: !isCompactMode
-                )
-        } else {
-            content
-                .safariGlass(
-                    .regular,
-                    in: Capsule(),
-                    tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
-                    interactive: true
-                )
-        }
+        let style: SafariGlassSurfaceStyle = (isFocused || isCompactMode || isStartPage)
+            ? .activeCapsule
+            : .regular
+        content
+            .safariGlass(
+                style,
+                in: Capsule(),
+                tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
+                interactive: false
+            )
     }
 }

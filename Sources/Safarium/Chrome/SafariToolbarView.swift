@@ -318,7 +318,6 @@ public struct SafariToolbarView: View {
                     isCompactMode: false
                 )
                 .frame(width: addressBarWidth)
-                .animation(.spring(response: 0.24, dampingFraction: 0.88), value: windowState.isAddressBarFocused)
             }
         }
     }
