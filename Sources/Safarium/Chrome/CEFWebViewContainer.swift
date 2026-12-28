@@ -11,6 +11,7 @@ public final class CEFHostContainerNSView: NSView {
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        clipsToBounds = true
         layer?.backgroundColor = NSColor.clear.cgColor
     }
 
@@ -62,11 +63,22 @@ public final class CEFHostContainerNSView: NSView {
         syncWebViewFrame()
     }
 
-    private func syncWebViewFrame() {
+    public override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        syncWebViewFrame()
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncWebViewFrame()
+    }
+
+    public func syncWebViewFrame() {
         guard bounds.width > 1, bounds.height > 1 else { return }
         if let webView = embeddedWebView {
-            if webView.frame != bounds {
-                webView.frame = bounds
+            let target = NSRect(origin: .zero, size: bounds.size)
+            if webView.frame != target {
+                webView.frame = target
             }
         }
         if let handle = currentHandle {
@@ -93,5 +105,8 @@ public struct CEFWebViewContainer: NSViewRepresentable {
 
     public func updateNSView(_ nsView: CEFHostContainerNSView, context: Context) {
         nsView.attach(handle: tabHandle, engine: engine)
+        DispatchQueue.main.async { [weak nsView] in
+            nsView?.syncWebViewFrame()
+        }
     }
 }

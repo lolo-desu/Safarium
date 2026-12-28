@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - ExtensionsSettingsPane (扩展 — Safari Split-Pane Layout for Unpacked Chrome Extensions)
+// MARK: - ExtensionsSettingsPane (扩展 — Aligned with 15-settings-extensions.png)
 
 public struct ExtensionsSettingsPane: View {
     @ObservedObject var settingsStore: SettingsStore
@@ -13,119 +13,130 @@ public struct ExtensionsSettingsPane: View {
     }
 
     private var selectedExtension: BrowserExtensionInfo? {
-        guard let selectedExtensionId else { return settingsStore.settings.extensions.first }
+        guard let selectedExtensionId else { return nil }
         return settingsStore.settings.extensions.first(where: { $0.id == selectedExtensionId })
-            ?? settingsStore.settings.extensions.first
+    }
+
+    private var isAddHeaderSelected: Bool {
+        selectedExtension == nil
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
-            // Left column: installed unpacked Chrome extensions list (matches native Safari 26)
-            VStack(spacing: 0) {
-                Button {
-                    addUnpackedExtensionFolder()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 15))
-                        Text("添加已解压 Chrome 扩展…")
-                            .font(.system(size: 12, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 10)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .padding(10)
-
-                Divider()
-
-                if settingsStore.settings.extensions.isEmpty {
-                    VStack(spacing: 6) {
-                        Text("尚未添加扩展")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(SafariColors.secondaryText)
-                        Text("选择含 manifest.json 的已解压文件夹")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(SafariColors.tertiaryText)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(14)
-                } else {
-                    ScrollView(.vertical, showsIndicators: true) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("已安装 (\(settingsStore.settings.extensions.count))")
-                                .font(SafariTypography.sidebarSectionHeader)
-                                .foregroundStyle(SafariColors.secondaryText)
-                                .padding(.horizontal, 10)
-                                .padding(.top, 8)
-                                .padding(.bottom, 4)
-
-                            ForEach(settingsStore.settings.extensions) { ext in
-                                extensionListRow(ext)
-                            }
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.bottom, 10)
-                    }
-                }
-
-                Divider()
-
-                HStack {
+        VStack(spacing: 0) {
+            // Native Safari 26 inset 2-box split pane (16pt outer inset, 10pt center gap, 1pt borders)
+            HStack(spacing: 10) {
+                // Left bordered list box
+                VStack(spacing: 0) {
+                    // Flush top "添加扩展" header strip matching 15-settings-extensions.png
                     Button {
-                        settingsStore.reloadExtensions()
-                        feedbackMessage = "已通知 Chromium 引擎重新加载所有已启用的扩展。"
-                    } label: {
-                        Label("重新加载", systemImage: "arrow.clockwise")
-                            .font(.system(size: 11.5))
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(settingsStore.settings.extensions.isEmpty)
-
-                    Spacer()
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-            }
-            .frame(width: 230)
-            .background(Color(nsColor: .controlBackgroundColor))
-
-            Divider()
-
-            // Right detail view
-            VStack(alignment: .leading, spacing: 0) {
-                if let ext = selectedExtension {
-                    extensionDetailView(ext)
-                } else {
-                    emptyExtensionsHeroView
-                }
-
-                if let feedbackMessage {
-                    Divider()
-                    HStack(spacing: 6) {
-                        Image(systemName: "info.circle.fill")
-                            .foregroundStyle(Color.accentColor)
-                        Text(feedbackMessage)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(SafariColors.secondaryText)
-                        Spacer()
-                        Button("好") {
-                            self.feedbackMessage = nil
+                        if isAddHeaderSelected {
+                            addUnpackedExtensionFolder()
+                        } else {
+                            selectedExtensionId = nil
                         }
-                        .buttonStyle(.link)
-                        .font(.system(size: 11.5))
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "puzzlepiece.extension.fill")
+                                .font(.system(size: 16, weight: .medium))
+                            Text("添加扩展")
+                                .font(.system(size: 13, weight: .medium))
+                            Spacer()
+                        }
+                        .foregroundStyle(isAddHeaderSelected ? .white : SafariColors.primaryText)
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                        .background(isAddHeaderSelected ? Color.accentColor : Color.clear)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                    .buttonStyle(.plain)
+
+                    Divider()
+
+                    if settingsStore.settings.extensions.isEmpty {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("已安装")
+                                .font(.system(size: 11, weight: .regular))
+                                .foregroundStyle(SafariColors.secondaryText)
+                                .padding(.horizontal, 12)
+                                .padding(.top, 10)
+                            Spacer()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("已安装")
+                                    .font(.system(size: 11, weight: .regular))
+                                    .foregroundStyle(SafariColors.secondaryText)
+                                    .padding(.horizontal, 12)
+                                    .padding(.top, 10)
+                                    .padding(.bottom, 4)
+
+                                ForEach(settingsStore.settings.extensions) { ext in
+                                    extensionListRow(ext)
+                                }
+                            }
+                            .padding(.bottom, 8)
+                        }
+                    }
+                }
+                .frame(width: 214)
+                .frame(maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .overlay {
+                    Rectangle()
+                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
+                }
+
+                // Right bordered detail / hero box
+                VStack(alignment: .leading, spacing: 0) {
+                    if let ext = selectedExtension {
+                        extensionDetailView(ext)
+                    } else {
+                        emptyExtensionsHeroView
+                    }
+
+                    if let feedbackMessage {
+                        Divider()
+                        HStack(spacing: 8) {
+                            Text(feedbackMessage)
+                                .font(SafariTypography.settingsFootnote)
+                                .foregroundStyle(SafariColors.secondaryText)
+                                .lineLimit(1)
+                            Spacer()
+                            Button("好") {
+                                self.feedbackMessage = nil
+                            }
+                            .buttonStyle(.link)
+                            .font(SafariTypography.settingsFootnote)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .overlay {
+                    Rectangle()
+                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .padding(.top, 16)
+            .padding(.horizontal, 16)
+
+            // Bottom strip (matches 15-settings-extensions.png bottom bar; right side has SettingsWindowView's native "?" button)
+            HStack {
+                if !settingsStore.settings.extensions.isEmpty {
+                    Button("重新加载扩展") {
+                        settingsStore.reloadExtensions()
+                        feedbackMessage = "已通知 Chromium 重新加载已启用的扩展。"
+                    }
+                }
+                Spacer()
+            }
+            .frame(height: 46)
+            .padding(.horizontal, 16)
         }
     }
 
@@ -146,29 +157,21 @@ public struct ExtensionsSettingsPane: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(StartPageColorHelper.deterministicColor(for: ext.name))
                 Image(systemName: SafariSymbols.extensions)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
             }
-            .frame(width: 24, height: 24)
+            .frame(width: 26, height: 26)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(ext.name)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(SafariColors.primaryText)
-                    .lineLimit(1)
-                Text("v\(ext.version)")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(SafariColors.secondaryText)
-            }
+            Text(ext.name)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(isSelected ? .white : SafariColors.primaryText)
+                .lineLimit(1)
 
             Spacer(minLength: 2)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isSelected ? SafariColors.sidebarSelectedRow : Color.clear)
-        )
+        .background(isSelected ? Color.accentColor : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture {
             selectedExtensionId = ext.id
@@ -176,34 +179,23 @@ public struct ExtensionsSettingsPane: View {
     }
 
     private func extensionDetailView(_ ext: BrowserExtensionInfo) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(StartPageColorHelper.deterministicColor(for: ext.name))
                     Image(systemName: SafariSymbols.extensions)
-                        .font(.system(size: 24, weight: .medium))
+                        .font(.system(size: 22, weight: .medium))
                         .foregroundStyle(.white)
                 }
-                .frame(width: 52, height: 52)
+                .frame(width: 48, height: 48)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(ext.name)
-                            .font(.system(size: 16, weight: .semibold))
-                        Text("v\(ext.version)")
-                            .font(.system(size: 12))
-                            .foregroundStyle(SafariColors.secondaryText)
-                    }
-
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(ext.isEnabled ? SafariColors.privacyShieldGreen : Color.secondary)
-                            .frame(width: 7, height: 7)
-                        Text(ext.isEnabled ? (ext.isLoaded ? "已启用并加载" : "已启用（重启或重载生效）") : "已停用")
-                            .font(.system(size: 12))
-                            .foregroundStyle(SafariColors.secondaryText)
-                    }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(ext.name)
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("版本 \(ext.version) · \(ext.isEnabled ? "已启用" : "已停用")")
+                        .font(.system(size: 12))
+                        .foregroundStyle(SafariColors.secondaryText)
                 }
 
                 Spacer()
@@ -216,16 +208,13 @@ public struct ExtensionsSettingsPane: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("扩展目录")
-                    .font(.system(size: 11, weight: .semibold))
+                Text("扩展目录：")
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(SafariColors.secondaryText)
                 Text(ext.directoryPath)
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(SafariColors.secondaryText)
                     .textSelection(.enabled)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(SafariColors.capsuleTrackBackground, in: RoundedRectangle(cornerRadius: 7))
             }
 
             HStack(spacing: 10) {
@@ -234,68 +223,59 @@ public struct ExtensionsSettingsPane: View {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
 
-                Button("重新加载扩展") {
-                    settingsStore.reloadExtensions()
-                    feedbackMessage = "已触发重新加载“\(ext.name)”。"
-                }
-
-                Spacer()
-
                 Button("移除扩展", role: .destructive) {
                     settingsStore.removeExtension(id: ext.id)
                     if selectedExtensionId == ext.id {
-                        selectedExtensionId = settingsStore.settings.extensions.first?.id
+                        selectedExtensionId = nil
                     }
                 }
             }
+            .padding(.top, 4)
 
             Spacer()
         }
-        .padding(22)
+        .padding(20)
     }
 
     private var emptyExtensionsHeroView: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             HStack(spacing: -8) {
-                extensionBadgeTile(symbol: "shield.lefthalf.filled", color: .red)
-                extensionBadgeTile(symbol: "character.book.closed.fill", color: .pink)
-                extensionBadgeTile(symbol: "puzzlepiece.extension.fill", color: .accentColor)
-                    .scaleEffect(1.12)
+                extensionBadgeTile(symbol: "moon.fill", color: .purple, size: 42)
+                extensionBadgeTile(symbol: "character.book.closed.fill", color: .pink, size: 48)
+                extensionBadgeTile(symbol: "shield.lefthalf.filled", color: .red, size: 54)
+                    .zIndex(2)
+                extensionBadgeTile(symbol: "puzzlepiece.extension.fill", color: .accentColor, size: 48)
                     .zIndex(1)
-                extensionBadgeTile(symbol: "moon.fill", color: .purple)
-                extensionBadgeTile(symbol: "sparkles", color: .orange)
+                extensionBadgeTile(symbol: "sparkles", color: .orange, size: 42)
             }
-            .padding(.bottom, 4)
 
-            Text("通过已解压的 Chrome 扩展增强 Safarium")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(SafariColors.primaryText)
-
-            Text("支持加载标准 Manifest V3 / V2 已解压扩展目录，包括沉浸式翻译、广告拦截与开发者工具扩展。")
-                .font(.system(size: 12))
+            Text("通过已解压的 Chrome 扩展提升 Safarium 浏览体验。")
+                .font(.system(size: 13))
                 .foregroundStyle(SafariColors.secondaryText)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
+                .frame(maxWidth: 280)
 
-            Button("添加已解压 Chrome 扩展…") {
+            Button {
                 addUnpackedExtensionFolder()
+            } label: {
+                Label("添加已解压扩展…", systemImage: "puzzlepiece.extension")
             }
-            .padding(.top, 4)
+            .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)
     }
 
-    private func extensionBadgeTile(symbol: String, color: Color) -> some View {
+    private func extensionBadgeTile(symbol: String, color: Color, size: CGFloat) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
                 .fill(color.gradient)
-                .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
+                .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: size * 0.44, weight: .semibold))
                 .foregroundStyle(.white)
         }
-        .frame(width: 44, height: 44)
+        .frame(width: size, height: size)
     }
 
     private func addUnpackedExtensionFolder() {
@@ -309,9 +289,9 @@ public struct ExtensionsSettingsPane: View {
         if panel.runModal() == .OK, let url = panel.url {
             let manifestPath = url.appendingPathComponent("manifest.json").path
             if !FileManager.default.fileExists(atPath: manifestPath) {
-                feedbackMessage = "提示：该目录中未检测到 manifest.json，但已登记路径供 Chromium 尝试加载。"
+                feedbackMessage = "该目录未检测到 manifest.json，已登记路径供 Chromium 尝试加载。"
             } else {
-                feedbackMessage = "已添加扩展目录：\(url.lastPathComponent)"
+                feedbackMessage = "已添加扩展：\(url.lastPathComponent)"
             }
             if let added = settingsStore.addUnpackedExtension(at: url) {
                 selectedExtensionId = added.id

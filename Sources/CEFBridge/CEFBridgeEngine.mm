@@ -140,20 +140,22 @@ std::string OverlayScrollbarInjectJS(bool enabled) {
     }
     return
         "(function(){"
-        "if(document.getElementById('__safarium_overlay_scrollbars__'))return;"
-        "var s=document.createElement('style');"
-        "s.id='__safarium_overlay_scrollbars__';"
+        "var id='__safarium_overlay_scrollbars__';"
+        "var s=document.getElementById(id);"
+        "if(!s){s=document.createElement('style');s.id=id;}"
         "s.textContent="
-        "'::-webkit-scrollbar{width:8px;height:8px;background:transparent;}"
-        "::-webkit-scrollbar-track{background:transparent;}"
-        "::-webkit-scrollbar-corner{background:transparent;}"
-        "::-webkit-scrollbar-thumb{background:rgba(0,0,0,0.28);border-radius:999px;border:2px solid transparent;background-clip:content-box;}"
-        "::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,0.48);border:1px solid transparent;background-clip:content-box;}"
-        "@media(prefers-color-scheme:dark){"
-        "::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.28);border:2px solid transparent;background-clip:content-box;}"
-        "::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,0.48);border:1px solid transparent;background-clip:content-box;}"
-        "}';"
-        "(document.head||document.documentElement).appendChild(s);"
+        "'html,body{scrollbar-width:auto !important;scrollbar-color:auto !important;}'"
+        "'::-webkit-scrollbar{width:11px !important;height:11px !important;background:transparent !important;}'"
+        "'::-webkit-scrollbar-track{background:transparent !important;}'"
+        "'::-webkit-scrollbar-corner{background:transparent !important;}'"
+        "'::-webkit-scrollbar-thumb{background-color:rgba(128,128,128,0.52) !important;border-radius:999px !important;border:2px solid transparent !important;background-clip:content-box !important;min-height:36px !important;}'"
+        "'::-webkit-scrollbar-thumb:hover{background-color:rgba(128,128,128,0.78) !important;}'"
+        "'@media(prefers-color-scheme:dark){'"
+        "'::-webkit-scrollbar-thumb{background-color:rgba(160,160,160,0.48) !important;}'"
+        "'::-webkit-scrollbar-thumb:hover{background-color:rgba(185,185,185,0.75) !important;}'"
+        "'}';"
+        "var target=document.head||document.documentElement;"
+        "if(target&&s.parentNode!==target){target.appendChild(s);}"
         "})();";
 }
 
@@ -172,6 +174,11 @@ bool ShouldForwardShortcutToApp(const CefKeyEvent &event, NSEvent *nsEvent) {
         return true;
     }
 
+    // F12 -> toggle Web Inspector / DevTools
+    if (!cmd && !ctrl && !alt && event.native_key_code == 111) {
+        return true;
+    }
+
     if (!cmd) return false;
 
     // Keep text editing shortcuts inside web content!
@@ -187,10 +194,12 @@ bool ShouldForwardShortcutToApp(const CefKeyEvent &event, NSEvent *nsEvent) {
     // Standard Safari chrome shortcuts
     switch (ch) {
         case 't':  // Cmd+T new tab, Cmd+Shift+T reopen closed tab
-        case 'w':  // Cmd+W close tab
+        case 'w':  // Cmd+W close tab, Cmd+Shift+W close window
         case 'l':  // Cmd+L focus address bar, Cmd+Shift+L toggle sidebar
         case 'r':  // Cmd+R reload
         case 'f':  // Cmd+F find in page
+        case 'g':  // Cmd+G find next, Cmd+Shift+G find previous
+        case 'y':  // Cmd+Y show history
         case 'n':  // Cmd+N new window, Cmd+Shift+N private window
         case ',':  // Cmd+, settings
         case '[':  // Cmd+[ back, Cmd+Shift+[ prev tab
@@ -217,8 +226,9 @@ bool ShouldForwardShortcutToApp(const CefKeyEvent &event, NSEvent *nsEvent) {
         return true;
     }
 
-    // Option+Cmd+I (DevTools), Option+Cmd+U (View Source), Option+Cmd+L (Downloads)
-    if (alt && (ch == 'i' || ch == 'u' || ch == 'l' || event.native_key_code == 34)) {
+    // Option+Cmd+I (DevTools), Option+Cmd+U (View Source), Option+Cmd+L (Downloads), Option+Cmd+B (Bookmarks)
+    if (alt && (ch == 'i' || ch == 'u' || ch == 'l' || ch == 'b' ||
+                event.native_key_code == 34 || event.native_key_code == 11)) {
         return true;
     }
 
@@ -675,9 +685,7 @@ class SafariumCefClient : public CefClient,
       CEF_REQUIRE_UI_THREAD();
       std::string urlStr = target_url.ToString();
       if (urlStr.empty()) {
-          // Allow empty about:blank popups if JS wants a popup window, using Alloy style
-          windowInfo.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
-          return false;
+          urlStr = "about:blank";
       }
 
       CEFBridgePopupDisposition disp = CEFBridgePopupDispositionNewForegroundTab;
@@ -691,7 +699,7 @@ class SafariumCefClient : public CefClient,
 
       CEFBridgeEngine *eng = engine_;
       std::string sourceTabId = eng ? [eng tabIdForBrowserIdThreadSafe:browser->GetIdentifier()] : "";
-      NSString *nsURL = ToNSString(target_url);
+      NSString *nsURL = [NSString stringWithUTF8String:urlStr.c_str()] ?: @"about:blank";
       NSString *nsSource = sourceTabId.empty() ? nil : [NSString stringWithUTF8String:sourceTabId.c_str()];
 
       dispatch_async(dispatch_get_main_queue(), ^{
@@ -1250,6 +1258,20 @@ class SafariumCefClient : public CefClient,
       if (keyWin && [keyWin performKeyEquivalent:nsEvent]) {
           return true;
       }
+      // Direct F12 toggle for Web Inspector / DevTools when menu doesn't bind F12
+      if (event.native_key_code == 111 &&
+          !(event.modifiers & (EVENTFLAG_COMMAND_DOWN | EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN))) {
+          CEFBridgeEngine *eng = engine_;
+          auto rec = eng ? [eng tabRecordForBrowserId:browser->GetIdentifier()] : nullptr;
+          if (eng && rec) {
+              if (rec->devToolsWindow && rec->devToolsWindow.isVisible) {
+                  [eng closeDevToolsForTabWithId:[NSString stringWithUTF8String:rec->tabId.c_str()]];
+              } else {
+                  [eng openDevToolsWindowForRecord:rec inspectX:0 inspectY:0 hasInspectPoint:NO];
+              }
+              return true;
+          }
+      }
       return false;
   }
 
@@ -1648,6 +1670,28 @@ class SafariumCefClient : public CefClient,
 
     SafariumTabHostView *hostView = [[SafariumTabHostView alloc] initWithFrame:initialFrame tabId:tabId];
 
+    // Resolve effective light/dark appearance so new tabs never flash white in Dark Mode
+    BOOL isDarkMode = NO;
+    CEFBridgeColorScheme currentScheme;
+    {
+        std::lock_guard<std::mutex> lock(_settings.mutex);
+        currentScheme = _settings.colorScheme;
+    }
+    if (currentScheme == CEFBridgeColorSchemeDark) {
+        isDarkMode = YES;
+    } else if (currentScheme == CEFBridgeColorSchemeSystem) {
+        NSAppearanceName match = [[NSApp effectiveAppearance] bestMatchFromAppearancesWithNames:@[
+            NSAppearanceNameAqua,
+            NSAppearanceNameDarkAqua
+        ]];
+        isDarkMode = [match isEqualToString:NSAppearanceNameDarkAqua];
+    }
+    if (hostView.layer) {
+        hostView.layer.backgroundColor = isDarkMode
+            ? [NSColor colorWithSRGBRed:30.0 / 255.0 green:30.0 / 255.0 blue:30.0 / 255.0 alpha:1.0].CGColor
+            : [NSColor whiteColor].CGColor;
+    }
+
     auto rec = std::make_shared<TabRecord>();
     rec->tabId = std::string([tabId UTF8String]);
     rec->hostView = hostView;
@@ -1668,7 +1712,9 @@ class SafariumCefClient : public CefClient,
     windowInfo.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
 
     CefBrowserSettings browserSettings;
-    browserSettings.background_color = CefColorSetARGB(255, 255, 255, 255);
+    browserSettings.background_color = isDarkMode
+        ? CefColorSetARGB(255, 30, 30, 30)
+        : CefColorSetARGB(255, 255, 255, 255);
 
     CefRefPtr<CefRequestContext> reqCtx = nullptr;
     if (isPrivate) {
@@ -1903,10 +1949,19 @@ class SafariumCefClient : public CefClient,
 
     if (!rec->devToolsWindow) {
         NSRect winRect = NSMakeRect(120, 120, 960, 680);
-        // Keep DevTools on the same screen as the tab's parent window
-        NSScreen *parentScreen = rec->hostView.window.screen;
-        if (parentScreen) {
-            NSRect vf = parentScreen.visibleFrame;
+        // Keep DevTools on the same screen as the tab's parent window (or secondary display when requested)
+        NSScreen *targetScreen = rec->hostView.window.screen;
+        const char *launchDisplay = getenv("SAFARIUM_LAUNCH_DISPLAY");
+        if (!targetScreen && launchDisplay && strcmp(launchDisplay, "secondary") == 0) {
+            for (NSScreen *scr in [NSScreen screens]) {
+                if (scr.frame.origin.x >= 2048.0) {
+                    targetScreen = scr;
+                    break;
+                }
+            }
+        }
+        if (targetScreen) {
+            NSRect vf = targetScreen.visibleFrame;
             winRect = NSMakeRect(vf.origin.x + 60, vf.origin.y + 60,
                                  std::min<CGFloat>(960, vf.size.width - 120),
                                  std::min<CGFloat>(680, vf.size.height - 120));
@@ -1917,6 +1972,8 @@ class SafariumCefClient : public CefClient,
                                                     styleMask:style
                                                       backing:NSBackingStoreBuffered
                                                         defer:NO];
+        // Explicitly setFrame after init so AppKit does not clamp onto primary display
+        [win setFrame:winRect display:NO];
         win.title = @"Safarium Web Inspector";
         win.releasedWhenClosed = NO;
         rec->devToolsWindow = win;

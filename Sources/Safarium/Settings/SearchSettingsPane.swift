@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - SearchSettingsPane (搜索)
+// MARK: - SearchSettingsPane (搜索 — Aligned with 13-settings-search.png)
 
 public struct SearchSettingsPane: View {
     @ObservedObject var settingsStore: SettingsStore
@@ -11,7 +11,7 @@ public struct SearchSettingsPane: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 20) {
                 SafariSettingsRow("搜索引擎") {
                     Picker("", selection: $settingsStore.settings.searchEngine) {
                         ForEach(SearchEngineKind.allCases) { engine in
@@ -19,34 +19,30 @@ public struct SearchSettingsPane: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 210)
-
-                    Text("在地址栏中输入非网址关键词时，将使用 \(settingsStore.settings.searchEngine.displayName) 搜索。")
-                        .font(SafariTypography.settingsFootnote)
-                        .foregroundStyle(SafariColors.secondaryText)
+                    .frame(width: 170, alignment: .leading)
                 }
-
-                Divider()
-                    .padding(.vertical, 2)
 
                 SafariSettingsRow("智能搜索栏", alignment: .top) {
                     Toggle("包括搜索引擎建议", isOn: $settingsStore.settings.includeSearchEngineSuggestions)
                         .toggleStyle(.checkbox)
 
-                    Text("无痕浏览模式下仅使用本地设备端匹配，不会向搜索引擎发送输入内容。")
+                    Text("无痕浏览使用设备端信息提供搜索建议，不会与服务提供商共享数据。")
                         .font(SafariTypography.settingsFootnote)
                         .foregroundStyle(SafariColors.secondaryText)
                         .padding(.leading, 20)
-                        .padding(.bottom, 4)
+                        .frame(maxWidth: 260, alignment: .leading)
+                        .padding(.bottom, 2)
 
-                    Toggle("启用智能搜索栏（书签与历史即时补全）", isOn: $settingsStore.settings.enableSmartSearchField)
+                    Toggle("包括智能搜索栏建议", isOn: $settingsStore.settings.enableSmartSearchField)
                         .toggleStyle(.checkbox)
 
                     Toggle("在后台预加载“最佳搜索结果”", isOn: $settingsStore.settings.preloadTopHitInBackground)
                         .toggleStyle(.checkbox)
                 }
             }
-            .padding(SafariMetrics.Settings.contentPadding)
+            .padding(.top, 22)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 28)
         }
     }
 }

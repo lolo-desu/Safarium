@@ -8,6 +8,7 @@ public struct TabOverviewView: View {
     @ObservedObject public var windowState: BrowserWindowState
 
     @State private var searchText: String = ""
+    @State private var isHoveringNewTabCard: Bool = false
     @FocusState private var isSearchFocused: Bool
 
     public init(appState: AppState, windowState: BrowserWindowState) {
@@ -43,7 +44,7 @@ public struct TabOverviewView: View {
                 HStack {
                     Spacer()
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 3) {
                         Image(systemName: SafariSymbols.search)
                             .font(.system(size: 11.5, weight: .regular))
                             .foregroundStyle(.secondary)
@@ -62,20 +63,29 @@ public struct TabOverviewView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.leading, 6)
+                    .padding(.trailing, 8)
                     .frame(
                         width: SafariMetrics.TabOverview.searchFieldWidth,
                         height: SafariMetrics.TabOverview.searchFieldHeight
                     )
-                    .background {
-                        Capsule()
-                            .fill(SafariColors.activeCapsuleBackground)
-                            .overlay(Capsule().strokeBorder(SafariColors.capsuleBorder, lineWidth: 0.5))
+                    .safariGlass(
+                        .regular,
+                        in: Capsule(),
+                        tint: windowState.isPrivate ? SafariColors.privateModeChromeTint : nil,
+                        interactive: !isSearchFocused
+                    )
+                    .overlay {
+                        if isSearchFocused {
+                            Capsule()
+                                .strokeBorder(SafariColors.focusRing, lineWidth: 2)
+                                .allowsHitTesting(false)
+                        }
                     }
                 }
-                .padding(.top, SafariMetrics.Toolbar.height + SafariMetrics.TabOverview.searchFieldTopInset)
+                .padding(.top, SafariMetrics.Toolbar.height + SafariMetrics.TabOverview.searchFieldTopInset - 2)
                 .padding(.trailing, SafariMetrics.TabOverview.searchFieldRightInset)
-                .padding(.bottom, 31)
+                .padding(.bottom, 33)
 
                 // Tab Grid
                 ScrollView {
@@ -83,8 +93,8 @@ public struct TabOverviewView: View {
                         ForEach(filteredTabs) { tab in
                             TabOverviewCard(
                                 appState: appState,
+                                windowState: windowState,
                                 tab: tab,
-                                isActive: tab.id == windowState.activeTabId,
                                 onSelect: {
                                     withAnimation(SafariAnimation.tabOverview) {
                                         appState.selectTab(tab.id, in: windowState)
@@ -109,10 +119,10 @@ public struct TabOverviewView: View {
                             } label: {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous)
-                                        .fill(Color.primary.opacity(0.14))
+                                        .fill(Color.primary.opacity(isHoveringNewTabCard ? 0.19 : 0.14))
                                     Image(systemName: "plus")
-                                        .font(.system(size: 32, weight: .light))
-                                        .foregroundStyle(Color.primary.opacity(0.55))
+                                        .font(.system(size: 36, weight: .light))
+                                        .foregroundStyle(Color.primary.opacity(0.58))
                                 }
                                 .frame(
                                     width: SafariMetrics.TabOverview.cardWidth,
@@ -121,6 +131,11 @@ public struct TabOverviewView: View {
                             }
                             .buttonStyle(.plain)
                             .help("新建标签页")
+                            .onHover { hovering in
+                                withAnimation(SafariAnimation.hover) {
+                                    isHoveringNewTabCard = hovering
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal, SafariMetrics.TabOverview.gridHorizontalPadding)
@@ -142,12 +157,13 @@ public struct TabOverviewView: View {
 
 private struct TabOverviewCard: View {
     @ObservedObject var appState: AppState
+    @ObservedObject var windowState: BrowserWindowState
     let tab: TabItem
-    let isActive: Bool
     let onSelect: () -> Void
     let onClose: () -> Void
 
     @State private var isHovering: Bool = false
+    @State private var isHoveringClose: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -155,7 +171,7 @@ private struct TabOverviewCard: View {
             ZStack {
                 Text(tab.displayTitle)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.primary.opacity(0.85))
                     .lineLimit(1)
                     .padding(.horizontal, 28)
 
@@ -163,7 +179,7 @@ private struct TabOverviewCard: View {
                     Button(action: onClose) {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(isHoveringClose ? Color.primary.opacity(0.85) : Color.primary.opacity(0.45))
                             .frame(
                                 width: SafariMetrics.TabOverview.closeButtonSize,
                                 height: SafariMetrics.TabOverview.closeButtonSize
@@ -172,6 +188,9 @@ private struct TabOverviewCard: View {
                     }
                     .buttonStyle(.plain)
                     .padding(.leading, 4)
+                    .onHover { hovering in
+                        isHoveringClose = hovering
+                    }
 
                     Spacer()
                 }
@@ -184,15 +203,7 @@ private struct TabOverviewCard: View {
                 Color(nsColor: .textBackgroundColor)
 
                 if tab.isStartPage {
-                    SafariColors.startPageBackground
-                    VStack(spacing: 6) {
-                        Image(systemName: "safari")
-                            .font(.system(size: 26, weight: .light))
-                            .foregroundStyle(.secondary)
-                        Text("起始页")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
+                    Color(nsColor: .textBackgroundColor)
                 } else {
                     VStack(spacing: 8) {
                         if let img = appState.favicon(for: tab.urlString) {
@@ -224,11 +235,11 @@ private struct TabOverviewCard: View {
         .overlay {
             RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous)
                 .strokeBorder(
-                    isActive ? Color.accentColor.opacity(0.85) : SafariColors.capsuleBorder,
-                    lineWidth: isActive ? 2 : 0.5
+                    isHovering ? Color.accentColor.opacity(0.65) : SafariColors.capsuleBorder.opacity(0.6),
+                    lineWidth: isHovering ? 1.5 : 0.5
                 )
         }
-        .shadow(color: .black.opacity(isHovering ? 0.16 : 0.08), radius: isHovering ? 10 : 5, x: 0, y: 2)
+        .shadow(color: .black.opacity(isHovering ? 0.12 : 0.04), radius: isHovering ? 8 : 3, x: 0, y: 1)
         .contentShape(RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous))
         .onHover { hovering in
             withAnimation(SafariAnimation.hover) {
@@ -236,5 +247,18 @@ private struct TabOverviewCard: View {
             }
         }
         .onTapGesture(perform: onSelect)
+        .contextMenu {
+            Button("复制标签页") {
+                appState.duplicateTab(tab.id, in: windowState)
+            }
+            Divider()
+            Button("关闭标签页") {
+                onClose()
+            }
+            Button("关闭其他标签页") {
+                appState.closeOtherTabs(except: tab.id, in: windowState)
+            }
+            .disabled(windowState.visibleTabs.count <= 1)
+        }
     }
 }

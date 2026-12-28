@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Safari Find-in-Page Bar (36 pt strip below toolbar/tabs)
+// MARK: - Safari Find-in-Page Bar (36 pt strip below toolbar/tabs, matching 08-find-in-page.png)
 
 public struct SafariFindBarView: View {
     @ObservedObject public var appState: AppState
@@ -20,130 +20,174 @@ public struct SafariFindBarView: View {
         if result.matchCount == 0 {
             return "未找到"
         }
-        return "\(result.activeMatchOrdinal) / \(result.matchCount)"
+        let activeOrdinal = min(result.matchCount, max(1, result.activeMatchOrdinal))
+        return "\(activeOrdinal) / \(result.matchCount)"
+    }
+
+    private var pillFill: Color {
+        SafariColors.capsuleTrackBackground
     }
 
     public var body: some View {
-        HStack(spacing: 10) {
-            Spacer(minLength: 8)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Spacer(minLength: 8)
 
-            // Match options menu (matches native Safari 26 74x22pt pill with single trailing up/down chevron)
-            Menu {
-                Toggle("区分大小写", isOn: $windowState.findMatchCase)
-                    .onChange(of: windowState.findMatchCase) { _, _ in
-                        appState.performFind(query: windowState.findQuery, forward: true, findNext: false, in: windowState)
-                    }
-            } label: {
-                HStack(spacing: 4) {
+                // Match mode dropdown pill (exact 74x22pt #E8E8EA capsule; .menuStyle(.button)+.plain preserves custom layout & trailing chevron)
+                Menu {
+                    Toggle("区分大小写", isOn: $windowState.findMatchCase)
+                        .onChange(of: windowState.findMatchCase) { _, _ in
+                            appState.performFind(query: windowState.findQuery, forward: true, findNext: false, in: windowState)
+                        }
+                } label: {
                     Text(windowState.findMatchCase ? "区分大小写" : "包含")
                         .font(.system(size: 12))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Spacer(minLength: 2)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.leading, 10)
+                        .padding(.trailing, 24)
+                        .frame(minWidth: 74, alignment: .leading)
+                        .frame(height: 22)
+                        .contentShape(Capsule())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .frame(minWidth: 74)
+                .frame(height: 22)
+                .overlay(alignment: .trailing) {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .padding(.trailing, 9)
+                        .allowsHitTesting(false)
                 }
-                .padding(.horizontal, 10)
-                .frame(width: 74, height: 22)
-                .background(Capsule().fill(SafariColors.capsuleTrackBackground))
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+                .background(Capsule().fill(pillFill))
+                .clipShape(Capsule())
 
-            // Search pill field
-            HStack(spacing: 6) {
-                Image(systemName: SafariSymbols.search)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                Spacer().frame(width: 16)
 
-                TextField("在页面中查找", text: $windowState.findQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .focused($isFieldFocused)
-                    .onSubmit {
-                        appState.performFind(query: windowState.findQuery, forward: true, findNext: true, in: windowState)
-                    }
-                    .onChange(of: windowState.findQuery) { _, newValue in
-                        appState.performFind(query: newValue, forward: true, findNext: false, in: windowState)
-                    }
-
-                if !matchCounterText.isEmpty {
-                    Text(matchCounterText)
+                // Search pill field (exact 480x22pt pill matching 08-find-in-page.png)
+                HStack(spacing: 6) {
+                    Image(systemName: SafariSymbols.search)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .monospacedDigit()
+
+                    TextField("搜索", text: $windowState.findQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .focused($isFieldFocused)
+                        .onSubmit {
+                            appState.performFind(query: windowState.findQuery, forward: true, findNext: true, in: windowState)
+                        }
+                        .onChange(of: windowState.findQuery) { _, newValue in
+                            appState.performFind(query: newValue, forward: true, findNext: false, in: windowState)
+                        }
+
+                    if !matchCounterText.isEmpty {
+                        Text(matchCounterText)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+
+                    if !windowState.findQuery.isEmpty {
+                        Button {
+                            windowState.findQuery = ""
+                            appState.performFind(query: "", in: windowState)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary.opacity(0.75))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .frame(
+                    minWidth: 260,
+                    idealWidth: 480,
+                    maxWidth: 480
+                )
+                .frame(height: 22)
+                .background {
+                    Capsule()
+                        .fill(Color(nsColor: .textBackgroundColor))
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(
+                                    isFieldFocused ? Color.accentColor.opacity(0.85) : SafariColors.divider.opacity(0.55),
+                                    lineWidth: isFieldFocused ? 1.25 : 0.5
+                                )
+                        }
                 }
 
-                if !windowState.findQuery.isEmpty {
+                Spacer().frame(width: 10)
+
+                // Segmented Prev / Next (exact 46x22pt capsule matching 08-find-in-page.png)
+                HStack(spacing: 0) {
                     Button {
-                        windowState.findQuery = ""
-                        appState.performFind(query: "", in: windowState)
+                        appState.performFind(query: windowState.findQuery, forward: false, findNext: true, in: windowState)
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .frame(width: 22.5, height: 22)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(
-                minWidth: 260,
-                idealWidth: SafariMetrics.Overlays.findFieldWidth,
-                maxWidth: 480
-            )
-            .frame(height: SafariMetrics.Overlays.findFieldHeight)
-            .background {
-                Capsule()
-                    .fill(SafariColors.activeCapsuleBackground)
-                    .overlay(Capsule().strokeBorder(SafariColors.capsuleBorder, lineWidth: 0.5))
-            }
+                    .disabled(windowState.findQuery.isEmpty)
 
-            // Segmented Prev / Next (matches 08-find-in-page.png 44x22 capsule)
-            HStack(spacing: 0) {
+                    Divider()
+                        .frame(height: 11)
+                        .opacity(0.55)
+
+                    Button {
+                        appState.performFind(query: windowState.findQuery, forward: true, findNext: true, in: windowState)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .frame(width: 22.5, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(windowState.findQuery.isEmpty)
+                }
+                .frame(width: 46, height: 22)
+                .background(Capsule().fill(pillFill))
+
+                Spacer().frame(width: 8)
+
+                // Done button (exact 48x22pt capsule matching 08-find-in-page.png)
                 Button {
-                    appState.performFind(query: windowState.findQuery, forward: false, findNext: true, in: windowState)
+                    appState.closeFindBar(in: windowState)
                 } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .frame(width: 22, height: 22)
+                    Text("完成")
+                        .font(.system(size: 12, weight: .regular))
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 48)
+                        .frame(height: 22)
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(windowState.findQuery.isEmpty)
+                .background(Capsule().fill(pillFill))
 
-                Divider()
-                    .frame(height: 12)
-
-                Button {
-                    appState.performFind(query: windowState.findQuery, forward: true, findNext: true, in: windowState)
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .frame(width: 22, height: 22)
-                }
-                .buttonStyle(.plain)
-                .disabled(windowState.findQuery.isEmpty)
+                Spacer(minLength: 8)
             }
-            .background(Capsule().fill(SafariColors.capsuleTrackBackground))
+            .frame(height: SafariMetrics.Overlays.findBarHeight - 0.5)
 
-            // Done button (matches 08-find-in-page.png 48x22 pill)
-            Button {
-                appState.closeFindBar(in: windowState)
-            } label: {
-                Text("完成")
-                    .font(.system(size: 12, weight: .regular))
-                    .padding(.horizontal, 12)
-                    .frame(height: 22)
-            }
-            .buttonStyle(.plain)
-            .background(Capsule().fill(SafariColors.capsuleTrackBackground))
-
-            Spacer(minLength: 8)
+            Rectangle()
+                .fill(SafariColors.divider.opacity(0.35))
+                .frame(height: 0.5)
         }
         .frame(height: SafariMetrics.Overlays.findBarHeight)
-        .background(Color(nsColor: .textBackgroundColor).opacity(0.96))
+        .background {
+            if windowState.activeTab?.isStartPage == true {
+                SafariColors.toolbarTint
+            }
+        }
         .onAppear {
             isFieldFocused = true
         }
@@ -153,7 +197,7 @@ public struct SafariFindBarView: View {
     }
 }
 
-// MARK: - Downloads Popover (454 pt wide glass popover)
+// MARK: - Downloads Popover (454 pt wide native popover, matching 09-downloads-popover.png)
 
 public struct DownloadsPopoverView: View {
     @ObservedObject public var appState: AppState
@@ -164,7 +208,7 @@ public struct DownloadsPopoverView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Header (matching 09-downloads-popover.png: no header bottom divider, clean capsule "清除")
+            // Header (09-downloads-popover.png: centered "下载", trailing capsule "清除", no header bottom divider)
             ZStack {
                 Text("下载")
                     .font(SafariTypography.popoverTitle)
@@ -177,14 +221,15 @@ public struct DownloadsPopoverView: View {
                     .buttonStyle(.plain)
                     .font(.system(size: 12, weight: .regular))
                     .padding(.horizontal, 11)
+                    .frame(minWidth: 46)
                     .frame(height: 24)
-                    .background(Capsule().fill(SafariColors.capsuleTrackBackground))
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
                     .disabled(appState.downloads.filter { $0.state != .inProgress }.isEmpty)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .padding(.top, 12)
-            .padding(.bottom, 6)
+            .padding(.bottom, 8)
 
             if appState.downloads.isEmpty {
                 VStack(spacing: 8) {
@@ -200,9 +245,15 @@ public struct DownloadsPopoverView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(appState.downloads) { item in
+                        let items = appState.downloads
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                             downloadRow(item)
-                            Divider().padding(.leading, 60).opacity(0.4)
+                            if index < items.count - 1 {
+                                Divider()
+                                    .padding(.leading, 62)
+                                    .padding(.trailing, 16)
+                                    .opacity(0.45)
+                            }
                         }
                     }
                 }
@@ -270,6 +321,16 @@ public struct DownloadsPopoverView: View {
                     }
                     .buttonStyle(.plain)
                     .help("在访达中显示")
+                } else {
+                    Button {
+                        appState.revealDownloadInFinder(item)
+                    } label: {
+                        Image(systemName: "magnifyingglass.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("在访达中显示")
                 }
             }
         }
@@ -279,6 +340,23 @@ public struct DownloadsPopoverView: View {
         .onTapGesture(count: 2) {
             if item.state == .completed {
                 appState.openDownload(item)
+            }
+        }
+        .contextMenu {
+            if item.state == .completed {
+                Button("打开") {
+                    appState.openDownload(item)
+                }
+            }
+            Button("在访达中显示") {
+                appState.revealDownloadInFinder(item)
+            }
+            if !item.urlString.isEmpty {
+                Divider()
+                Button("拷贝下载地址") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(item.urlString, forType: .string)
+                }
             }
         }
     }
@@ -357,20 +435,26 @@ public struct SiteInfoPopoverView: View {
 
             Divider().opacity(0.5)
 
-            // Page Zoom Controls
+            // Page Zoom Controls (unified capsule control matching native Safari 26)
             HStack {
                 Text("页面缩放")
                     .font(.system(size: 12.5))
                 Spacer()
-                HStack(spacing: 6) {
+                HStack(spacing: 0) {
                     Button {
                         appState.zoomOut(in: windowState)
                     } label: {
                         Image(systemName: "minus")
-                            .frame(width: 26, height: 22)
+                            .font(.system(size: 11, weight: .medium))
+                            .frame(width: 28, height: 24)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
+                    .help("缩小")
+
+                    Divider()
+                        .frame(height: 12)
+                        .opacity(0.5)
 
                     Button {
                         appState.resetZoom(in: windowState)
@@ -379,20 +463,29 @@ public struct SiteInfoPopoverView: View {
                         Text("\(pct)%")
                             .font(.system(size: 12, weight: .medium))
                             .monospacedDigit()
-                            .frame(minWidth: 44)
+                            .frame(minWidth: 46)
+                            .frame(height: 24)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
+                    .help("实际大小")
+
+                    Divider()
+                        .frame(height: 12)
+                        .opacity(0.5)
 
                     Button {
                         appState.zoomIn(in: windowState)
                     } label: {
                         Image(systemName: "plus")
-                            .frame(width: 26, height: 22)
+                            .font(.system(size: 11, weight: .medium))
+                            .frame(width: 28, height: 24)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
+                    .help("放大")
                 }
+                .background(Capsule().fill(Color.primary.opacity(0.07)))
             }
 
             Divider().opacity(0.5)
@@ -451,7 +544,7 @@ public struct ExtensionsPopoverView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Chrome 扩展")
+                Text("扩展")
                     .font(SafariTypography.popoverTitle)
                 Spacer()
                 Button("管理扩展…") {
@@ -482,30 +575,35 @@ public struct ExtensionsPopoverView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
             } else {
-                ForEach(appState.settingsStore.settings.extensions) { ext in
-                    HStack(spacing: 10) {
-                        Image(systemName: SafariSymbols.extensions)
-                            .font(.system(size: 15))
-                            .foregroundStyle(ext.isEnabled ? Color.accentColor : .secondary)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(ext.name)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .lineLimit(1)
-                            Text("v\(ext.version)")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(appState.settingsStore.settings.extensions) { ext in
+                            HStack(spacing: 10) {
+                                Image(systemName: SafariSymbols.extensions)
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(ext.isEnabled ? Color.accentColor : .secondary)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(ext.name)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .lineLimit(1)
+                                    Text("v\(ext.version)")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { ext.isEnabled },
+                                    set: { _ in appState.settingsStore.toggleExtension(id: ext.id) }
+                                ))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.mini)
+                            }
+                            .padding(.vertical, 2)
                         }
-                        Spacer()
-                        Toggle("", isOn: Binding(
-                            get: { ext.isEnabled },
-                            set: { _ in appState.settingsStore.toggleExtension(id: ext.id) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.mini)
                     }
-                    .padding(.vertical, 2)
                 }
+                .frame(maxHeight: 280)
             }
         }
         .padding(14)
@@ -521,6 +619,8 @@ public struct TabGroupsPopoverView: View {
 
     @State private var newGroupName: String = ""
     @State private var isCreatingGroup: Bool = false
+    @State private var hoveredRowId: String?
+    @FocusState private var isNewGroupFieldFocused: Bool
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -528,28 +628,30 @@ public struct TabGroupsPopoverView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             Text("标签页组")
                 .font(SafariTypography.popoverTitle)
                 .padding(.horizontal, 8)
                 .padding(.top, 4)
+                .padding(.bottom, 2)
 
             groupRow(title: "默认标签页", icon: "macwindow", groupId: nil)
 
             if !appState.tabGroups.isEmpty {
-                Divider().opacity(0.4)
+                Divider().opacity(0.4).padding(.vertical, 2)
                 ForEach(appState.tabGroups) { group in
                     groupRow(title: group.name, icon: group.iconName, groupId: group.id)
                 }
             }
 
-            Divider().opacity(0.4)
+            Divider().opacity(0.4).padding(.vertical, 2)
 
             if isCreatingGroup {
                 HStack(spacing: 6) {
                     TextField("标签页组名称", text: $newGroupName)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12))
+                        .focused($isNewGroupFieldFocused)
                         .onSubmit {
                             createGroup()
                         }
@@ -561,6 +663,9 @@ public struct TabGroupsPopoverView: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
+                .onAppear {
+                    isNewGroupFieldFocused = true
+                }
             } else {
                 Button {
                     isCreatingGroup = true
@@ -570,8 +675,18 @@ public struct TabGroupsPopoverView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
+                        .background {
+                            if hoveredRowId == "new-group" {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(SafariColors.capsuleHoverBackground)
+                            }
+                        }
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { hovering in
+                    hoveredRowId = hovering ? "new-group" : nil
+                }
             }
         }
         .padding(8)
@@ -579,7 +694,9 @@ public struct TabGroupsPopoverView: View {
     }
 
     private func groupRow(title: String, icon: String, groupId: UUID?) -> some View {
+        let rowKey = groupId?.uuidString ?? "default"
         let isSelected = windowState.selectedTabGroupId == groupId
+        let isHovered = hoveredRowId == rowKey
         let count = appState.tabsCount(inGroup: groupId, window: windowState)
         return Button {
             appState.selectTabGroup(groupId, in: windowState)
@@ -605,11 +722,17 @@ public struct TabGroupsPopoverView: View {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(SafariColors.sidebarSelectedRow)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(SafariColors.capsuleHoverBackground)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredRowId = hovering ? rowKey : nil
+        }
     }
 
     private func createGroup() {
@@ -631,6 +754,7 @@ public struct JSDialogSheetView: View {
 
     @State private var promptInput: String
     @State private var hasResponded: Bool = false
+    @FocusState private var isPromptFocused: Bool
 
     public init(request: BrowserJSDialogRequest, onDismiss: @escaping () -> Void) {
         self.request = request
@@ -659,16 +783,21 @@ public struct JSDialogSheetView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(headerTitle)
                         .font(.system(size: 14, weight: .semibold))
-                    Text(request.messageText)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ScrollView {
+                        Text(request.messageText)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxHeight: 200)
                 }
             }
 
             if request.kind == .prompt {
                 TextField("请输入内容", text: $promptInput)
                     .textFieldStyle(.roundedBorder)
+                    .focused($isPromptFocused)
                     .onSubmit {
                         respond(accepted: true)
                     }
@@ -691,6 +820,11 @@ public struct JSDialogSheetView: View {
         }
         .padding(20)
         .frame(width: 400)
+        .onAppear {
+            if request.kind == .prompt {
+                isPromptFocused = true
+            }
+        }
         .onDisappear {
             if !hasResponded {
                 hasResponded = true
@@ -716,6 +850,7 @@ public struct HTTPAuthSheetView: View {
     @State private var username: String = ""
     @State private var password: String = ""
     @State private var hasResponded: Bool = false
+    @FocusState private var isUsernameFocused: Bool
 
     public init(request: BrowserHTTPAuthRequest, onDismiss: @escaping () -> Void) {
         self.request = request
@@ -740,6 +875,7 @@ public struct HTTPAuthSheetView: View {
             VStack(spacing: 8) {
                 TextField("用户名", text: $username)
                     .textFieldStyle(.roundedBorder)
+                    .focused($isUsernameFocused)
                 SecureField("密码", text: $password)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit {
@@ -763,6 +899,9 @@ public struct HTTPAuthSheetView: View {
         }
         .padding(20)
         .frame(width: 380)
+        .onAppear {
+            isUsernameFocused = true
+        }
         .onDisappear {
             if !hasResponded {
                 hasResponded = true
@@ -786,7 +925,7 @@ public struct HTTPAuthSheetView: View {
     }
 }
 
-// MARK: - Bottom-Left Hover URL Status Pill & Transient Toast
+// MARK: - Bottom-Left Hover URL Status Pill & Transient Toast (100% Pure Native macOS 26 Liquid Glass)
 
 public struct HoverURLStatusPill: View {
     public let urlString: String
@@ -803,9 +942,8 @@ public struct HoverURLStatusPill: View {
             .truncationMode(.middle)
             .padding(.horizontal, 9)
             .frame(height: SafariMetrics.Overlays.statusPillHeight)
-            .frame(maxWidth: 460, alignment: .leading)
             .safariGlassCard(cornerRadius: SafariMetrics.Overlays.statusPillCornerRadius, style: .regular)
-            .shadow(color: .black.opacity(0.12), radius: 6, x: 0, y: 2)
+            .frame(maxWidth: 460, alignment: .leading)
             .padding(SafariMetrics.Overlays.statusPillInset)
             .allowsHitTesting(false)
     }
@@ -825,7 +963,6 @@ public struct SafariToastPill: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             .safariGlass(.regular, in: Capsule())
-            .shadow(color: .black.opacity(0.16), radius: 10, x: 0, y: 4)
             .allowsHitTesting(false)
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: - SettingsWindowView (Authentic macOS 26 Tahoe Safari Preferences)
@@ -5,6 +6,7 @@ import SwiftUI
 public struct SettingsWindowView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var settingsStore: SettingsStore
+    @State private var isHelpAlertPresented: Bool = false
 
     public init(appState: AppState, settingsStore: SettingsStore) {
         self.appState = appState
@@ -13,20 +15,17 @@ public struct SettingsWindowView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Top 32pt centered titlebar strip matching macOS 26 Safari Settings
+            // Top 28pt centered titlebar strip + 55pt toolbar tab strip + 4pt bottom pad = 87pt (exact match to Safari 26)
             Text(appState.selectedSettingsPane.displayName)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(SafariColors.primaryText)
                 .frame(maxWidth: .infinity)
-                .frame(height: SafariMetrics.Settings.titlebarHeight)
-                .background(Color(nsColor: .windowBackgroundColor))
+                .frame(height: 28)
 
-            // Centered NSToolbar-style SF Symbol tab strip matching macOS 26 Safari Settings
+            // Centered native macOS 26 Liquid Glass SF Symbol tab strip
             settingsToolbarStrip
                 .padding(.horizontal, 16)
-                .padding(.top, 0)
-                .padding(.bottom, 8)
-                .background(Color(nsColor: .windowBackgroundColor))
+                .padding(.bottom, 4)
 
             Divider()
 
@@ -42,8 +41,6 @@ public struct SettingsWindowView: View {
                         SearchSettingsPane(settingsStore: settingsStore)
                     case .privacy:
                         PrivacySettingsPane(appState: appState, settingsStore: settingsStore)
-                    case .appearance:
-                        AppearanceSettingsPane(appState: appState, settingsStore: settingsStore)
                     case .extensions:
                         ExtensionsSettingsPane(settingsStore: settingsStore)
                     case .advanced:
@@ -52,40 +49,64 @@ public struct SettingsWindowView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                // Subtle native Safari 26 circular "?" help badge in bottom-right
-                Image(systemName: "questionmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(SafariColors.secondaryText)
-                    .frame(width: 22, height: 22)
-                    .background(SafariColors.capsuleTrackBackground, in: Circle())
-                    .padding(14)
-                    .help("Safarium 设置帮助")
+                // Genuine AppKit macOS 26 circular "?" help button in bottom-right
+                NativeSafariHelpButton {
+                    isHelpAlertPresented = true
+                }
+                .frame(width: 24, height: 24)
+                .padding(.trailing, 16)
+                .padding(.bottom, 14)
+                .help("Safarium 设置帮助")
             }
         }
         .frame(minWidth: SafariMetrics.Settings.windowWidth, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
-        .ignoresSafeArea(.all, edges: .top)
+        .ignoresSafeArea(.all)
+        .alert("Safarium \(appState.selectedSettingsPane.displayName)设置", isPresented: $isHelpAlertPresented) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(helpMessage(for: appState.selectedSettingsPane))
+        }
     }
 
     private var settingsToolbarStrip: some View {
-        HStack(spacing: 8) {
-            ForEach(SettingsPaneKind.allCases) { pane in
-                SettingsToolbarTabButton(
-                    pane: pane,
-                    isSelected: appState.selectedSettingsPane == pane
-                ) {
-                    withAnimation(SafariAnimation.hover) {
-                        appState.selectedSettingsPane = pane
+        SafariGlassContainer(spacing: 6) {
+            HStack(spacing: 6) {
+                ForEach(SettingsPaneKind.allCases) { pane in
+                    SettingsToolbarTabButton(
+                        pane: pane,
+                        isSelected: appState.selectedSettingsPane == pane
+                    ) {
+                        withAnimation(SafariAnimation.hover) {
+                            appState.selectedSettingsPane = pane
+                        }
                     }
                 }
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: SafariMetrics.Settings.toolbarHeight)
+        .frame(height: 55)
+    }
+
+    private func helpMessage(for pane: SettingsPaneKind) -> String {
+        switch pane {
+        case .general:
+            return "配置新建窗口与标签页行为、默认主页、历史记录保留期限以及文件下载位置。"
+        case .tabs:
+            return "切换单独或紧凑标签页布局，并配置标签页快捷键与链接打开方式。"
+        case .search:
+            return "选择默认搜索引擎，并控制智能搜索栏建议与最佳搜索结果预加载。"
+        case .privacy:
+            return "启用跨站追踪阻止、隐藏 IP、仅 HTTPS 连接以及清理网站缓存与 Cookie。"
+        case .extensions:
+            return "管理已解压的 Chrome 扩展（Manifest V3 / V2），随时启用、停用或重新加载。"
+        case .advanced:
+            return "配置智能搜索栏完整网址显示、User-Agent、网页渲染及开发者菜单功能。"
+        }
     }
 }
 
-// MARK: - Elevated Tahoe Selected Tab Button
+// MARK: - Native macOS 26 Liquid Glass Selected Tab Button
 
 private struct SettingsToolbarTabButton: View {
     let pane: SettingsPaneKind
@@ -100,56 +121,82 @@ private struct SettingsToolbarTabButton: View {
         case .tabs: return SafariSymbols.settingsTabs
         case .search: return SafariSymbols.settingsSearch
         case .privacy: return SafariSymbols.settingsPrivacy
-        case .appearance: return SafariSymbols.settingsAppearance
         case .extensions: return SafariSymbols.settingsExtensions
         case .advanced: return SafariSymbols.settingsAdvanced
         }
     }
 
+    private var cardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: SafariMetrics.Settings.tabButtonCornerRadius, style: .continuous)
+    }
+
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: iconName)
-                    .font(.system(size: 19, weight: .regular))
-                    .foregroundStyle(isSelected ? Color.accentColor : SafariColors.secondaryText)
-                    .frame(height: 24)
-
-                Text(pane.displayName)
-                    .font(SafariTypography.settingsTabLabel)
-                    .foregroundStyle(isSelected ? Color.accentColor : SafariColors.secondaryText)
-                    .lineLimit(1)
-            }
-            .frame(
-                width: SafariMetrics.Settings.tabButtonWidth + 8,
-                height: SafariMetrics.Settings.tabButtonHeight
-            )
-            .background {
-                if isSelected {
-                    RoundedRectangle(
-                        cornerRadius: SafariMetrics.Settings.tabButtonCornerRadius,
-                        style: .continuous
-                    )
-                    .fill(SafariColors.settingsSelectedTabBackground)
-                    .shadow(color: .black.opacity(0.09), radius: 5, x: 0, y: 2)
-                    .overlay {
-                        RoundedRectangle(
-                            cornerRadius: SafariMetrics.Settings.tabButtonCornerRadius,
-                            style: .continuous
-                        )
-                        .strokeBorder(SafariColors.capsuleBorder, lineWidth: 0.5)
-                    }
-                } else if isHovered {
-                    RoundedRectangle(
-                        cornerRadius: SafariMetrics.Settings.tabButtonCornerRadius,
-                        style: .continuous
-                    )
-                    .fill(SafariColors.capsuleHoverBackground)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: SafariMetrics.Settings.tabButtonCornerRadius, style: .continuous))
+            tabContent
+                .modifier(SelectedTabGlassModifier(isSelected: isSelected, isHovered: isHovered, shape: cardShape))
+                .contentShape(cardShape)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+    }
+
+    private var tabContent: some View {
+        VStack(spacing: 3) {
+            Image(systemName: iconName)
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(isSelected ? Color.accentColor : SafariColors.primaryText.opacity(0.55))
+                .frame(height: 24)
+
+            Text(pane.displayName)
+                .font(SafariTypography.settingsTabLabel)
+                .foregroundStyle(isSelected ? Color.accentColor : SafariColors.primaryText.opacity(0.62))
+                .lineLimit(1)
+        }
+        .frame(width: 62, height: 52)
+    }
+}
+
+private struct SelectedTabGlassModifier: ViewModifier {
+    let isSelected: Bool
+    let isHovered: Bool
+    let shape: RoundedRectangle
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isSelected {
+            content.safariGlass(.regular, in: shape)
+        } else if isHovered {
+            content.background(SafariColors.capsuleHoverBackground, in: shape)
+        } else {
+            content
+        }
+    }
+}
+
+// MARK: - Native AppKit macOS 26 Circular Help Button
+
+private struct NativeSafariHelpButton: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(action: action)
+    }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: "", target: context.coordinator, action: #selector(Coordinator.clicked))
+        button.bezelStyle = .helpButton
+        button.setButtonType(.momentaryPushIn)
+        return button
+    }
+
+    func updateNSView(_ nsView: NSButton, context: Context) {
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
+        @objc func clicked() { action() }
     }
 }
 
@@ -171,13 +218,13 @@ struct SafariSettingsRow<Content: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: alignment, spacing: SafariMetrics.Settings.formRowSpacing) {
+        HStack(alignment: alignment, spacing: 10) {
             Text(label.isEmpty ? "" : "\(label)：")
                 .font(SafariTypography.settingsLabel)
                 .foregroundStyle(SafariColors.primaryText)
-                .frame(width: SafariMetrics.Settings.formLabelWidth, alignment: .trailing)
+                .frame(width: 210, alignment: .trailing)
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 content()
             }
             .frame(maxWidth: .infinity, alignment: .leading)

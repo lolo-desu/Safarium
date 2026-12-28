@@ -13,7 +13,7 @@ public struct StartPageView: View {
     @State private var editingFavorite: BookmarkItem? = nil
     @State private var isPrivacyDetailsSheetPresented = false
     @State private var showAllFavorites = false
-    @State private var isFavoritesHeaderHovered = false
+    @State private var showAllReadingList = false
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -147,10 +147,16 @@ public struct StartPageView: View {
             Spacer()
         }
         .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: SafariMetrics.StartPage.privacyCardCornerRadius, style: .continuous)
-                .fill(privacyOuterFill)
-        )
+        .background {
+            if !hasCustomWallpaper {
+                RoundedRectangle(cornerRadius: SafariMetrics.StartPage.privacyCardCornerRadius, style: .continuous)
+                    .fill(privacyOuterFill)
+            }
+        }
+        .modifier(StartPageWallpaperGlassModifier(
+            enabled: hasCustomWallpaper,
+            cornerRadius: SafariMetrics.StartPage.privacyCardCornerRadius
+        ))
     }
 
     // MARK: - Section Router
@@ -185,25 +191,10 @@ public struct StartPageView: View {
         let displayed = showAllFavorites ? allFavorites : Array(allFavorites.prefix(maxCompactCount))
 
         return VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
                 Text("个人收藏")
                     .font(SafariTypography.startPageSectionTitle)
                     .foregroundStyle(SafariColors.primaryText)
-
-                Button {
-                    isAddFavoriteSheetPresented = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(SafariColors.secondaryText)
-                        .frame(width: 20, height: 20)
-                        .background(
-                            Circle().fill(isFavoritesHeaderHovered ? SafariColors.capsuleHoverBackground : Color.clear)
-                        )
-                }
-                .buttonStyle(.plain)
-                .opacity(isFavoritesHeaderHovered || allFavorites.isEmpty ? 1.0 : 0.0)
-                .help("添加个人收藏")
 
                 Spacer()
 
@@ -218,7 +209,6 @@ public struct StartPageView: View {
                     .foregroundStyle(SafariColors.secondaryText)
                 }
             }
-            .onHover { isFavoritesHeaderHovered = $0 }
 
             let columns = Array(
                 repeating: GridItem(
@@ -278,6 +268,7 @@ public struct StartPageView: View {
                         entry: entry,
                         favicon: appState.favicon(for: entry.urlString),
                         cardFill: privacyOuterFill,
+                        useGlassCard: hasCustomWallpaper,
                         onOpen: {
                             appState.navigateActiveTab(to: entry.urlString, in: windowState)
                         },
@@ -314,38 +305,52 @@ public struct StartPageView: View {
 
             HStack(alignment: .top, spacing: 24) {
                 // Left summary column (matches native Safari 26 shield + summary + blue "更多内容")
-                VStack(alignment: .leading, spacing: 14) {
-                    // Pixel-clean split two-tone green/white shield matching native Safari 26
-                    Image(systemName: "shield.fill")
-                        .font(.system(size: 40))
-                        .foregroundStyle(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: Color(red: 0.20, green: 0.80, blue: 0.34), location: 0.0),
-                                    .init(color: Color(red: 0.16, green: 0.74, blue: 0.30), location: 0.498),
-                                    .init(color: Color(red: 0.96, green: 0.97, blue: 0.98), location: 0.502),
-                                    .init(color: Color(red: 0.86, green: 0.88, blue: 0.90), location: 1.0)
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
+                VStack(alignment: .leading, spacing: 0) {
+                    // Exact native Safari 26 two-tone green/white shield (green left + white right + green rim)
+                    ZStack {
+                        Image(systemName: "shield.fill")
+                            .font(.system(size: 42, weight: .regular))
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.98, green: 0.98, blue: 0.99),
+                                        Color(red: 0.89, green: 0.90, blue: 0.92)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
                             )
-                        )
-                        .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
-                        .frame(width: 44, height: 46, alignment: .leading)
-                        .padding(.top, 8)
-                        .padding(.leading, 14)
+                        Image(systemName: "shield.lefthalf.filled")
+                            .font(.system(size: 42, weight: .regular))
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.28, green: 0.84, blue: 0.36),
+                                        Color(red: 0.14, green: 0.72, blue: 0.26)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                    }
+                    .frame(width: 44, height: 48, alignment: .leading)
+                    .padding(.top, 20)
+                    .padding(.leading, 24)
 
                     Text(
                         settingsStore.settings.blockTrackersAndAds
                             ? "Safarium 浏览器会阻止追踪器剖析你的信息。"
                             : "跨站追踪器拦截当前已关闭，可在隐私设置中重新开启。"
                     )
-                    .font(SafariTypography.privacyBody)
+                    .font(.system(size: 14.5, weight: .regular))
                     .foregroundStyle(SafariColors.primaryText)
+                    .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 14)
+                    .padding(.top, 24)
+                    .padding(.leading, 24)
+                    .padding(.trailing, 8)
 
-                    Spacer(minLength: 12)
+                    Spacer(minLength: 16)
 
                     Button("更多内容") {
                         isPrivacyDetailsSheetPresented = true
@@ -353,86 +358,93 @@ public struct StartPageView: View {
                     .buttonStyle(.plain)
                     .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(Color.accentColor)
-                    .padding(.leading, 14)
+                    .padding(.leading, 24)
                     .padding(.bottom, 4)
                 }
-                .frame(width: 268, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                // Right metrics column ("过去 30 天" + 2 side-by-side cards + 1 bottom top-tracker card)
-                VStack(alignment: .leading, spacing: 12) {
+                // Right metrics column (exact 340pt width matching native Safari 26: "过去 30 天" + 2×(162.5×95pt) + 1×(340×104pt))
+                VStack(alignment: .leading, spacing: 10) {
                     Text("过去 30 天")
-                        .font(SafariTypography.privacyMetricCaption)
+                        .font(.system(size: 12, weight: .regular))
                         .foregroundStyle(SafariColors.secondaryText)
-                        .padding(.leading, 4)
+                        .padding(.leading, 8)
 
-                    HStack(spacing: 12) {
-                        privacyMetricSubCard(
-                            caption: "被阻止剖析你信息的追踪器",
-                            value: "\(blockedCount)"
-                        )
+                    VStack(spacing: 15) {
+                        HStack(spacing: 15) {
+                            privacyMetricSubCard(
+                                caption: "被阻止剖析你信息的追踪器",
+                                value: "\(blockedCount)"
+                            )
 
-                        privacyMetricSubCard(
-                            caption: "联系过追踪器的网站",
-                            value: blockedCount > 0 ? "\(sitesContactedPercent)%" : "0%"
-                        )
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("最常联系的追踪器")
-                            .font(SafariTypography.privacyMetricCaption)
-                            .foregroundStyle(SafariColors.secondaryText)
-
-                        if let top = topDomain {
-                            Text("已阻止 \(top.domain) 共 \(top.count) 次跨站剖析你的信息")
-                                .font(SafariTypography.privacyHighlight)
-                                .foregroundStyle(SafariColors.primaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } else {
-                            Text("暂未拦截到追踪器，浏览网页时将由内置拦截引擎实时统计。")
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(SafariColors.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
+                            privacyMetricSubCard(
+                                caption: "联系过追踪器的网站",
+                                value: blockedCount > 0 ? "\(sitesContactedPercent)%" : "0%"
+                            )
                         }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("最常联系的追踪器")
+                                .font(.system(size: 11.5, weight: .regular))
+                                .foregroundStyle(SafariColors.secondaryText)
+
+                            if let top = topDomain {
+                                Text("已阻止 \(top.domain) 共 \(top.count) 次跨站剖析你的信息")
+                                    .font(.system(size: 16.5, weight: .semibold))
+                                    .foregroundStyle(SafariColors.primaryText)
+                                    .lineSpacing(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Text("暂未拦截到追踪器，浏览网页时将实时统计。")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(SafariColors.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 14)
+                        .background(
+                            RoundedRectangle(cornerRadius: SafariMetrics.StartPage.privacySubCardCornerRadius, style: .continuous)
+                                .fill(privacyInnerFill)
+                        )
                     }
-                    .frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
-                    .padding(SafariMetrics.StartPage.privacySubCardPadding)
-                    .background(
-                        RoundedRectangle(cornerRadius: SafariMetrics.StartPage.privacySubCardCornerRadius, style: .continuous)
-                            .fill(privacyInnerFill)
-                    )
                 }
-                .frame(maxWidth: .infinity)
+                .frame(width: 340, alignment: .leading)
             }
             .padding(SafariMetrics.StartPage.privacyCardPadding)
-            .frame(minHeight: 274)
-            .background(
-                RoundedRectangle(cornerRadius: SafariMetrics.StartPage.privacyCardCornerRadius, style: .continuous)
-                    .fill(privacyOuterFill)
-            )
+            .frame(minHeight: 278)
             .background {
-                if hasCustomWallpaper {
+                if !hasCustomWallpaper {
                     RoundedRectangle(cornerRadius: SafariMetrics.StartPage.privacyCardCornerRadius, style: .continuous)
-                        .fill(.ultraThinMaterial)
+                        .fill(privacyOuterFill)
                 }
             }
+            .modifier(StartPageWallpaperGlassModifier(
+                enabled: hasCustomWallpaper,
+                cornerRadius: SafariMetrics.StartPage.privacyCardCornerRadius
+            ))
         }
     }
 
     private func privacyMetricSubCard(caption: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             Text(caption)
-                .font(SafariTypography.privacyMetricCaption)
+                .font(.system(size: 11.5, weight: .regular))
                 .foregroundStyle(SafariColors.secondaryText)
                 .lineLimit(2)
-                .frame(height: 28, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 8)
 
             Text(value)
-                .font(SafariTypography.privacyMetricValue)
+                .font(.system(size: 21, weight: .bold))
                 .foregroundStyle(SafariColors.primaryText)
                 .monospacedDigit()
         }
-        .frame(maxWidth: .infinity, minHeight: 76, alignment: .topLeading)
-        .padding(SafariMetrics.StartPage.privacySubCardPadding)
+        .frame(maxWidth: .infinity, minHeight: 95, maxHeight: 95, alignment: .topLeading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 14)
         .background(
             RoundedRectangle(cornerRadius: SafariMetrics.StartPage.privacySubCardCornerRadius, style: .continuous)
                 .fill(privacyInnerFill)
@@ -442,7 +454,8 @@ public struct StartPageView: View {
     // MARK: - 4. 阅读列表 (Reading List)
 
     private var readingListSection: some View {
-        let items = Array(appState.readingList.prefix(4))
+        let allItems = appState.readingList
+        let items = showAllReadingList ? allItems : Array(allItems.prefix(4))
 
         return VStack(alignment: .leading, spacing: SafariMetrics.StartPage.sectionHeaderBottomSpacing) {
             HStack(alignment: .firstTextBaseline) {
@@ -452,15 +465,16 @@ public struct StartPageView: View {
 
                 Spacer()
 
-                Button("在边栏中查看") {
-                    withAnimation(SafariAnimation.sidebarToggle) {
-                        windowState.sidebarSection = .readingList
-                        windowState.isSidebarVisible = true
+                if allItems.count > 4 {
+                    Button(showAllReadingList ? "收起" : "全部显示") {
+                        withAnimation(SafariAnimation.tabSwitch) {
+                            showAllReadingList.toggle()
+                        }
                     }
+                    .buttonStyle(.plain)
+                    .font(SafariTypography.startPageAction)
+                    .foregroundStyle(SafariColors.secondaryText)
                 }
-                .buttonStyle(.plain)
-                .font(SafariTypography.startPageAction)
-                .foregroundStyle(SafariColors.secondaryText)
             }
 
             LazyVGrid(
@@ -472,6 +486,7 @@ public struct StartPageView: View {
                         item: item,
                         favicon: appState.favicon(for: item.urlString),
                         cardFill: privacyOuterFill,
+                        useGlassCard: hasCustomWallpaper,
                         onOpen: {
                             appState.navigateActiveTab(to: item.urlString, in: windowState)
                         },
@@ -507,7 +522,8 @@ public struct StartPageView: View {
                     RecentlyClosedRowCard(
                         record: record,
                         favicon: appState.favicon(for: record.urlString),
-                        cardFill: privacyOuterFill
+                        cardFill: privacyOuterFill,
+                        useGlassCard: hasCustomWallpaper
                     ) {
                         appState.reopenClosedTab(record, in: windowState)
                     }
@@ -537,7 +553,7 @@ public struct StartPageView: View {
         } label: {
             Text("编辑")
                 .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(SafariColors.primaryText)
+                .foregroundStyle(Color.primary.opacity(0.82))
                 .frame(
                     width: SafariMetrics.StartPage.editButtonWidth,
                     height: SafariMetrics.StartPage.editButtonHeight
@@ -545,8 +561,7 @@ public struct StartPageView: View {
                 .safariGlass(
                     .regular,
                     in: Capsule(),
-                    interactive: true,
-                    intensity: settingsStore.settings.glassTranslucencyIntensity
+                    interactive: true
                 )
         }
         .buttonStyle(.plain)
@@ -575,68 +590,39 @@ private struct FavoriteTileView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            ZStack(alignment: .topTrailing) {
-                Button(action: onOpen) {
-                    ZStack {
-                        RoundedRectangle(
-                            cornerRadius: SafariMetrics.StartPage.favoriteIconCornerRadius,
-                            style: .continuous
-                        )
-                        .fill(tileBaseColor)
-
-                        if let favicon {
-                            Image(nsImage: favicon)
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: .fit)
-                                .frame(width: 44, height: 44)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        } else {
-                            Text(bookmark.monogram)
-                                .font(SafariTypography.favoriteMonogram)
-                                .foregroundStyle(.white)
-                        }
-                    }
-                    .frame(
-                        width: SafariMetrics.StartPage.favoriteIconSize,
-                        height: SafariMetrics.StartPage.favoriteIconSize
+            Button(action: onOpen) {
+                ZStack {
+                    RoundedRectangle(
+                        cornerRadius: SafariMetrics.StartPage.favoriteIconCornerRadius,
+                        style: .continuous
                     )
-                    .shadow(
-                        color: .black.opacity(isHovered ? 0.22 : 0.10),
-                        radius: isHovered ? 8 : 3,
-                        x: 0,
-                        y: isHovered ? 4 : 1.5
-                    )
-                }
-                .buttonStyle(.plain)
+                    .fill(tileBaseColor)
 
-                if isHovered {
-                    HStack(spacing: 3) {
-                        Button(action: onEdit) {
-                            Image(systemName: "pencil")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(.primary)
-                                .frame(width: 17, height: 17)
-                                .background(.ultraThickMaterial, in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("编辑")
-
-                        Button(action: onDelete) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(.primary)
-                                .frame(width: 17, height: 17)
-                                .background(.ultraThickMaterial, in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("删除")
+                    if let favicon {
+                        Image(nsImage: favicon)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 44, height: 44)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    } else {
+                        Text(bookmark.monogram)
+                            .font(.system(size: 34, weight: .regular))
+                            .foregroundStyle(.white)
                     }
-                    .padding(4)
-                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
+                .frame(
+                    width: SafariMetrics.StartPage.favoriteIconSize,
+                    height: SafariMetrics.StartPage.favoriteIconSize
+                )
+                .shadow(
+                    color: .black.opacity(isHovered ? 0.16 : 0.08),
+                    radius: isHovered ? 5 : 2,
+                    x: 0,
+                    y: isHovered ? 2.5 : 1
+                )
             }
-            .scaleEffect(isHovered ? 1.025 : 1.0)
+            .buttonStyle(.plain)
             .animation(SafariAnimation.hover, value: isHovered)
 
             Text(bookmark.title)
@@ -670,44 +656,21 @@ private struct FrequentlyVisitedCard: View {
     let entry: HistoryEntry
     let favicon: NSImage?
     let cardFill: Color
+    let useGlassCard: Bool
     let onOpen: () -> Void
     let onOpenNewTab: () -> Void
     let onRemove: () -> Void
 
-    @State private var isHovered = false
-
     var body: some View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    SiteIconBadge(
-                        title: entry.title,
-                        domain: entry.domain,
-                        favicon: favicon,
-                        size: 28,
-                        cornerRadius: 7
-                    )
-
-                    Spacer()
-
-                    if isHovered {
-                        Button(action: onRemove) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(SafariColors.secondaryText)
-                                .frame(width: 18, height: 18)
-                                .background(SafariColors.capsuleHoverBackground, in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                    } else if entry.visitCount > 1 {
-                        Text("\(entry.visitCount) 次")
-                            .font(SafariTypography.badge)
-                            .foregroundStyle(SafariColors.secondaryText)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(SafariColors.capsuleTrackBackground, in: Capsule())
-                    }
-                }
+                SiteIconBadge(
+                    title: entry.title,
+                    domain: entry.domain,
+                    favicon: favicon,
+                    size: 28,
+                    cornerRadius: 7
+                )
 
                 Text(entry.title)
                     .font(.system(size: 12, weight: .medium))
@@ -721,20 +684,20 @@ private struct FrequentlyVisitedCard: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(cardFill)
-            )
-            .scaleEffect(isHovered ? 1.015 : 1.0)
-            .animation(SafariAnimation.hover, value: isHovered)
+            .background {
+                if !useGlassCard {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(cardFill)
+                }
+            }
+            .modifier(StartPageWallpaperGlassModifier(enabled: useGlassCard, cornerRadius: 14))
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
         .contextMenu {
             Button("打开") { onOpen() }
             Button("在新标签页中打开") { onOpenNewTab() }
             Divider()
-            Button("删除记录", role: .destructive) { onRemove() }
+            Button("删除", role: .destructive) { onRemove() }
         }
     }
 }
@@ -745,11 +708,10 @@ private struct StartPageReadingListCard: View {
     let item: ReadingListItem
     let favicon: NSImage?
     let cardFill: Color
+    let useGlassCard: Bool
     let onOpen: () -> Void
     let onToggleRead: () -> Void
     let onRemove: () -> Void
-
-    @State private var isHovered = false
 
     var body: some View {
         Button(action: onOpen) {
@@ -763,17 +725,10 @@ private struct StartPageReadingListCard: View {
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        if !item.isRead {
-                            Circle()
-                                .fill(Color.accentColor)
-                                .frame(width: 6, height: 6)
-                        }
-                        Text(item.title)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(SafariColors.primaryText)
-                            .lineLimit(1)
-                    }
+                    Text(item.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SafariColors.primaryText)
+                        .lineLimit(1)
 
                     if !item.summary.isEmpty {
                         Text(item.summary)
@@ -792,15 +747,15 @@ private struct StartPageReadingListCard: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(cardFill)
-            )
-            .scaleEffect(isHovered ? 1.01 : 1.0)
-            .animation(SafariAnimation.hover, value: isHovered)
+            .background {
+                if !useGlassCard {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(cardFill)
+                }
+            }
+            .modifier(StartPageWallpaperGlassModifier(enabled: useGlassCard, cornerRadius: 14))
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
         .contextMenu {
             Button("打开") { onOpen() }
             Button(item.isRead ? "标为未读" : "标为已读") { onToggleRead() }
@@ -816,9 +771,8 @@ private struct RecentlyClosedRowCard: View {
     let record: ClosedTabRecord
     let favicon: NSImage?
     let cardFill: Color
+    let useGlassCard: Bool
     let onReopen: () -> Void
-
-    @State private var isHovered = false
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -849,21 +803,18 @@ private struct RecentlyClosedRowCard: View {
                 }
 
                 Spacer()
-
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 11))
-                    .foregroundStyle(SafariColors.secondaryText)
-                    .opacity(isHovered ? 1 : 0.45)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(cardFill)
-            )
+            .background {
+                if !useGlassCard {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(cardFill)
+                }
+            }
+            .modifier(StartPageWallpaperGlassModifier(enabled: useGlassCard, cornerRadius: 12))
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
     }
 }
 
@@ -883,19 +834,27 @@ struct SiteIconBadge: View {
         return "S"
     }
 
+    private var adaptiveFaviconBacking: Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(srgbRed: 44.0 / 255.0, green: 44.0 / 255.0, blue: 46.0 / 255.0, alpha: 1.0)
+                : NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.94)
+        })
+    }
+
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(StartPageColorHelper.deterministicColor(for: domain))
-
             if let favicon {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(adaptiveFaviconBacking)
                 Image(nsImage: favicon)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .padding(size * 0.14)
-                    .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             } else {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(StartPageColorHelper.deterministicColor(for: domain))
                 Text(monogram)
                     .font(.system(size: size * 0.46, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
@@ -1097,5 +1056,21 @@ private struct PrivacyReportDetailSheet: View {
         }
         .padding(20)
         .frame(width: 460)
+    }
+}
+
+// MARK: - Native macOS 26 Liquid Glass Helper for Wallpaper-Backed Cards
+
+private struct StartPageWallpaperGlassModifier: ViewModifier {
+    let enabled: Bool
+    let cornerRadius: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.safariGlassCard(cornerRadius: cornerRadius, style: .popover)
+        } else {
+            content
+        }
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Main AppKit entry point ensuring `SafariumApplication` (implementing CEF's `CefAppProtocol`)
@@ -20,6 +21,8 @@ public final class SafariumAppDelegate: NSObject, NSApplicationDelegate {
     public private(set) var appState: AppState!
     private var windowControllers: [UUID: SafariWindowController] = [:]
     private var settingsWindowController: SettingsWindowController?
+    private var developMenuItem: NSMenuItem?
+    private var cancellables: Set<AnyCancellable> = []
     private var windowCounter: Int = 0
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
@@ -53,6 +56,14 @@ public final class SafariumAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         buildMainMenu()
+
+        settingsStore.$settings
+            .map(\.showDevelopMenu)
+            .removeDuplicates()
+            .sink { [weak self] show in
+                self?.developMenuItem?.isHidden = !show
+            }
+            .store(in: &cancellables)
 
         // Optional initial URL via environment variable for quick verification
         let envURL = ProcessInfo.processInfo.environment["SAFARIUM_INITIAL_URL"]
@@ -167,6 +178,7 @@ public final class SafariumAppDelegate: NSObject, NSApplicationDelegate {
         let viewMenuItem = NSMenuItem()
         let viewMenu = NSMenu(title: "显示")
         addItem(to: viewMenu, title: "显示/隐藏边栏", action: #selector(menuToggleSidebar(_:)), key: "l", modifiers: [.command, .shift])
+        addItem(to: viewMenu, title: "显示下载", action: #selector(menuToggleDownloads(_:)), key: "l", modifiers: [.command, .option])
         addItem(to: viewMenu, title: "显示标签页概览", action: #selector(menuToggleTabOverview(_:)), key: "\\", modifiers: [.command, .shift])
         addItem(to: viewMenu, title: "自定义工具栏…", action: #selector(menuCustomizeToolbar(_:)), key: "")
         viewMenu.addItem(.separator())
@@ -210,6 +222,8 @@ public final class SafariumAppDelegate: NSObject, NSApplicationDelegate {
         addItem(to: developMenu, title: "显示网页检查器 (DevTools)", action: #selector(menuOpenDevTools(_:)), key: "i", modifiers: [.command, .option])
         addItem(to: developMenu, title: "显示页面源代码", action: #selector(menuViewSource(_:)), key: "u", modifiers: [.command, .option])
         developMenuItem.submenu = developMenu
+        developMenuItem.isHidden = !(appState?.settingsStore.settings.showDevelopMenu ?? true)
+        self.developMenuItem = developMenuItem
         mainMenu.addItem(developMenuItem)
 
         // 8. Window Menu (窗口)
@@ -286,7 +300,11 @@ public final class SafariumAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func menuCloseWindow(_ sender: Any?) {
-        NSApp.keyWindow?.performClose(nil)
+        if let keyWindow = NSApp.keyWindow {
+            keyWindow.performClose(nil)
+        } else if let win = currentWindowState, let controller = windowControllers[win.id] {
+            controller.window?.performClose(nil)
+        }
     }
 
     @objc private func menuPrint(_ sender: Any?) {
@@ -320,6 +338,13 @@ public final class SafariumAppDelegate: NSObject, NSApplicationDelegate {
         guard let win = currentWindowState else { return }
         withAnimation(SafariAnimation.sidebarToggle) {
             win.isSidebarVisible.toggle()
+        }
+    }
+
+    @objc private func menuToggleDownloads(_ sender: Any?) {
+        guard let win = currentWindowState else { return }
+        withAnimation(SafariAnimation.popover) {
+            win.isDownloadsPopoverPresented.toggle()
         }
     }
 

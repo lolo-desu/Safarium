@@ -57,7 +57,7 @@ Verified directly against `/Volumes/XcodeDev/Applications/Xcode-26.6.0.app/Conte
 - **`NSToolbarItem.style`** & **`NSToolbarItem.backgroundTintColor`**.
 - **`NSVisualEffectView`** remains available for fallback/under-window materials (`.sidebar`, `.popover`, `.titlebar`, `.headerView`, `.underWindowBackground`).
 
-> **CEF Compositing Note**: Because Chromium renders into a hardware-backed `NSView` (`CALayer` / `IOSurface`), place SwiftUI `.glassEffect()` / `NSGlassEffectView` floating capsules and the floating sidebar **above** the CEF view hierarchy with `.clear` / `.regular` glass so they dynamically refract webpage scroll content just like native macOS 26 Safari!
+> **CEF Compositing & Native Glass Rule**: Because Chromium renders into a hardware-backed `NSView` (`CALayer` / `IOSurface`), place SwiftUI `.glassEffect(_:in:)` / `GlassEffectContainer` or AppKit `NSGlassEffectView` (`SafariNSGlassHost`) **above** the CEF view hierarchy with **ZERO** opaque `.background` fills, hand-drawn borders, fake shadows, or custom user translucency sliders — Liquid Glass rendering is 100% delegated to macOS 26's native compositor!
 
 ---
 

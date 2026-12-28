@@ -39,10 +39,6 @@ public struct SafariToolbarView: View {
         appState.settingsStore.settings
     }
 
-    private var intensity: Double {
-        settings.glassTranslucencyIntensity
-    }
-
     private var activeTab: TabItem? {
         windowState.activeTab
     }
@@ -148,13 +144,18 @@ public struct SafariToolbarView: View {
     }
 
     public var body: some View {
-        ZStack {
-            SafariWindowDragBackground()
+        GeometryReader { proxy in
+            let availableWidth = proxy.size.width
+            ZStack {
+                SafariWindowDragBackground()
 
-            if shouldCenterAddressBarInWindow {
-                centeredNativeLayout
-            } else {
-                flowModularLayout
+                if shouldCenterAddressBarInWindow,
+                   let centeredWidth = computedCenteredAddressBarWidth(for: availableWidth)
+                {
+                    centeredNativeLayout(addressBarWidth: centeredWidth)
+                } else {
+                    flowModularLayout
+                }
             }
         }
         .frame(height: SafariMetrics.Toolbar.height)
@@ -162,31 +163,93 @@ public struct SafariToolbarView: View {
             Button("自定义工具栏…") {
                 windowState.isCustomizeToolbarPresented = true
             }
-            Divider()
-            Button {
-                appState.settingsStore.settings.tabBarLayout = .separate
-            } label: {
-                if settings.tabBarLayout == .separate {
-                    Label("独立标签栏", systemImage: "checkmark")
-                } else {
-                    Text("独立标签栏")
+        }
+    }
+
+    /// Computes exact width of each toolbar segment so the centered address bar never collides with
+    /// left or right capsules at narrow widths (`800pt`) or when the `242pt` floating sidebar is open.
+    private func estimatedWidth(of segment: ToolbarSegment) -> CGFloat {
+        switch segment {
+        case .flexibleSpace, .addressBar:
+            return 0
+        case .backForward:
+            return SafariMetrics.Toolbar.navPillWidth
+        case .buttonCapsule(_, let entries):
+            let isSidebarGroup = entries.count == 2
+                && entries.contains(where: { $0.kind == .sidebar })
+                && entries.contains(where: { $0.kind == .tabGroups })
+            if isSidebarGroup { return 75 }
+            if entries.count == 1 && entries[0].kind == .extensions { return 36 }
+            let itemsW = entries.reduce(CGFloat(0)) { sum, entry in
+                switch entry.kind {
+                case .sidebar: return sum + 36
+                case .tabGroups: return sum + 18
+                case .extensions: return sum + 28
+                case .downloads: return sum + 41
+                case .share: return sum + 40
+                case .newTab: return sum + 42
+                case .tabOverview: return sum + 39
+                default: return sum + SafariMetrics.Toolbar.compactActionItemWidth
                 }
             }
-            Button {
-                appState.settingsStore.settings.tabBarLayout = .compact
-            } label: {
-                if settings.tabBarLayout == .compact {
-                    Label("紧凑标签栏", systemImage: "checkmark")
-                } else {
-                    Text("紧凑标签栏")
-                }
+            let hPad: CGFloat = entries.count > 1 ? 2 : 8
+            return itemsW + hPad
+        }
+    }
+
+    private func computedCenteredAddressBarWidth(for totalWidth: CGFloat) -> CGFloat? {
+        guard let addrIndex = segments.firstIndex(where: {
+            if case .addressBar = $0 { return true }
+            return false
+        }) else { return nil }
+
+        let leftSegments = segments[..<addrIndex].filter {
+            if case .flexibleSpace = $0 { return false }
+            return true
+        }
+        let rightSegments = segments[(addrIndex + 1)...].filter {
+            if case .flexibleSpace = $0 { return false }
+            return true
+        }
+
+        let spacing = SafariMetrics.Toolbar.groupSpacing
+        let edgePad = SafariMetrics.Toolbar.horizontalEdgePadding
+
+        var leftOccupied: CGFloat = windowState.isSidebarVisible
+            ? edgePad
+            : SafariMetrics.Window.trafficLightReservedWidth
+        for (idx, seg) in leftSegments.enumerated() {
+            leftOccupied += estimatedWidth(of: seg)
+            if idx + 1 < leftSegments.count {
+                leftOccupied += spacing
             }
         }
+
+        var rightOccupied: CGFloat = edgePad
+        for (idx, seg) in rightSegments.enumerated() {
+            rightOccupied += estimatedWidth(of: seg)
+            if idx + 1 < rightSegments.count {
+                rightOccupied += spacing
+            }
+        }
+
+        let clearance: CGFloat = 12
+        let symmetricMargin = max(leftOccupied, rightOccupied) + clearance
+        let maxCenteredWidth = totalWidth - 2 * symmetricMargin
+
+        if maxCenteredWidth >= idealAddressBarWidth {
+            return idealAddressBarWidth
+        }
+        if maxCenteredWidth >= SafariMetrics.Toolbar.addressBarMinWidth {
+            return floor(maxCenteredWidth)
+        }
+        // Too narrow for symmetrical centering without colliding with side capsules -> fall back to flowModularLayout
+        return nil
     }
 
     // MARK: - Window-Centered Layout (Exact Native macOS 26 Safari Alignment)
 
-    private var centeredNativeLayout: some View {
+    private func centeredNativeLayout(addressBarWidth: CGFloat) -> some View {
         let addrIndex = segments.firstIndex(where: {
             if case .addressBar = $0 { return true }
             return false
@@ -200,9 +263,9 @@ public struct SafariToolbarView: View {
             return true
         }
 
-        return ZStack {
-            // Left and right floating glass capsule groups
-            SafariGlassContainer(spacing: SafariMetrics.Toolbar.groupSpacing) {
+        return SafariGlassContainer(spacing: SafariMetrics.Toolbar.groupSpacing) {
+            ZStack {
+                // Left and right floating glass capsule groups
                 HStack(spacing: SafariMetrics.Toolbar.groupSpacing) {
                     if !windowState.isSidebarVisible {
                         // Traffic lights occupy x=0..92pt; HStack already has 8pt leading padding -> 84pt clear space
@@ -221,15 +284,15 @@ public struct SafariToolbarView: View {
                     }
                 }
                 .padding(.horizontal, SafariMetrics.Toolbar.horizontalEdgePadding)
-            }
 
-            // Dead-center Unified Address / Search Pill (centered in the viewport just like Safari 26!)
-            SafariAddressBarView(
-                appState: appState,
-                windowState: windowState,
-                isCompactMode: false
-            )
-            .frame(width: idealAddressBarWidth)
+                // Dead-center Unified Address / Search Pill (centered in the viewport just like Safari 26!)
+                SafariAddressBarView(
+                    appState: appState,
+                    windowState: windowState,
+                    isCompactMode: false
+                )
+                .frame(width: addressBarWidth)
+            }
         }
     }
 
@@ -273,7 +336,7 @@ public struct SafariToolbarView: View {
                     isCompactMode: false
                 )
                 .frame(
-                    minWidth: SafariMetrics.Toolbar.addressBarMinWidth,
+                    minWidth: 140,
                     idealWidth: idealAddressBarWidth,
                     maxWidth: SafariMetrics.Toolbar.addressBarMaxWidth
                 )
@@ -299,8 +362,8 @@ public struct SafariToolbarView: View {
                 appState.goBack(in: windowState)
             } label: {
                 Image(systemName: SafariSymbols.back)
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(canBack ? Color.primary.opacity(0.68) : Color.primary.opacity(0.28))
+                    .font(.system(size: 14.5, weight: .light))
+                    .foregroundStyle(canBack ? Color.primary.opacity(0.62) : Color.primary.opacity(0.26))
                     .frame(width: 36, height: SafariMetrics.Toolbar.capsuleHeight)
                     .contentShape(Rectangle())
             }
@@ -319,8 +382,9 @@ public struct SafariToolbarView: View {
                 appState.goForward(in: windowState)
             } label: {
                 Image(systemName: SafariSymbols.forward)
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(canForward ? Color.primary.opacity(0.68) : Color.primary.opacity(0.28))
+                    .font(.system(size: 14.5, weight: .light))
+                    .foregroundStyle(canForward ? Color.primary.opacity(0.62) : Color.primary.opacity(0.26))
+                    .offset(x: -2.5)
                     .frame(width: 36, height: SafariMetrics.Toolbar.capsuleHeight)
                     .contentShape(Rectangle())
             }
@@ -332,7 +396,7 @@ public struct SafariToolbarView: View {
             }
         }
         .frame(width: SafariMetrics.Toolbar.navPillWidth, height: SafariMetrics.Toolbar.capsuleHeight)
-        .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate, intensity: intensity))
+        .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
     }
 
     @ViewBuilder
@@ -355,23 +419,31 @@ public struct SafariToolbarView: View {
         let isSidebarGroup = entries.count == 2
             && entries.contains(where: { $0.kind == .sidebar })
             && entries.contains(where: { $0.kind == .tabGroups })
+        let leadingPad: CGFloat = isSidebarGroup ? 9 : (entries.count > 1 ? 2 : 4)
+        let trailingPad: CGFloat = isSidebarGroup ? 12 : (entries.count > 1 ? 0 : 4)
 
-        return HStack(spacing: isSidebarGroup ? 2 : 1) {
+        return HStack(spacing: 0) {
             ForEach(entries) { entry in
                 toolbarButton(for: entry.kind)
             }
         }
-        .padding(.leading, isSidebarGroup ? 4 : 4)
-        .padding(.trailing, isSidebarGroup ? 6 : 4)
+        .padding(.leading, leadingPad)
+        .padding(.trailing, trailingPad)
         .frame(width: isSidebarGroup ? 75 : nil, height: SafariMetrics.Toolbar.capsuleHeight)
-        .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate, intensity: intensity))
+        .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
     }
 
     @ViewBuilder
     private func toolbarButton(for kind: ToolbarItemKind) -> some View {
         switch kind {
         case .sidebar:
-            ToolbarIconButton(systemImage: SafariSymbols.sidebar, width: 38, help: "显示/隐藏边栏 (⇧⌘L)") {
+            ToolbarIconButton(
+                systemImage: SafariSymbols.sidebar,
+                width: 36,
+                iconSize: 15.5,
+                iconWeight: .light,
+                help: "显示/隐藏边栏 (⇧⌘L)"
+            ) {
                 withAnimation(SafariAnimation.sidebarToggle) {
                     windowState.isSidebarVisible.toggle()
                 }
@@ -382,9 +454,9 @@ public struct SafariToolbarView: View {
                 windowState.isTabGroupsPopoverPresented.toggle()
             } label: {
                 Image(systemName: SafariSymbols.tabGroupChevron)
-                    .font(.system(size: 10.5, weight: .regular))
-                    .foregroundStyle(Color.primary.opacity(0.62))
-                    .frame(width: 24, height: SafariMetrics.Toolbar.capsuleHeight)
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundStyle(Color.primary.opacity(0.55))
+                    .frame(width: 18, height: SafariMetrics.Toolbar.capsuleHeight)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -401,18 +473,18 @@ public struct SafariToolbarView: View {
                     if let progress = appState.activeDownloadsProgress {
                         Circle()
                             .stroke(Color.secondary.opacity(0.25), lineWidth: 2)
-                            .frame(width: 21, height: 21)
+                            .frame(width: 22, height: 22)
                         Circle()
                             .trim(from: 0, to: CGFloat(progress))
                             .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                             .rotationEffect(.degrees(-90))
-                            .frame(width: 21, height: 21)
+                            .frame(width: 22, height: 22)
                     }
                     Image(systemName: SafariSymbols.downloads)
-                        .font(.system(size: 14.5, weight: .regular))
-                        .foregroundStyle(appState.activeDownloadsProgress != nil ? Color.accentColor : Color.primary.opacity(0.68))
+                        .font(.system(size: 16.5, weight: .light))
+                        .foregroundStyle(appState.activeDownloadsProgress != nil ? Color.accentColor : Color.primary.opacity(0.62))
                 }
-                .frame(width: SafariMetrics.Toolbar.compactActionItemWidth, height: SafariMetrics.Toolbar.capsuleHeight)
+                .frame(width: 41, height: SafariMetrics.Toolbar.capsuleHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -422,12 +494,24 @@ public struct SafariToolbarView: View {
             }
 
         case .share:
-            ToolbarIconButton(systemImage: SafariSymbols.share, help: "共享当前页面") {
+            ToolbarIconButton(
+                systemImage: SafariSymbols.share,
+                width: 40,
+                iconSize: 16.5,
+                iconWeight: .light,
+                help: "共享当前页面"
+            ) {
                 shareActivePage()
             }
 
         case .newTab:
-            ToolbarIconButton(systemImage: SafariSymbols.newTab, help: "新建标签页 (⌘T)") {
+            ToolbarIconButton(
+                systemImage: SafariSymbols.newTab,
+                width: 42,
+                iconSize: 17.0,
+                iconWeight: .light,
+                help: "新建标签页 (⌘T)"
+            ) {
                 withAnimation(SafariAnimation.tabSwitch) {
                     _ = appState.createTab(in: windowState, select: true)
                 }
@@ -436,6 +520,9 @@ public struct SafariToolbarView: View {
         case .tabOverview:
             ToolbarIconButton(
                 systemImage: SafariSymbols.tabOverview,
+                width: 39,
+                iconSize: 16.5,
+                iconWeight: .light,
                 isActive: windowState.isTabOverviewVisible,
                 help: "显示标签页概览 (⇧⌘\\)"
             ) {
@@ -449,8 +536,8 @@ public struct SafariToolbarView: View {
                 windowState.isExtensionsPopoverPresented.toggle()
             } label: {
                 Image(systemName: SafariSymbols.extensions)
-                    .font(.system(size: 14.5, weight: .regular))
-                    .foregroundStyle(Color.primary.opacity(0.68))
+                    .font(.system(size: 15.5, weight: .light))
+                    .foregroundStyle(Color.primary.opacity(0.62))
                     .frame(width: 28, height: SafariMetrics.Toolbar.capsuleHeight)
                     .contentShape(Rectangle())
             }
@@ -517,7 +604,6 @@ public struct SafariToolbarView: View {
 
 private struct PureTahoeGlassCapsule: ViewModifier {
     let isPrivate: Bool
-    let intensity: Double
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -526,8 +612,7 @@ private struct PureTahoeGlassCapsule: ViewModifier {
                 .regular,
                 in: Capsule(),
                 tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
-                interactive: true,
-                intensity: intensity
+                interactive: true
             )
     }
 }
@@ -535,6 +620,8 @@ private struct PureTahoeGlassCapsule: ViewModifier {
 private struct ToolbarIconButton: View {
     let systemImage: String
     var width: CGFloat = SafariMetrics.Toolbar.compactActionItemWidth
+    var iconSize: CGFloat = 15.5
+    var iconWeight: Font.Weight = .light
     var isActive: Bool = false
     let help: String
     let action: () -> Void
@@ -544,8 +631,8 @@ private struct ToolbarIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 14.5, weight: .regular))
-                .foregroundStyle(isActive ? Color.accentColor : Color.primary.opacity(isHovering ? 0.85 : 0.68))
+                .font(.system(size: iconSize, weight: iconWeight))
+                .foregroundStyle(isActive ? Color.accentColor : Color.primary.opacity(isHovering ? 0.85 : 0.62))
                 .frame(width: width, height: 28)
                 .background {
                     if isHovering || isActive {

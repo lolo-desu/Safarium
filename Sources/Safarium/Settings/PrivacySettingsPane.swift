@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - PrivacySettingsPane (隐私与安全)
+// MARK: - PrivacySettingsPane (隐私 — Aligned with 14-settings-privacy.png)
 
 public struct PrivacySettingsPane: View {
     @ObservedObject var appState: AppState
@@ -17,50 +17,32 @@ public struct PrivacySettingsPane: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 18) {
                 SafariSettingsRow("网站追踪", alignment: .top) {
-                    HStack(spacing: 10) {
-                        Toggle("阻止跨站追踪器与广告", isOn: $settingsStore.settings.blockTrackersAndAds)
-                            .toggleStyle(.checkbox)
+                    Toggle("防止跨站追踪", isOn: $settingsStore.settings.blockTrackersAndAds)
+                        .toggleStyle(.checkbox)
+                }
 
-                        if appState.privacyStats.totalTrackersBlocked > 0 {
-                            Text("已拦截 \(appState.privacyStats.totalTrackersBlocked) 次")
-                                .font(SafariTypography.badge)
-                                .foregroundStyle(SafariColors.privacyShieldGreen)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(
-                                    SafariColors.privacyShieldGreen.opacity(0.14),
-                                    in: Capsule()
-                                )
-                        }
-                    }
+                SafariSettingsRow("隐藏 IP 地址", alignment: .top) {
+                    Toggle("对已知追踪器隐藏 IP 地址", isOn: $settingsStore.settings.hideIPFromTrackers)
+                        .toggleStyle(.checkbox)
 
-                    Text("通过内置 Chromium 请求拦截器实时阻断常见第三方统计、追踪像素与广告域名。")
+                    Text("你的 IP 地址可用于确定你的位置等个人信息。若要保护此类信息，Safarium 可对已知跟踪器隐藏你的 IP 地址。")
                         .font(SafariTypography.settingsFootnote)
                         .foregroundStyle(SafariColors.secondaryText)
                         .padding(.leading, 20)
-                        .padding(.bottom, 4)
-
-                    Toggle("向已知追踪器隐藏 IP 地址", isOn: $settingsStore.settings.hideIPFromTrackers)
-                        .toggleStyle(.checkbox)
+                        .frame(maxWidth: 360, alignment: .leading)
                 }
-
-                Divider()
-                    .padding(.vertical, 2)
 
                 SafariSettingsRow("连接安全性", alignment: .top) {
-                    Toggle("仅 HTTPS 模式（自动升级不安全 HTTP 请求）", isOn: $settingsStore.settings.httpsOnlyMode)
+                    Toggle("始终使用安全连接（仅 HTTPS）", isOn: $settingsStore.settings.httpsOnlyMode)
                         .toggleStyle(.checkbox)
 
-                    Toggle("访问欺诈或恶意网站时发出警告", isOn: $settingsStore.settings.fraudulentWebsiteWarning)
+                    Toggle("访问欺诈网站时发出警告", isOn: $settingsStore.settings.fraudulentWebsiteWarning)
                         .toggleStyle(.checkbox)
                 }
 
-                Divider()
-                    .padding(.vertical, 2)
-
-                SafariSettingsRow("Cookie 与网站数据", alignment: .top) {
+                SafariSettingsRow("网站数据", alignment: .top) {
                     HStack(spacing: 10) {
                         Button("清除缓存与 Cookie…") {
                             isClearCookiesConfirmPresented = true
@@ -71,29 +53,23 @@ public struct PrivacySettingsPane: View {
                         }
                     }
 
-                    Text("本地配置文件保存在 ~/Library/Application Support/Safarium/Profile。")
-                        .font(SafariTypography.settingsFootnote)
-                        .foregroundStyle(SafariColors.secondaryText)
-
                     if let statusBanner {
-                        HStack(spacing: 6) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(SafariColors.privacyShieldGreen)
-                            Text(statusBanner)
-                                .font(.system(size: 12))
-                                .foregroundStyle(SafariColors.primaryText)
-                        }
-                        .padding(.top, 2)
+                        Text(statusBanner)
+                            .font(SafariTypography.settingsFootnote)
+                            .foregroundStyle(SafariColors.secondaryText)
+                            .padding(.top, 2)
                     }
                 }
             }
-            .padding(SafariMetrics.Settings.contentPadding)
+            .padding(.top, 22)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 28)
         }
         .alert("清除缓存与 Cookie？", isPresented: $isClearCookiesConfirmPresented) {
             Button("取消", role: .cancel) {}
             Button("清除", role: .destructive) {
                 appState.clearBrowsingData(cache: true, cookies: true, clearHistoryToo: false) {
-                    statusBanner = "已成功清除网页缓存与 Cookie。"
+                    statusBanner = "已清除网页缓存与 Cookie。"
                 }
             }
         } message: {

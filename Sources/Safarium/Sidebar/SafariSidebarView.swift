@@ -5,18 +5,14 @@ import SwiftUI
 public struct SafariSidebarView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var windowState: BrowserWindowState
-    @ObservedObject var settingsStore: SettingsStore
 
     @State private var expandedGroupIds: Set<UUID> = []
-    @State private var isUngroupedExpanded: Bool = true
     @State private var isNewGroupSheetPresented: Bool = false
     @State private var renamingGroup: TabGroup? = nil
-    @State private var isTabGroupsHeaderHovered: Bool = false
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
         self.windowState = windowState
-        self.settingsStore = appState.settingsStore
     }
 
     public var body: some View {
@@ -49,10 +45,8 @@ public struct SafariSidebarView: View {
         .frame(maxHeight: .infinity)
         .safariGlassCard(
             cornerRadius: SafariMetrics.Sidebar.cornerRadius,
-            style: .sidebar,
-            intensity: settingsStore.settings.glassTranslucencyIntensity
+            style: .sidebar
         )
-        .shadow(color: .black.opacity(0.08), radius: 8, x: 0, y: 2)
         .padding(.leading, SafariMetrics.Sidebar.outerInset)
         .padding(.top, SafariMetrics.Sidebar.outerInset)
         .padding(.bottom, SafariMetrics.Sidebar.outerInset)
@@ -71,7 +65,7 @@ public struct SafariSidebarView: View {
         }
     }
 
-    // MARK: - Top 52pt Header (Traffic Light Clearance + New Group + Hide Sidebar)
+    // MARK: - Top Header (Traffic Light Clearance + New Group + Hide Sidebar, aligned at cy=25.5pt, cx=194/227pt)
 
     private var sidebarHeader: some View {
         HStack(spacing: 2) {
@@ -81,9 +75,9 @@ public struct SafariSidebarView: View {
                 isNewGroupSheetPresented = true
             } label: {
                 Image(systemName: SafariSymbols.newTabGroup)
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(Color.primary.opacity(0.65))
-                    .frame(width: 30, height: 28)
+                    .font(.system(size: 15.5, weight: .regular))
+                    .foregroundStyle(Color.primary.opacity(0.68))
+                    .frame(width: 31, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(SidebarIconHoverButtonStyle())
@@ -95,31 +89,31 @@ public struct SafariSidebarView: View {
                 }
             } label: {
                 Image(systemName: SafariSymbols.sidebar)
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(Color.primary.opacity(0.65))
-                    .frame(width: 30, height: 28)
+                    .font(.system(size: 15.5, weight: .regular))
+                    .foregroundStyle(Color.primary.opacity(0.68))
+                    .frame(width: 31, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(SidebarIconHoverButtonStyle())
             .help("隐藏边栏 (⇧⌘L)")
         }
-        .padding(.trailing, 8)
-        .frame(height: 38)
+        .padding(.trailing, 6.5)
+        .frame(height: 37)
         .padding(.bottom, 8)
     }
 
-    // MARK: - Subview Back Header (when viewing Bookmarks / Reading List / History)
+    // MARK: - Subview Back Header (Native "< 返回" drill-down header for Bookmarks / Reading List / History)
 
     private var subviewNavigationHeader: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Button {
                 withAnimation(SafariAnimation.tabSwitch) {
                     windowState.sidebarSection = .tabGroups
                 }
             } label: {
-                HStack(spacing: 3) {
+                HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                     Text(windowState.sidebarSection.displayName)
                         .font(.system(size: 13, weight: .semibold))
                 }
@@ -130,26 +124,8 @@ public struct SafariSidebarView: View {
             .buttonStyle(SidebarIconHoverButtonStyle())
 
             Spacer()
-
-            // Quick icons to jump between Bookmarks / Reading List / History
-            HStack(spacing: 2) {
-                ForEach([SidebarSection.bookmarks, .readingList, .history]) { sec in
-                    Button {
-                        withAnimation(SafariAnimation.tabSwitch) {
-                            windowState.sidebarSection = sec
-                        }
-                    } label: {
-                        Image(systemName: sec.systemImage)
-                            .font(.system(size: 12))
-                            .foregroundStyle(windowState.sidebarSection == sec ? Color.accentColor : SafariColors.secondaryText)
-                            .frame(width: 24, height: 24)
-                    }
-                    .buttonStyle(SidebarIconHoverButtonStyle())
-                    .help(sec.displayName)
-                }
-            }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 11)
         .padding(.bottom, 4)
     }
 
@@ -160,17 +136,18 @@ public struct SafariSidebarView: View {
         let isStartActive = windowState.activeTab?.isStartPage == true && windowState.selectedTabGroupId == nil
 
         return ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 2) {
-                // Primary Window / Start Page Row (matches native Safari 26 blue-highlighted top row)
+            VStack(alignment: .leading, spacing: 0) {
+                // Primary Window / Start Page Row (y=52..84, cy=68pt)
                 SidebarSelectableRow(
-                    icon: "macwindow",
+                    icon: "desktopcomputer",
                     title: ungroupedTabs.count <= 1 ? "起始页" : "\(ungroupedTabs.count) 个标签页",
-                    isSelected: windowState.selectedTabGroupId == nil
+                    isSelected: windowState.selectedTabGroupId == nil,
+                    hierarchicalIcon: true
                 ) {
                     appState.selectTabGroup(nil, in: windowState)
                 }
 
-                // Indented open tabs under current window (matches indented "☆ 起始页" in `06-sidebar-clean.png`)
+                // Indented open tabs under current window (y=84..116, cy=100pt, star at x=51pt)
                 ForEach(ungroupedTabs) { tab in
                     SidebarTabChildRow(
                         tab: tab,
@@ -181,28 +158,14 @@ public struct SafariSidebarView: View {
                     )
                 }
 
-                // Tab Groups section
-                HStack {
-                    Text("标签页组")
-                        .font(SafariTypography.sidebarSectionHeader)
-                        .foregroundStyle(SafariColors.secondaryText)
-                    Spacer()
-                    Button {
-                        isNewGroupSheetPresented = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(SafariColors.secondaryText)
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(SidebarIconHoverButtonStyle())
-                    .opacity(isTabGroupsHeaderHovered ? 1.0 : 0.55)
-                    .help("新建标签页组")
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, SafariMetrics.Sidebar.sectionTopSpacing)
-                .padding(.bottom, 3)
-                .onHover { isTabGroupsHeaderHovered = $0 }
+                // Tab Groups section (header y=128..148, cy=138pt, x=26.5pt)
+                Text("标签页组")
+                    .font(SafariTypography.sidebarSectionHeader)
+                    .foregroundStyle(SafariColors.secondaryText)
+                    .frame(height: SafariMetrics.Sidebar.sectionHeaderHeight, alignment: .leading)
+                    .padding(.leading, 8.5)
+                    .padding(.top, 12)
+                    .padding(.bottom, 1)
 
                 ForEach(appState.tabGroups) { group in
                     let groupTabs = windowState.tabs.filter { $0.groupId == group.id }
@@ -256,13 +219,14 @@ public struct SafariSidebarView: View {
                     }
                 }
 
-                // "已保存" section — matches `06-sidebar-clean.png` verbatim!
+                // "已保存" section (header y=224..244, cy=234pt, rows y=244/276/308)
                 Text("已保存")
                     .font(SafariTypography.sidebarSectionHeader)
                     .foregroundStyle(SafariColors.secondaryText)
-                    .padding(.horizontal, 10)
-                    .padding(.top, SafariMetrics.Sidebar.sectionTopSpacing)
-                    .padding(.bottom, 3)
+                    .frame(height: SafariMetrics.Sidebar.sectionHeaderHeight, alignment: .leading)
+                    .padding(.leading, 8.5)
+                    .padding(.top, 12)
+                    .padding(.bottom, 1)
 
                 SidebarSelectableRow(
                     icon: SafariSymbols.bookmarks,
@@ -294,8 +258,7 @@ public struct SafariSidebarView: View {
                     }
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 2)
+            .padding(.horizontal, 11)
             .padding(.bottom, 12)
         }
     }
@@ -325,15 +288,22 @@ struct SidebarSelectableRow: View {
     let title: String
     var badgeCount: Int? = nil
     let isSelected: Bool
+    var hierarchicalIcon: Bool = false
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
+
+    private var selectedPillFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.09) : Color.primary.opacity(0.032)
+    }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Image(systemName: icon)
-                    .font(.system(size: SafariMetrics.Sidebar.iconSize - 1, weight: .regular))
+                    .symbolRenderingMode(hierarchicalIcon ? .hierarchical : .monochrome)
+                    .font(.system(size: SafariMetrics.Sidebar.iconSize, weight: .regular))
                     .foregroundStyle(isSelected ? Color.accentColor : SafariColors.secondaryText)
                     .frame(width: 18, alignment: .center)
 
@@ -351,13 +321,13 @@ struct SidebarSelectableRow: View {
                         .monospacedDigit()
                 }
             }
-            .padding(.horizontal, SafariMetrics.Sidebar.rowHorizontalPadding)
+            .padding(.horizontal, 12)
             .frame(height: SafariMetrics.Sidebar.rowHeight)
             .background(
                 RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
                     .fill(
                         isSelected
-                            ? Color.primary.opacity(0.05)
+                            ? selectedPillFill
                             : (isHovered ? SafariColors.capsuleHoverBackground : Color.clear)
                     )
             )
@@ -376,26 +346,31 @@ private struct SidebarGroupHeaderRow: View {
     let onSelect: () -> Void
     let onToggleExpand: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
+    private var selectedPillFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.09) : Color.primary.opacity(0.032)
+    }
+
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             Button(action: onToggleExpand) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(SafariColors.secondaryText)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .frame(width: 14, height: 24)
+                    .frame(width: 12, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             Button(action: onSelect) {
-                HStack(spacing: 7) {
+                HStack(spacing: 10) {
                     Image(systemName: icon)
-                        .font(.system(size: 13.5))
+                        .font(.system(size: SafariMetrics.Sidebar.iconSize - 0.5, weight: .regular))
                         .foregroundStyle(isSelected ? Color.accentColor : SafariColors.secondaryText)
-                        .frame(width: 16, alignment: .center)
+                        .frame(width: 18, alignment: .center)
 
                     Text(title)
                         .font(isSelected ? SafariTypography.sidebarRowSelected : SafariTypography.sidebarRow)
@@ -415,13 +390,13 @@ private struct SidebarGroupHeaderRow: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 6)
+        .padding(.trailing, 12)
         .frame(height: SafariMetrics.Sidebar.rowHeight)
         .background(
             RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
                 .fill(
                     isSelected
-                        ? Color.primary.opacity(0.05)
+                        ? selectedPillFill
                         : (isHovered ? SafariColors.capsuleHoverBackground : Color.clear)
                 )
         )
@@ -436,15 +411,20 @@ private struct SidebarTabChildRow: View {
     let onSelect: () -> Void
     let onClose: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
+    private var selectedPillFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.09) : Color.primary.opacity(0.032)
+    }
+
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8) {
             Button(action: onSelect) {
-                HStack(spacing: 7) {
+                HStack(spacing: 8) {
                     if tab.isStartPage {
                         Image(systemName: SafariSymbols.favorites)
-                            .font(.system(size: 12))
+                            .font(.system(size: 13.5, weight: .regular))
                             .foregroundStyle(SafariColors.secondaryText)
                             .frame(width: 16, height: 16)
                     } else if let favicon {
@@ -453,15 +433,16 @@ private struct SidebarTabChildRow: View {
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 14, height: 14)
                             .clipShape(RoundedRectangle(cornerRadius: 3))
+                            .frame(width: 16, height: 16)
                     } else {
                         Image(systemName: SafariSymbols.globe)
-                            .font(.system(size: 12))
+                            .font(.system(size: 13.5, weight: .regular))
                             .foregroundStyle(SafariColors.secondaryText)
                             .frame(width: 16, height: 16)
                     }
 
                     Text(tab.displayTitle)
-                        .font(.system(size: 12.5, weight: isActive ? .medium : .regular))
+                        .font(.system(size: 13, weight: isActive ? .medium : .regular))
                         .foregroundStyle(isActive ? Color.accentColor : SafariColors.primaryText)
                         .lineLimit(1)
 
@@ -487,14 +468,14 @@ private struct SidebarTabChildRow: View {
                     .foregroundStyle(SafariColors.tertiaryText)
             }
         }
-        .padding(.leading, 22)
-        .padding(.trailing, 8)
-        .frame(height: 29)
+        .padding(.leading, 32)
+        .padding(.trailing, 10)
+        .frame(height: SafariMetrics.Sidebar.rowHeight)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
                 .fill(
                     isActive
-                        ? Color.primary.opacity(0.05)
+                        ? selectedPillFill
                         : (isHovered ? SafariColors.capsuleHoverBackground : Color.clear)
                 )
         )

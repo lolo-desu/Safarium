@@ -76,6 +76,9 @@ struct SafariURLTextField: NSViewRepresentable {
         }
 
         func controlTextDidEndEditing(_ obj: Notification) {
+            if let field = obj.object as? NSTextField, parent.text != field.stringValue {
+                parent.text = field.stringValue
+            }
             if parent.isFocused {
                 parent.isFocused = false
             }
@@ -83,7 +86,20 @@ struct SafariURLTextField: NSViewRepresentable {
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                parent.onCommit(parent.text)
+                let fieldValue = (control as? NSTextField)?.stringValue ?? ""
+                let editorValue = textView.string
+                let committed: String
+                if fieldValue != parent.text && !fieldValue.isEmpty {
+                    committed = fieldValue
+                } else if editorValue != parent.text {
+                    committed = editorValue
+                } else {
+                    committed = fieldValue.isEmpty ? parent.text : fieldValue
+                }
+                if parent.text != committed {
+                    parent.text = committed
+                }
+                parent.onCommit(committed)
                 return true
             }
             if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
@@ -136,19 +152,20 @@ public struct SafariAddressBarView: View {
         activeTab?.isStartPage ?? true
     }
 
-    private var intensity: Double {
-        appState.settingsStore.settings.glassTranslucencyIntensity
-    }
-
     private var pillHeight: CGFloat {
         isCompactMode ? 32 : SafariMetrics.Toolbar.addressBarHeight
     }
 
     private var suggestions: [AddressBarSuggestion] {
+        let settings = appState.settingsStore.settings
         guard windowState.isAddressBarFocused,
-              appState.settingsStore.settings.includeSearchEngineSuggestions
+              settings.enableSmartSearchField
         else { return [] }
-        return appState.suggestions(for: windowState.addressBarDraftText)
+        let all = appState.suggestions(for: windowState.addressBarDraftText)
+        if settings.includeSearchEngineSuggestions {
+            return all
+        }
+        return all.filter { $0.kind != .search }
     }
 
     private var unfocusedDisplayText: String {
@@ -194,18 +211,16 @@ public struct SafariAddressBarView: View {
             centerField
             trailingControls
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, isCompactMode ? 8 : 6)
         .frame(height: pillHeight)
         .modifier(AddressPillGlassModifier(
             isCompactMode: isCompactMode,
             isFocused: windowState.isAddressBarFocused,
-            isPrivate: windowState.isPrivate,
-            intensity: intensity
+            isPrivate: windowState.isPrivate
         ))
-        .overlay(alignment: .bottom) {
+        .overlay {
             loadingProgressBar
         }
-        .clipShape(Capsule())
         .overlay {
             if windowState.isAddressBarFocused {
                 Capsule()
@@ -244,13 +259,13 @@ public struct SafariAddressBarView: View {
                 Color.clear.frame(width: 16, height: 1)
             }
         } else if let tab = activeTab, !tab.isStartPage, !windowState.isAddressBarFocused {
-            // Separate mode on webpage: Page Menu / Site Info button on left (matching 05-webpage-separate-tabs.png)
+            // Separate mode on webpage: native macOS 26 Page Menu / Site Info button on left (05-webpage-separate-tabs.png)
             Button {
                 windowState.isSiteInfoPopoverPresented.toggle()
             } label: {
-                Image(systemName: tab.isHTTPS ? SafariSymbols.pageMenu : SafariSymbols.insecureWarning)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(tab.isHTTPS ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                Image(systemName: tab.isHTTPS ? "list.bullet.below.rectangle" : SafariSymbols.insecureWarning)
+                    .font(.system(size: 13.5, weight: .regular))
+                    .foregroundStyle(tab.isHTTPS ? AnyShapeStyle(Color.primary.opacity(0.62)) : AnyShapeStyle(.orange))
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
@@ -304,30 +319,16 @@ public struct SafariAddressBarView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-        } else if isStartPage && !isCompactMode {
-            // Native Safari 26 Start Page pill: left-aligned magnifyingglass + placeholder (01-startpage-light.png)
-            HStack(spacing: 6) {
-                Image(systemName: SafariSymbols.search)
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(.secondary)
-                Text("搜索或输入网站名称")
-                    .font(SafariTypography.urlBar)
-                    .foregroundStyle(SafariColors.secondaryText)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 2)
-            .frame(maxWidth: .infinity)
         } else {
-            // Centered domain display (Separate & Compact modes)
+            // Centered search prompt (Start Page) or centered domain display (Separate & Compact modes)
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
 
                 if let tab = activeTab {
                     if tab.isStartPage {
                         Image(systemName: SafariSymbols.search)
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(Color.primary.opacity(0.50))
                     } else if isCompactMode {
                         if let favicon = appState.favicon(for: tab.urlString) {
                             Image(nsImage: favicon)
@@ -344,13 +345,16 @@ public struct SafariAddressBarView: View {
 
                     Text(unfocusedDisplayText)
                         .font(SafariTypography.urlBar)
-                        .foregroundStyle(tab.isStartPage ? SafariColors.secondaryText : SafariColors.primaryText)
+                        .foregroundStyle(tab.isStartPage ? Color.primary.opacity(0.52) : Color.primary.opacity(0.76))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 } else {
+                    Image(systemName: SafariSymbols.search)
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(Color.primary.opacity(0.50))
                     Text("搜索或输入网站名称")
                         .font(SafariTypography.urlBar)
-                        .foregroundStyle(SafariColors.secondaryText)
+                        .foregroundStyle(Color.primary.opacity(0.52))
                 }
 
                 Spacer(minLength: 0)
@@ -377,20 +381,34 @@ public struct SafariAddressBarView: View {
                 }
 
                 if isCompactMode {
-                    // Compact active tab puts Page Menu on right (matching 04-webpage-compact-tabs.png)
-                    Button {
-                        windowState.isSiteInfoPopoverPresented.toggle()
-                    } label: {
-                        Image(systemName: tab.isLoading ? SafariSymbols.stop : SafariSymbols.pageMenu)
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22, height: 22)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("网站设置与安全信息")
-                    .popover(isPresented: $windowState.isSiteInfoPopoverPresented, arrowEdge: .bottom) {
-                        SiteInfoPopoverView(appState: appState, windowState: windowState)
+                    if tab.isLoading {
+                        Button {
+                            appState.reloadOrStop(in: windowState)
+                        } label: {
+                            Image(systemName: SafariSymbols.stop)
+                                .font(.system(size: 12.5, weight: .regular))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("停止加载")
+                    } else {
+                        // Compact active tab puts Page Menu on right (matching 04-webpage-compact-tabs.png)
+                        Button {
+                            windowState.isSiteInfoPopoverPresented.toggle()
+                        } label: {
+                            Image(systemName: "list.bullet.below.rectangle")
+                                .font(.system(size: 13, weight: .regular))
+                                .foregroundStyle(Color.primary.opacity(0.62))
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("网站设置与安全信息")
+                        .popover(isPresented: $windowState.isSiteInfoPopoverPresented, arrowEdge: .bottom) {
+                            SiteInfoPopoverView(appState: appState, windowState: windowState)
+                        }
                     }
                 } else {
                     // Separate mode puts Reload / Stop on right (matching 05-webpage-separate-tabs.png)
@@ -398,8 +416,8 @@ public struct SafariAddressBarView: View {
                         appState.reloadOrStop(in: windowState)
                     } label: {
                         Image(systemName: tab.isLoading ? SafariSymbols.stop : SafariSymbols.reload)
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 14.5, weight: .light))
+                            .foregroundStyle(Color.primary.opacity(0.62))
                             .frame(width: 24, height: 24)
                             .contentShape(Rectangle())
                     }
@@ -423,7 +441,7 @@ public struct SafariAddressBarView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .animation(SafariAnimation.loadingBar, value: tab.loadingProgress)
             }
-            .frame(height: SafariMetrics.Toolbar.loadingBarHeight)
+            .clipShape(Capsule())
             .allowsHitTesting(false)
         }
     }
@@ -474,8 +492,7 @@ public struct SafariAddressBarView: View {
         }
         .padding(6)
         .frame(minWidth: 309, maxWidth: 540)
-        .safariGlassCard(cornerRadius: 14, style: .popover, intensity: intensity)
-        .shadow(color: .black.opacity(0.18), radius: 18, x: 0, y: 10)
+        .safariGlassCard(cornerRadius: 14, style: .popover)
     }
 
     private func commitNavigation(rawInput: String) {
@@ -493,12 +510,11 @@ public struct SafariAddressBarView: View {
     }
 }
 
-/// Clean macOS 26 Tahoe Liquid Glass surface for the Address Pill without muddy double-borders.
+/// Pure macOS 26 Tahoe native Liquid Glass surface for the Address Pill.
 private struct AddressPillGlassModifier: ViewModifier {
     let isCompactMode: Bool
     let isFocused: Bool
     let isPrivate: Bool
-    let intensity: Double
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -508,8 +524,7 @@ private struct AddressPillGlassModifier: ViewModifier {
                     .activeCapsule,
                     in: Capsule(),
                     tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
-                    interactive: false,
-                    intensity: intensity
+                    interactive: false
                 )
         } else {
             content
@@ -517,8 +532,7 @@ private struct AddressPillGlassModifier: ViewModifier {
                     .regular,
                     in: Capsule(),
                     tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
-                    interactive: !isFocused,
-                    intensity: intensity
+                    interactive: !isFocused
                 )
         }
     }

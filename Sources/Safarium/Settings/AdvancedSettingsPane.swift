@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - AdvancedSettingsPane (高级与开发者)
+// MARK: - AdvancedSettingsPane (高级 — Aligned with 16-settings-advanced.png)
 
 public struct AdvancedSettingsPane: View {
     @ObservedObject var appState: AppState
@@ -11,36 +11,16 @@ public struct AdvancedSettingsPane: View {
         self.settingsStore = settingsStore
     }
 
-    private var canInspectActiveTab: Bool {
-        guard let tab = appState.primaryWindow?.activeTab else { return false }
-        return !tab.isStartPage && tab.engineHandle != nil
-    }
-
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
-                // Developer Tools
-                SafariSettingsRow("开发者工具", alignment: .top) {
-                    Toggle("在菜单栏中显示“开发”菜单与网页开发者功能", isOn: $settingsStore.settings.showDevelopMenu)
+            VStack(alignment: .leading, spacing: 18) {
+                // Row 1: Exact match to 16-settings-advanced.png top row
+                SafariSettingsRow("智能搜索栏", alignment: .top) {
+                    Toggle("显示完整网站地址", isOn: $settingsStore.settings.showFullWebsiteAddress)
                         .toggleStyle(.checkbox)
-
-                    HStack(spacing: 10) {
-                        Button("打开当前标签页检查器 (⌥⌘I)") {
-                            appState.openDevTools()
-                        }
-                        .disabled(!canInspectActiveTab)
-
-                        Text("快捷键：⌥⌘I / F12")
-                            .font(SafariTypography.settingsFootnote)
-                            .foregroundStyle(SafariColors.secondaryText)
-                    }
-                    .padding(.top, 2)
                 }
 
-                Divider()
-                    .padding(.vertical, 2)
-
-                // User-Agent Presets
+                // Chromium Engine Essential Controls (native Safari Preferences style)
                 SafariSettingsRow("User-Agent", alignment: .top) {
                     Picker("", selection: $settingsStore.settings.userAgentPreset) {
                         ForEach(UserAgentPreset.allCases) { preset in
@@ -48,103 +28,35 @@ public struct AdvancedSettingsPane: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 240)
+                    .frame(width: 220, alignment: .leading)
 
                     if settingsStore.settings.userAgentPreset == .custom {
-                        TextField("输入自定义 User-Agent 字符串", text: $settingsStore.settings.customUserAgent)
+                        TextField("输入自定义 User-Agent", text: $settingsStore.settings.customUserAgent)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 390)
-                    } else if let activeUA = settingsStore.settings.effectiveUserAgent {
-                        Text(activeUA)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(SafariColors.secondaryText)
-                            .textSelection(.enabled)
-                            .lineLimit(2)
-                            .frame(width: 390, alignment: .leading)
+                            .frame(width: 340)
                     }
                 }
 
-                Divider()
-                    .padding(.vertical, 2)
-
-                // Smooth 200Hz Scrolling & Hardware GPU Status Readout
-                SafariSettingsRow("渲染与硬件加速", alignment: .top) {
-                    Toggle("启用 200Hz 高刷新率平滑滚动", isOn: $settingsStore.settings.enableSmoothScrolling200Hz)
+                SafariSettingsRow("网页渲染", alignment: .top) {
+                    Toggle("使用 macOS 悬浮滚动条", isOn: $settingsStore.settings.useMacOSOverlayScrollbars)
                         .toggleStyle(.checkbox)
 
-                    Toggle("启用硬件 GPU 合成与视频硬解", isOn: $settingsStore.settings.enableHardwareGPU)
+                    Toggle("启用 200Hz 平滑滚动", isOn: $settingsStore.settings.enableSmoothScrolling200Hz)
                         .toggleStyle(.checkbox)
 
-                    // Engine Runtime Diagnostics Card
-                    engineCapabilitiesReadoutCard
-                        .padding(.top, 6)
+                    Toggle("启用硬件 GPU 加速", isOn: $settingsStore.settings.enableHardwareGPU)
+                        .toggleStyle(.checkbox)
+                }
+
+                // Bottom row: Exact match to 16-settings-advanced.png bottom checkbox
+                SafariSettingsRow("", alignment: .top) {
+                    Toggle("显示网页开发者功能", isOn: $settingsStore.settings.showDevelopMenu)
+                        .toggleStyle(.checkbox)
                 }
             }
-            .padding(SafariMetrics.Settings.contentPadding)
-        }
-    }
-
-    private var engineCapabilitiesReadoutCard: some View {
-        let caps = appState.engineCapabilities
-        let chromiumVer = caps.chromiumVersion.isEmpty ? "156 (CEF)" : caps.chromiumVersion
-        let cefVer = caps.cefVersion.isEmpty ? "156.0" : caps.cefVersion
-
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label(caps.engineName, systemImage: "cpu")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(SafariColors.primaryText)
-                Spacer()
-                Text("Chromium \(chromiumVer)")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(SafariColors.secondaryText)
-            }
-
-            Divider()
-
-            HStack(spacing: 16) {
-                statusBadge(
-                    label: "硬件 GPU",
-                    value: caps.isGPUAccelerated ? "已加速" : "软件回退",
-                    active: caps.isGPUAccelerated
-                )
-                statusBadge(
-                    label: "200Hz 平滑滚动",
-                    value: caps.isSmoothScroll200HzEnabled ? "已开启" : "已关闭",
-                    active: caps.isSmoothScroll200HzEnabled
-                )
-                statusBadge(
-                    label: "CEF 内核",
-                    value: cefVer,
-                    active: true
-                )
-            }
-        }
-        .padding(12)
-        .frame(width: 390, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(SafariColors.capsuleTrackBackground.opacity(0.75))
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(SafariColors.capsuleBorder, lineWidth: 0.5)
-        }
-    }
-
-    private func statusBadge(label: String, value: String, active: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.system(size: 10))
-                .foregroundStyle(SafariColors.secondaryText)
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(active ? SafariColors.privacyShieldGreen : Color.orange)
-                    .frame(width: 6, height: 6)
-                Text(value)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(SafariColors.primaryText)
-            }
+            .padding(.top, 22)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 28)
         }
     }
 }

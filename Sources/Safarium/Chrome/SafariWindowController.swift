@@ -44,6 +44,23 @@ public final class SafariBrowserWindow: NSWindow {
     public override var canBecomeKey: Bool { true }
     public override var canBecomeMain: Bool { true }
 
+    public override var isKeyWindow: Bool {
+        AppState.forceActiveAppearance ? true : super.isKeyWindow
+    }
+
+    public override var isMainWindow: Bool {
+        AppState.forceActiveAppearance ? true : super.isMainWindow
+    }
+
+    public func refreshActiveAppearanceIfNeeded() {
+        guard AppState.forceActiveAppearance else { return }
+        for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+            standardWindowButton(type)?.needsDisplay = true
+        }
+        viewsNeedDisplay = true
+        displayIfNeeded()
+    }
+
     public func positionTahoeTrafficLights() {
         let buttons: [(NSWindow.ButtonType, CGFloat)] = [
             (.closeButton, SafariMetrics.Window.trafficLightOriginX),
@@ -133,7 +150,10 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
         window.collectionBehavior = [.fullScreenPrimary, .managed]
 
         let rootView = SafariRootWindowView(appState: appState, windowState: windowState)
+            .modifier(ForceActiveAppearanceModifier())
         let hostingView = NSHostingView(rootView: rootView)
+        hostingView.safeAreaRegions = []
+        hostingView.sizingOptions = []
         hostingView.translatesAutoresizingMaskIntoConstraints = true
         hostingView.autoresizingMask = [.width, .height]
         window.contentView = hostingView
@@ -170,6 +190,7 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
         }
         DispatchQueue.main.async { [weak self] in
             self?.browserWindow.positionTahoeTrafficLights()
+            self?.browserWindow.refreshActiveAppearanceIfNeeded()
         }
     }
 
@@ -207,16 +228,97 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
 
 // MARK: - SettingsWindowController (Cmd+,)
 
+private final class SafariSettingsWindow: NSWindow {
+    override var isKeyWindow: Bool {
+        AppState.forceActiveAppearance ? true : super.isKeyWindow
+    }
+
+    override var isMainWindow: Bool {
+        AppState.forceActiveAppearance ? true : super.isMainWindow
+    }
+
+    /// Aligns Settings window traffic lights with native macOS 26 Safari Settings (`12-settings-tabs.png`):
+    /// x = 8 / 28 / 48 pt (20 pt step), y = 8 pt from top (center cy = 15.0 pt).
+    func positionSettingsTrafficLights() {
+        let buttons: [(NSWindow.ButtonType, CGFloat)] = [
+            (.closeButton, 8.0),
+            (.miniaturizeButton, 28.0),
+            (.zoomButton, 48.0)
+        ]
+        let targetCenterYFromTop: CGFloat = 15.0
+        let winHeight = frame.height
+
+        for (type, originX) in buttons {
+            guard let btn = standardWindowButton(type), let superview = btn.superview else { continue }
+            superview.clipsToBounds = false
+            superview.superview?.clipsToBounds = false
+
+            let btnSize = btn.frame.size
+            let targetCenterX = originX + 7.0
+            let winRect = NSRect(
+                x: targetCenterX - btnSize.width / 2.0,
+                y: (winHeight - targetCenterYFromTop) - btnSize.height / 2.0,
+                width: btnSize.width,
+                height: btnSize.height
+            )
+            let localRect = superview.convert(winRect, from: nil)
+            if abs(btn.frame.origin.x - localRect.origin.x) > 0.5 || abs(btn.frame.origin.y - localRect.origin.y) > 0.5 {
+                btn.setFrameOrigin(localRect.origin)
+            }
+        }
+    }
+
+    override func layoutIfNeeded() {
+        super.layoutIfNeeded()
+        positionSettingsTrafficLights()
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(frameRect, display: flag)
+        positionSettingsTrafficLights()
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        positionSettingsTrafficLights()
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        positionSettingsTrafficLights()
+    }
+
+    func refreshActiveAppearanceIfNeeded() {
+        guard AppState.forceActiveAppearance else { return }
+        for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+            standardWindowButton(type)?.needsDisplay = true
+        }
+        viewsNeedDisplay = true
+        displayIfNeeded()
+    }
+}
+
+private struct ForceActiveAppearanceModifier: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if AppState.forceActiveAppearance {
+            content.environment(\.controlActiveState, .active)
+        } else {
+            content
+        }
+    }
+}
+
 @MainActor
 public final class SettingsWindowController: NSWindowController {
     private let appState: AppState
 
     public init(appState: AppState) {
         self.appState = appState
-        let size = NSSize(width: 740, height: 460)
+        let size = NSSize(width: 740, height: 488)
         let frame = SafariumWindowPlacement.centeredFrame(size: size)
 
-        let window = NSWindow(
+        let window = SafariSettingsWindow(
             contentRect: frame,
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
@@ -231,9 +333,19 @@ public final class SettingsWindowController: NSWindowController {
         window.isMovableByWindowBackground = true
 
         let view = SettingsWindowView(appState: appState, settingsStore: appState.settingsStore)
-        window.contentView = NSHostingView(rootView: view)
+            .modifier(ForceActiveAppearanceModifier())
+        let hostingView = NSHostingView(rootView: view)
+        hostingView.safeAreaRegions = []
+        hostingView.sizingOptions = []
+        hostingView.translatesAutoresizingMaskIntoConstraints = true
+        hostingView.autoresizingMask = [.width, .height]
+        window.contentView = hostingView
 
         super.init(window: window)
+
+        DispatchQueue.main.async { [weak window] in
+            window?.positionSettingsTrafficLights()
+        }
     }
 
     @available(*, unavailable)
@@ -253,11 +365,16 @@ public final class SettingsWindowController: NSWindowController {
             let targetFrame = SafariumWindowPlacement.centeredFrame(size: win.frame.size)
             win.setFrame(targetFrame, display: true)
         }
+        (window as? SafariSettingsWindow)?.positionSettingsTrafficLights()
         if SafariumWindowPlacement.prefersSecondaryDisplay {
             window?.orderFront(nil)
+            (window as? SafariSettingsWindow)?.refreshActiveAppearanceIfNeeded()
         } else {
             window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
+        }
+        DispatchQueue.main.async { [weak self] in
+            (self?.window as? SafariSettingsWindow)?.positionSettingsTrafficLights()
         }
     }
 }
@@ -412,6 +529,7 @@ public struct SafariRootWindowView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .transaction { $0.animation = nil }
         }
     }
 

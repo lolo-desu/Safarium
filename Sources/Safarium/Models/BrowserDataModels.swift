@@ -726,7 +726,7 @@ public enum TabBarLayoutStyle: String, Codable, CaseIterable, Identifiable, Send
 
     public var displayName: String {
         switch self {
-        case .separate: return "独立"
+        case .separate: return "单独"
         case .compact: return "紧凑"
         }
     }
@@ -883,7 +883,6 @@ public enum SettingsPaneKind: String, Codable, CaseIterable, Identifiable, Senda
     case tabs
     case search
     case privacy
-    case appearance
     case extensions
     case advanced
 
@@ -894,8 +893,7 @@ public enum SettingsPaneKind: String, Codable, CaseIterable, Identifiable, Senda
         case .general: return "通用"
         case .tabs: return "标签页"
         case .search: return "搜索"
-        case .privacy: return "隐私与安全"
-        case .appearance: return "外观"
+        case .privacy: return "隐私"
         case .extensions: return "扩展"
         case .advanced: return "高级"
         }
@@ -907,9 +905,8 @@ public enum SettingsPaneKind: String, Codable, CaseIterable, Identifiable, Senda
         case .tabs: return "square.on.square"
         case .search: return "magnifyingglass"
         case .privacy: return "hand.raised"
-        case .appearance: return "paintbrush"
         case .extensions: return "puzzlepiece.extension"
-        case .advanced: return "slider.horizontal.3"
+        case .advanced: return "gearshape.2"
         }
     }
 }
@@ -945,7 +942,6 @@ public struct BrowserSettings: Codable, Equatable, Sendable {
 
     // Appearance & Modular
     public var colorScheme: BrowserColorScheme
-    public var glassTranslucencyIntensity: Double
     public var showFullWebsiteAddress: Bool
     public var useMacOSOverlayScrollbars: Bool
     public var toolbarConfig: ToolbarConfig
@@ -982,7 +978,6 @@ public struct BrowserSettings: Codable, Equatable, Sendable {
         fraudulentWebsiteWarning: Bool = true,
         hideIPFromTrackers: Bool = true,
         colorScheme: BrowserColorScheme = .system,
-        glassTranslucencyIntensity: Double = 0.78,
         showFullWebsiteAddress: Bool = false,
         useMacOSOverlayScrollbars: Bool = true,
         toolbarConfig: ToolbarConfig = .safariDefault,
@@ -1014,7 +1009,6 @@ public struct BrowserSettings: Codable, Equatable, Sendable {
         self.fraudulentWebsiteWarning = fraudulentWebsiteWarning
         self.hideIPFromTrackers = hideIPFromTrackers
         self.colorScheme = colorScheme
-        self.glassTranslucencyIntensity = glassTranslucencyIntensity
         self.showFullWebsiteAddress = showFullWebsiteAddress
         self.useMacOSOverlayScrollbars = useMacOSOverlayScrollbars
         self.toolbarConfig = toolbarConfig

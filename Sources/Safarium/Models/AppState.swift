@@ -92,6 +92,15 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
     public static let privacyStatsFilename = "privacy_stats.json"
     public static let closedTabsFilename = "closed_tabs.json"
 
+    /// Test-only flag (`SAFARIUM_FORCE_ACTIVE_APPEARANCE=1`) so secondary-display visual audits
+    /// can render active traffic lights & `.controlActiveState(.active)` without calling `NSApp.activate()`.
+    public static let forceActiveAppearance: Bool = {
+        let raw = ProcessInfo.processInfo.environment["SAFARIUM_FORCE_ACTIVE_APPEARANCE"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return raw == "1" || raw == "true" || raw == "yes"
+    }()
+
     public let engine: any BrowserEngineProtocol
     public let settingsStore: SettingsStore
     public let persistence: PersistenceManager
@@ -1055,13 +1064,36 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         }
     }
 
+    private static let safeAutoOpenExtensions: Set<String> = [
+        "pdf", "png", "jpg", "jpeg", "gif", "webp", "heic", "tiff",
+        "mp4", "mov", "m4v", "mp3", "m4a", "wav", "aac",
+        "txt", "rtf", "md", "csv", "zip", "gz", "tar"
+    ]
+
     public func engine(_ engine: any BrowserEngineProtocol, didUpdateDownload event: BrowserDownloadEvent) {
+        let wasCompleted: Bool
         if let idx = downloads.firstIndex(where: { $0.id == event.id }) {
+            wasCompleted = (downloads[idx].state == .completed)
             let started = downloads[idx].startedAt
             downloads[idx] = DownloadItem(from: event, startedAt: started)
         } else {
+            wasCompleted = false
             downloads.insert(DownloadItem(from: event), at: 0)
             primaryWindow?.isDownloadsPopoverPresented = true
+        }
+
+        if event.state == .completed,
+           !wasCompleted,
+           settingsStore.settings.openSafeFilesAfterDownloading,
+           !event.fullPath.isEmpty
+        {
+            let url = URL(fileURLWithPath: event.fullPath)
+            let ext = url.pathExtension.lowercased()
+            if Self.safeAutoOpenExtensions.contains(ext),
+               FileManager.default.fileExists(atPath: url.path)
+            {
+                NSWorkspace.shared.open(url)
+            }
         }
     }
 

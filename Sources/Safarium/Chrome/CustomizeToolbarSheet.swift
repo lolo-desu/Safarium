@@ -1,13 +1,15 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Pixel-accurate macOS 26 Tahoe "自定义工具栏…" Modular Toolbar Customization Sheet.
-/// Allows live adding, removing, reordering, drag-reordering, and restoring Safari's default module set.
+/// Pixel-accurate macOS 26 Tahoe "自定义工具栏…" Customization Sheet (`10-customize-toolbar-sheet.png`).
+/// Pure native Liquid Glass sheet (`1198×472pt`, `r=22pt`) with zero invented non-Safari chrome:
+/// - Single header: "将喜爱的项目拖入工具栏…"
+/// - 2-row palette of authentic Safari toolbar controls (dimmed when already present, click to add/remove, drag to place)
+/// - Default-set tray ("…或者将默认的一组拖入工具栏。") with icons & labels, click/drag to restore Safari defaults
+/// - Bottom hairline divider + native "完成" pill button.
 public struct CustomizeToolbarSheet: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
-
-    @State private var draggedEntryId: UUID?
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -18,180 +20,85 @@ public struct CustomizeToolbarSheet: View {
         appState.settingsStore.settings.toolbarConfig
     }
 
-    private let paletteColumns: [GridItem] = [
-        GridItem(.adaptive(minimum: 112, maximum: 136), spacing: 10)
+    private let primaryPaletteRow: [ToolbarItemKind] = [
+        .backForward,
+        .sidebar,
+        .tabGroups,
+        .share,
+        .newTab,
+        .tabOverview,
+        .downloads,
+        .extensions
+    ]
+
+    private let secondaryPaletteRow: [ToolbarItemKind] = [
+        .addressBar,
+        .bookmarks,
+        .readingList,
+        .privateMode,
+        .devTools,
+        .flexibleSpace
     ]
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Header
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("将喜爱的项目拖入工具栏…")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("点击下方模块添加或切换，在排列条中拖动排序或点击移除（实时生效）")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            // Native Safari sheet title (no invented subtitle or layout switcher)
+            Text("将喜爱的项目拖入工具栏…")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+                .padding(.top, 20)
+                .padding(.horizontal, 26)
 
-                Spacer()
-
-                // Live Tab Bar Layout Switcher (never wraps vertically)
-                HStack(spacing: 8) {
-                    Text("标签栏布局")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: true, vertical: false)
-
-                    Picker("", selection: Binding(
-                        get: { appState.settingsStore.settings.tabBarLayout },
-                        set: { appState.settingsStore.settings.tabBarLayout = $0 }
-                    )) {
-                        Text("单独").tag(TabBarLayoutStyle.separate)
-                        Text("紧凑").tag(TabBarLayoutStyle.compact)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 124)
-                }
-                .fixedSize(horizontal: true, vertical: false)
-            }
-
-            // Live Current Toolbar Arrangement Strip (reorder / remove)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("当前工具栏排列（拖动调整顺序）")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(config.items.enumerated()), id: \.element.id) { idx, entry in
-                            activeToolbarChip(entry: entry, index: idx)
-                                .onDrag {
-                                    draggedEntryId = entry.id
-                                    return NSItemProvider(object: entry.id.uuidString as NSString)
-                                }
-                                .onDrop(of: [UTType.text], delegate: ToolbarItemReorderDelegate(
-                                    targetId: entry.id,
-                                    draggedId: $draggedEntryId,
-                                    settingsStore: appState.settingsStore
-                                ))
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                }
-                .frame(maxWidth: .infinity)
-                .background {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(SafariColors.capsuleTrackBackground.opacity(0.75))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(SafariColors.capsuleBorder, lineWidth: 0.75)
-                        }
-                }
-            }
-
-            // Available Modules Palette (both rows fully visible without clipping)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("可用工具栏模块（点击添加或切换）")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                LazyVGrid(columns: paletteColumns, spacing: 8) {
-                    ForEach(ToolbarItemKind.allCases) { kind in
+            // Palette Rows (matching 10-customize-toolbar-sheet.png)
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(primaryPaletteRow) { kind in
                         paletteTile(kind: kind)
+                            .frame(maxWidth: .infinity)
                     }
                 }
-                .padding(.vertical, 2)
+
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(secondaryPaletteRow) { kind in
+                        paletteTile(kind: kind)
+                            .frame(minWidth: kind == .addressBar ? 220 : 68)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8)
             }
+            .padding(.top, 24)
+            .padding(.horizontal, 26)
 
-            // Safari Default Set Preview Tray
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("…或者将默认的一组应用到工具栏。")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("恢复 Safari 默认组合") {
-                        withAnimation(SafariAnimation.tabSwitch) {
-                            appState.settingsStore.resetToolbarToDefault()
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
+            Spacer(minLength: 16)
 
-                HStack(spacing: 10) {
-                    ForEach(ToolbarConfig.defaultKinds.indices, id: \.self) { i in
-                        let kind = ToolbarConfig.defaultKinds[i]
-                        if kind == .flexibleSpace {
-                            Spacer(minLength: 8)
-                        } else if kind == .backForward {
-                            HStack(spacing: 6) {
-                                Image(systemName: SafariSymbols.back)
-                                Divider().frame(height: 11)
-                                Image(systemName: SafariSymbols.forward)
-                            }
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                            .frame(height: 28)
-                            .background(Capsule().fill(SafariColors.activeCapsuleBackground))
-                        } else if kind == .addressBar {
-                            HStack(spacing: 6) {
-                                Image(systemName: SafariSymbols.search)
-                                    .font(.system(size: 11))
-                                Text("搜索或输入网站名称")
-                                    .font(.system(size: 11))
-                            }
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 16)
-                            .frame(height: 28)
-                            .background(Capsule().fill(SafariColors.activeCapsuleBackground))
-                        } else {
-                            Image(systemName: kind.systemImage)
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 28, height: 28)
-                                .background(Circle().fill(SafariColors.activeCapsuleBackground))
-                        }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity)
-                .background {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(SafariColors.capsuleTrackBackground.opacity(0.65))
-                }
-                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .onTapGesture {
-                    withAnimation(SafariAnimation.tabSwitch) {
-                        appState.settingsStore.resetToolbarToDefault()
-                    }
-                }
+            // Default-Set Preview Tray (matching 10-customize-toolbar-sheet.png)
+            VStack(alignment: .leading, spacing: 12) {
+                Text("…或者将默认的一组拖入工具栏。")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                defaultSetTray
             }
+            .padding(.horizontal, 26)
 
-            // Footer
+            Spacer(minLength: 18)
+
+            // Native Footer with hairline divider and right-aligned Done pill
+            Divider()
+                .opacity(0.45)
+                .padding(.horizontal, 26)
+
             HStack {
                 Spacer()
-                Button("完成") {
-                    withAnimation(SafariAnimation.popover) {
-                        windowState.isCustomizeToolbarPresented = false
-                    }
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.regular)
+                doneButton
             }
+            .padding(.horizontal, 26)
+            .padding(.vertical, 14)
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 16)
         .frame(maxWidth: 1198)
         .frame(height: SafariMetrics.Overlays.customizeSheetHeight)
         .safariGlassCard(cornerRadius: SafariMetrics.Overlays.customizeSheetCornerRadius, style: .popover)
-        .shadow(color: .black.opacity(0.24), radius: 28, x: 0, y: 14)
         .onExitCommand {
             withAnimation(SafariAnimation.popover) {
                 windowState.isCustomizeToolbarPresented = false
@@ -199,70 +106,75 @@ public struct CustomizeToolbarSheet: View {
         }
     }
 
-    private func activeToolbarChip(entry: ToolbarItemEntry, index: Int) -> some View {
-        HStack(spacing: 6) {
-            if index > 0 {
-                Button {
-                    withAnimation(SafariAnimation.tabSwitch) {
-                        appState.settingsStore.moveToolbarItem(from: index, to: index - 1)
-                    }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .help("左移")
+    // MARK: - Default-Set Tray
+
+    private var defaultSetTray: some View {
+        Button {
+            withAnimation(SafariAnimation.tabSwitch) {
+                appState.settingsStore.resetToolbarToDefault()
             }
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                defaultTrayItem(kind: .sidebar)
+                Divider()
+                    .frame(height: 22)
+                    .padding(.top, 5)
+                    .opacity(0.45)
+                defaultTrayItem(kind: .tabGroups)
+                defaultTrayItem(kind: .backForward)
 
-            Image(systemName: entry.kind.systemImage)
-                .font(.system(size: 12))
-                .foregroundStyle(entry.kind == .addressBar ? Color.accentColor : .primary)
+                Spacer(minLength: 6)
 
-            Text(entry.kind.displayName)
-                .font(.system(size: 11.5, weight: .medium))
-                .lineLimit(1)
+                defaultTrayItem(kind: .addressBar)
 
-            if index < config.items.count - 1 {
-                Button {
-                    withAnimation(SafariAnimation.tabSwitch) {
-                        appState.settingsStore.moveToolbarItem(from: index, to: index + 1)
-                    }
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .help("右移")
+                Spacer(minLength: 6)
+
+                defaultTrayItem(kind: .downloads)
+                defaultTrayItem(kind: .share)
+                defaultTrayItem(kind: .newTab)
+                defaultTrayItem(kind: .tabOverview)
             }
-
-            if !entry.kind.isRequired {
-                Button {
-                    withAnimation(SafariAnimation.tabSwitch) {
-                        appState.settingsStore.removeToolbarItem(id: entry.id)
-                    }
-                } label: {
-                    Image(systemName: "minus.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.red.opacity(0.85))
-                }
-                .buttonStyle(.plain)
-                .help("从工具栏移除")
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity)
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.primary.opacity(0.045))
             }
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background {
-            Capsule()
-                .fill(SafariColors.activeCapsuleBackground)
-                .overlay(Capsule().strokeBorder(SafariColors.capsuleBorder, lineWidth: 0.6))
+        .buttonStyle(.plain)
+        .help("点击将 Safari 默认工具栏组合应用到工具栏")
+        .onDrag {
+            NSItemProvider(object: "toolbar-default" as NSString)
         }
     }
 
+    private func defaultTrayItem(kind: ToolbarItemKind) -> some View {
+        VStack(spacing: 7) {
+            toolbarItemGlyph(kind: kind, elevated: true)
+            Text(kind.displayName)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    // MARK: - Palette Tile
+
     private func paletteTile(kind: ToolbarItemKind) -> some View {
         let isPresent = config.contains(kind)
-        return Button {
+        let isDimmed = isPresent && !kind.allowsMultipleInstances
+
+        return CustomizePaletteTileButton(
+            kind: kind,
+            isDimmed: isDimmed,
+            isDisabled: kind.isRequired,
+            helpText: kind.isRequired
+                ? "智能搜索栏为工具栏必需项目"
+                : (isDimmed ? "点击从工具栏移除" : "点击添加到工具栏")
+        ) {
             withAnimation(SafariAnimation.tabSwitch) {
                 if kind.allowsMultipleInstances {
                     appState.settingsStore.addToolbarItem(kind)
@@ -272,99 +184,137 @@ public struct CustomizeToolbarSheet: View {
                     appState.settingsStore.addToolbarItem(kind)
                 }
             }
-        } label: {
-            VStack(spacing: 6) {
-                ZStack(alignment: .topTrailing) {
-                    Group {
-                        if kind == .backForward {
-                            HStack(spacing: 8) {
-                                Image(systemName: SafariSymbols.back)
-                                Divider().frame(height: 12)
-                                Image(systemName: SafariSymbols.forward)
-                            }
-                            .font(.system(size: 12, weight: .medium))
-                            .padding(.horizontal, 12)
-                            .frame(height: 36)
-                            .background(Capsule().fill(SafariColors.activeCapsuleBackground))
-                        } else if kind == .addressBar {
-                            HStack(spacing: 4) {
-                                Image(systemName: SafariSymbols.search)
-                                    .font(.system(size: 10))
-                                Text("地址栏")
-                                    .font(.system(size: 10.5))
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(height: 36)
-                            .background(Capsule().fill(SafariColors.activeCapsuleBackground))
-                        } else if kind == .flexibleSpace {
-                            Image(systemName: kind.systemImage)
-                                .font(.system(size: 13))
-                                .frame(width: 48, height: 34)
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
-                                        .foregroundStyle(.secondary)
-                                }
-                        } else {
-                            Image(systemName: kind.systemImage)
-                                .font(.system(size: 15))
-                                .frame(width: 36, height: 36)
-                                .background(Circle().fill(SafariColors.activeCapsuleBackground))
-                        }
-                    }
-                    .overlay {
-                        if isPresent && !kind.allowsMultipleInstances {
-                            Capsule()
-                                .strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 1.5)
-                        }
-                    }
+        } icon: {
+            toolbarItemGlyph(kind: kind, elevated: false)
+        }
+        .onDrag {
+            NSItemProvider(object: "toolbar-kind:\(kind.rawValue)" as NSString)
+        }
+    }
 
-                    if isPresent && !kind.allowsMultipleInstances {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color.accentColor)
-                            .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
-                            .offset(x: 5, y: -4)
-                    }
-                }
+    // MARK: - Authentic Safari Toolbar Item Previews
 
-                Text(kind.displayName)
-                    .font(.system(size: 11))
-                    .foregroundStyle(isPresent ? .primary : .secondary)
+    @ViewBuilder
+    private func toolbarItemGlyph(kind: ToolbarItemKind, elevated: Bool) -> some View {
+        let fill: Color = elevated
+            ? Color(nsColor: .controlBackgroundColor)
+            : Color.primary.opacity(0.065)
+
+        switch kind {
+        case .backForward:
+            HStack(spacing: 14) {
+                Image(systemName: SafariSymbols.back)
+                Image(systemName: SafariSymbols.forward)
+            }
+            .font(.system(size: 13, weight: .regular))
+            .foregroundStyle(.primary.opacity(0.75))
+            .frame(width: 68, height: 32)
+            .background(Capsule().fill(fill))
+
+        case .tabGroups:
+            HStack(spacing: 4) {
+                Text("标签页组")
+                    .font(.system(size: 11.5))
+                Image(systemName: SafariSymbols.tabGroupChevron)
+                    .font(.system(size: 9, weight: .medium))
+            }
+            .foregroundStyle(.primary.opacity(0.75))
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(Capsule().fill(fill))
+
+        case .addressBar:
+            HStack(spacing: 6) {
+                Image(systemName: SafariSymbols.search)
+                    .font(.system(size: 11.5))
+                Text("搜索或输入网站名称")
+                    .font(.system(size: 12))
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 18)
+            .frame(minWidth: elevated ? 190 : 210, idealWidth: elevated ? 260 : 240, maxWidth: elevated ? 300 : 260)
+            .frame(height: 32)
+            .background(Capsule().fill(fill))
+
+        case .flexibleSpace:
+            Image(systemName: kind.systemImage)
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(.secondary)
+                .frame(width: 34, height: 28)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(Color.secondary.opacity(0.55), lineWidth: 0.75)
+                }
+                .frame(height: 32)
+
+        default:
+            Image(systemName: kind.systemImage)
+                .font(.system(size: 14.5, weight: .regular))
+                .foregroundStyle(.primary.opacity(0.75))
+                .frame(width: 34, height: 32)
+                .background(Circle().fill(fill))
         }
-        .buttonStyle(.plain)
-        .opacity(kind.isRequired ? 0.72 : 1.0)
-        .disabled(kind.isRequired)
+    }
+
+    // MARK: - Native Done Button
+
+    @ViewBuilder
+    private var doneButton: some View {
+        if #available(macOS 26.0, *) {
+            Button("完成") {
+                withAnimation(SafariAnimation.popover) {
+                    windowState.isCustomizeToolbarPresented = false
+                }
+            }
+            .keyboardShortcut(.defaultAction)
+            .buttonStyle(.glass)
+            .controlSize(.regular)
+        } else {
+            Button("完成") {
+                withAnimation(SafariAnimation.popover) {
+                    windowState.isCustomizeToolbarPresented = false
+                }
+            }
+            .keyboardShortcut(.defaultAction)
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+        }
     }
 }
 
-private struct ToolbarItemReorderDelegate: DropDelegate {
-    let targetId: UUID
-    @Binding var draggedId: UUID?
-    let settingsStore: SettingsStore
+private struct CustomizePaletteTileButton<Icon: View>: View {
+    let kind: ToolbarItemKind
+    let isDimmed: Bool
+    let isDisabled: Bool
+    let helpText: String
+    let action: () -> Void
+    @ViewBuilder let icon: () -> Icon
 
-    func dropEntered(info: DropInfo) {
-        guard let draggedId, draggedId != targetId else { return }
-        let items = settingsStore.settings.toolbarConfig.items
-        guard let from = items.firstIndex(where: { $0.id == draggedId }),
-              let to = items.firstIndex(where: { $0.id == targetId })
-        else { return }
-        withAnimation(SafariAnimation.tabSwitch) {
-            settingsStore.moveToolbarItem(from: from, to: to)
+    @State private var isHovering: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                icon()
+                    .scaleEffect(isHovering && !isDisabled ? 1.04 : 1.0)
+                    .animation(SafariAnimation.hover, value: isHovering)
+
+                Text(kind.displayName)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .opacity(isDimmed ? 0.38 : 1.0)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
         }
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        draggedId = nil
-        return true
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .help(helpText)
+        .onHover { hovering in
+            isHovering = hovering
+        }
     }
 }

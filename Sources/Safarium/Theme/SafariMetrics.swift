@@ -439,8 +439,9 @@ public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     let tint: Color?
     let interactive: Bool
-    let intensity: Double
 
+    /// `intensity` is retained as a no-op parameter for source compatibility while call sites drop custom opacity sliders.
+    /// Liquid Glass translucency is strictly controlled by native macOS 26 `.glassEffect(_:in:)`.
     public init(
         style: SafariGlassSurfaceStyle = .regular,
         shape: S,
@@ -452,44 +453,14 @@ public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
         self.shape = shape
         self.tint = tint
         self.interactive = interactive
-        self.intensity = intensity
+        _ = intensity
     }
 
     @ViewBuilder
     public func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            switch style {
-            case .regular, .clear:
-                content
-                    .glassEffect(resolvedGlass, in: shape)
-            case .capsuleTrack:
-                content
-                    .background {
-                        shape.fill(SafariColors.capsuleTrackBackground.opacity(0.85 * intensity))
-                    }
-                    .overlay {
-                        if let tint {
-                            shape.fill(tint.opacity(0.22 * intensity))
-                                .allowsHitTesting(false)
-                        }
-                    }
-            case .activeCapsule:
-                content
-                    .background {
-                        shape
-                            .fill(SafariColors.activeCapsuleBackground.opacity(intensity))
-                            .shadow(color: .black.opacity(0.07), radius: 2.5, x: 0, y: 1)
-                    }
-                    .glassEffect(resolvedGlass, in: shape)
-            case .sidebar:
-                content
-                    .glassEffect(resolvedGlass, in: shape)
-                    .shadow(color: .black.opacity(0.10), radius: 12, x: 0, y: 4)
-            case .popover:
-                content
-                    .glassEffect(resolvedGlass, in: shape)
-                    .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 6)
-            }
+            content
+                .glassEffect(resolvedGlass, in: shape)
         } else {
             content
                 .background {
@@ -497,14 +468,9 @@ public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
                         .fill(.ultraThinMaterial)
                         .overlay {
                             if let tint {
-                                shape.fill(tint.opacity(0.18 * intensity))
+                                shape.fill(tint.opacity(0.18))
                             }
                         }
-                }
-                .overlay {
-                    shape
-                        .strokeBorder(SafariColors.capsuleBorder, lineWidth: 0.5)
-                        .allowsHitTesting(false)
                 }
         }
     }
@@ -512,13 +478,13 @@ public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
     @available(macOS 26.0, *)
     private var resolvedGlass: Glass {
         var base: Glass = switch style {
-        case .clear: .clear
-        case .regular, .capsuleTrack, .activeCapsule, .sidebar, .popover: .regular
+        case .clear:
+            .clear
+        case .regular, .capsuleTrack, .activeCapsule, .sidebar, .popover:
+            .regular
         }
         if let tint {
-            base = base.tint(tint.opacity(0.20 * intensity))
-        } else if style == .sidebar {
-            base = base.tint(SafariColors.sidebarBackground.opacity(0.14 * intensity))
+            base = base.tint(tint)
         }
         if interactive {
             base = base.interactive(true)
@@ -528,7 +494,7 @@ public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
 }
 
 public extension View {
-    /// Applies authentic macOS 26 Tahoe Liquid Glass (`.glassEffect`) with automatic shape & rim definition.
+    /// Applies 100% pure native macOS 26 Tahoe Liquid Glass (`.glassEffect(_:in:)`) with no hand-drawn fills, borders, or fake shadows.
     func safariGlass<S: InsettableShape>(
         _ style: SafariGlassSurfaceStyle = .regular,
         in shape: S = Capsule(),
@@ -545,7 +511,7 @@ public extension View {
         ))
     }
 
-    /// Convenience for macOS 26 rounded-rectangle Liquid Glass cards (Sidebar, Privacy Report, Popovers).
+    /// Convenience for native macOS 26 rounded-rectangle Liquid Glass surfaces (Sidebar, Popovers, Cards).
     func safariGlassCard(
         cornerRadius: CGFloat = SafariMetrics.Sidebar.cornerRadius,
         style: SafariGlassSurfaceStyle = .popover,
@@ -614,6 +580,54 @@ public struct SafariNSGlassBackdrop: NSViewRepresentable {
         nsView.style = style
         nsView.cornerRadius = cornerRadius
         nsView.tintColor = tintColor
+    }
+}
+
+/// AppKit `NSGlassEffectView` container hosting SwiftUI content directly inside `contentView`
+/// (guarantees native z-order and refraction even when layered directly over hardware-backed CEF `NSView`s).
+@available(macOS 26.0, *)
+public struct SafariNSGlassHost<Content: View>: NSViewRepresentable {
+    public var style: NSGlassEffectView.Style
+    public var cornerRadius: CGFloat
+    public var tintColor: NSColor?
+    private let content: Content
+
+    public init(
+        style: NSGlassEffectView.Style = .regular,
+        cornerRadius: CGFloat = SafariMetrics.Toolbar.capsuleCornerRadius,
+        tintColor: NSColor? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.style = style
+        self.cornerRadius = cornerRadius
+        self.tintColor = tintColor
+        self.content = content()
+    }
+
+    public func makeNSView(context: Context) -> NSGlassEffectView {
+        let glassView = NSGlassEffectView()
+        glassView.style = style
+        glassView.cornerRadius = cornerRadius
+        glassView.tintColor = tintColor
+        let host = NSHostingView(rootView: content)
+        host.translatesAutoresizingMaskIntoConstraints = true
+        host.autoresizingMask = [.width, .height]
+        glassView.contentView = host
+        return glassView
+    }
+
+    public func updateNSView(_ nsView: NSGlassEffectView, context: Context) {
+        nsView.style = style
+        nsView.cornerRadius = cornerRadius
+        nsView.tintColor = tintColor
+        if let host = nsView.contentView as? NSHostingView<Content> {
+            host.rootView = content
+        } else {
+            let host = NSHostingView(rootView: content)
+            host.translatesAutoresizingMaskIntoConstraints = true
+            host.autoresizingMask = [.width, .height]
+            nsView.contentView = host
+        }
     }
 }
 

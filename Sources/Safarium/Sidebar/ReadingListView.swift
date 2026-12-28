@@ -98,7 +98,7 @@ public struct ReadingListView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 36)
                 } else {
-                    LazyVStack(spacing: 6) {
+                    LazyVStack(spacing: 0) {
                         ForEach(filteredItems) { item in
                             ReadingListRow(
                                 item: item,
@@ -121,10 +121,13 @@ public struct ReadingListView: View {
                                     }
                                 }
                             )
+                            Divider()
+                                .opacity(0.45)
+                                .padding(.horizontal, 8)
                         }
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 4)
                 }
             }
         }
@@ -206,8 +209,8 @@ private struct ReadingListRow: View {
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isHovered ? SafariColors.capsuleHoverBackground : SafariColors.capsuleTrackBackground.opacity(0.4))
+                RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
+                    .fill(isHovered ? SafariColors.capsuleHoverBackground : Color.clear)
             )
         }
         .buttonStyle(.plain)
