@@ -134,6 +134,8 @@ typedef NS_ENUM(NSInteger, CEFBridgeColorScheme) {
 
 - (void)cefBridge:(CEFBridgeEngine *)engine didCloseTab:(NSString *)tabId;
 
+- (void)cefBridge:(CEFBridgeEngine *)engine didFocusTab:(NSString *)tabId;
+
 - (void)cefBridgeDidFinishInitialSetup:(CEFBridgeEngine *)engine;
 
 @end

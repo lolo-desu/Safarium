@@ -25,6 +25,7 @@
 #include "include/cef_display_handler.h"
 #include "include/cef_download_handler.h"
 #include "include/cef_find_handler.h"
+#include "include/cef_focus_handler.h"
 #include "include/cef_image.h"
 #include "include/cef_jsdialog_handler.h"
 #include "include/cef_keyboard_handler.h"
@@ -681,6 +682,7 @@ class SafariumCefClient : public CefClient,
                           public CefDownloadHandler,
                           public CefJSDialogHandler,
                           public CefFindHandler,
+                          public CefFocusHandler,
                           public CefKeyboardHandler,
                           public CefContextMenuHandler {
  public:
@@ -693,6 +695,7 @@ class SafariumCefClient : public CefClient,
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
   CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
   CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
+  CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
   CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
 
@@ -1281,6 +1284,27 @@ class SafariumCefClient : public CefClient,
                        matchCount:count
                       finalUpdate:finalUpdate];
       }
+  }
+
+  // --- CefFocusHandler ---
+
+  void OnGotFocus(CefRefPtr<CefBrowser> browser) override {
+      CEF_REQUIRE_UI_THREAD();
+      CEFBridgeEngine *eng = engine_;
+      if (!eng || !browser) return;
+      auto rec = [eng tabRecordForBrowserId:browser->GetIdentifier()];
+      if (!rec) return;
+
+      NSString *nsTabId = [NSString stringWithUTF8String:rec->tabId.c_str()];
+      dispatch_async(dispatch_get_main_queue(), ^{
+          id<CEFBridgeDelegate> del = eng.delegate;
+          if ([del respondsToSelector:@selector(cefBridge:didFocusTab:)]) {
+              [del cefBridge:eng didFocusTab:nsTabId];
+          }
+          [[NSNotificationCenter defaultCenter] postNotificationName:@"SafariumWebViewDidReceiveFocus"
+                                                              object:eng
+                                                            userInfo:@{@"tabId": nsTabId}];
+      });
   }
 
   // --- CefKeyboardHandler ---

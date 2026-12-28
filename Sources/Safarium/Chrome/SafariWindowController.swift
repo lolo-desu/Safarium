@@ -120,6 +120,9 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
     public let appState: AppState
     public let windowState: BrowserWindowState
     private let browserWindow: SafariBrowserWindow
+    private var suggestionsDropdownFrame: CGRect = .zero
+    private var mouseEventMonitor: Any?
+    private var cefFocusObserver: NSObjectProtocol?
 
     public init(appState: AppState, windowState: BrowserWindowState, cascadeIndex: Int = 0) {
         self.appState = appState
@@ -149,18 +152,26 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
         window.backgroundColor = .windowBackgroundColor
         window.collectionBehavior = [.fullScreenPrimary, .managed]
 
-        let rootView = SafariRootWindowView(appState: appState, windowState: windowState)
-            .modifier(ForceActiveAppearanceModifier())
+        self.browserWindow = window
+        super.init(window: window)
+
+        let rootView = SafariRootWindowView(
+            appState: appState,
+            windowState: windowState,
+            onSuggestionsFrameChanged: { [weak self] rect in
+                self?.suggestionsDropdownFrame = rect
+            }
+        )
+        .modifier(ForceActiveAppearanceModifier())
         let hostingView = NSHostingView(rootView: rootView)
         hostingView.safeAreaRegions = []
         hostingView.sizingOptions = []
         hostingView.translatesAutoresizingMaskIntoConstraints = true
         hostingView.autoresizingMask = [.width, .height]
         window.contentView = hostingView
-
-        self.browserWindow = window
-        super.init(window: window)
         window.delegate = self
+
+        installAddressBarDismissMonitors()
 
         DispatchQueue.main.async { [weak window] in
             window?.positionTahoeTrafficLights()
@@ -170,6 +181,66 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    private func installAddressBarDismissMonitors() {
+        // Click ANYWHERE outside the address pill & suggestions overlay immediately cancels editing
+        mouseEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self,
+                  self.windowState.isAddressBarFocused,
+                  event.window === self.browserWindow
+            else {
+                return event
+            }
+            let contentHeight = self.browserWindow.contentView?.bounds.height ?? self.browserWindow.frame.height
+            let ptInRoot = CGPoint(
+                x: event.locationInWindow.x,
+                y: contentHeight - event.locationInWindow.y
+            )
+            let pillHit = self.windowState.addressBarAnchorRect.insetBy(dx: -3, dy: -3)
+            let dropdownHit = self.suggestionsDropdownFrame.width > 10
+                ? self.suggestionsDropdownFrame.insetBy(dx: -2, dy: -2)
+                : .null
+
+            if !pillHit.contains(ptInRoot) && !dropdownHit.contains(ptInRoot) {
+                self.dismissAddressBarEditing()
+            }
+            return event
+        }
+
+        // CEF webpage focus notification (`@cef-core` #119) also immediately exits address bar editing
+        cefFocusObserver = NotificationCenter.default.addObserver(
+            forName: .safariumWebViewDidReceiveFocus,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.windowState.isAddressBarFocused else { return }
+                self.dismissAddressBarEditing()
+            }
+        }
+    }
+
+    private func removeAddressBarDismissMonitors() {
+        if let monitor = mouseEventMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseEventMonitor = nil
+        }
+        if let observer = cefFocusObserver {
+            NotificationCenter.default.removeObserver(observer)
+            cefFocusObserver = nil
+        }
+    }
+
+    public func dismissAddressBarEditing() {
+        guard windowState.isAddressBarFocused else { return }
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.90)) {
+            appState.dismissAddressBarFocus(in: windowState)
+        }
+        suggestionsDropdownFrame = .zero
+        if let first = browserWindow.firstResponder, first is NSTextView || first is NSTextField {
+            browserWindow.makeFirstResponder(nil)
+        }
     }
 
     public func presentWindow() {
@@ -222,6 +293,7 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
     }
 
     public func windowWillClose(_ notification: Notification) {
+        removeAddressBarDismissMonitors()
         appState.unregisterWindow(windowState)
     }
 }
@@ -384,10 +456,16 @@ public final class SettingsWindowController: NSWindowController {
 public struct SafariRootWindowView: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
+    public var onSuggestionsFrameChanged: (CGRect) -> Void
 
-    public init(appState: AppState, windowState: BrowserWindowState) {
+    public init(
+        appState: AppState,
+        windowState: BrowserWindowState,
+        onSuggestionsFrameChanged: @escaping (CGRect) -> Void = { _ in }
+    ) {
         self.appState = appState
         self.windowState = windowState
+        self.onSuggestionsFrameChanged = onSuggestionsFrameChanged
     }
 
     private var settings: BrowserSettings {
@@ -495,9 +573,22 @@ public struct SafariRootWindowView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            // Window-level Floating Search Suggestions Popover (always above CEF & 0.0pt toolbar displacement!)
+            SafariSearchSuggestionsOverlay(
+                appState: appState,
+                windowState: windowState,
+                onDropdownFrameChanged: onSuggestionsFrameChanged
+            )
+            .zIndex(12)
         }
+        .coordinateSpace(name: "SafariWindowRoot")
         .background(SafariColors.startPageBackground)
         .ignoresSafeArea(.all)
+        .onChange(of: windowState.activeTabId) { _, _ in
+            if windowState.isAddressBarFocused {
+                appState.dismissAddressBarFocus(in: windowState)
+            }
+        }
         .animation(SafariAnimation.sidebarToggle, value: windowState.isSidebarVisible)
         .animation(SafariAnimation.tabSwitch, value: showSeparateTabBar)
         .animation(SafariAnimation.popover, value: windowState.isFindBarVisible)

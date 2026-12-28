@@ -22,6 +22,11 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
     @Published public var isCustomizeToolbarPresented: Bool = false
     @Published public var isAddressBarFocused: Bool = false
     @Published public var addressBarDraftText: String = ""
+    @Published public var liveSearchSuggestions: [AddressBarSuggestion] = []
+    @Published public var selectedSuggestionIndex: Int = 0
+    /// Address bar pill frame in window root coordinates (top-left origin), used to anchor
+    /// the top-level floating search suggestions card strictly below the 52pt toolbar.
+    @Published public var addressBarAnchorRect: CGRect = .zero
 
     // Overlays & popovers
     @Published public var isFindBarVisible: Bool = false
@@ -91,6 +96,7 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
     public static let tabGroupsFilename = "tab_groups.json"
     public static let privacyStatsFilename = "privacy_stats.json"
     public static let closedTabsFilename = "closed_tabs.json"
+    public static let recentSearchesFilename = "recent_searches.json"
 
     /// Test-only flag (`SAFARIUM_FORCE_ACTIVE_APPEARANCE=1`) so secondary-display visual audits
     /// can render active traffic lights & `.controlActiveState(.active)` without calling `NSApp.activate()`.
@@ -124,6 +130,9 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
     @Published public var privacyStats: PrivacyStats = PrivacyStats() {
         didSet { persistence.save(privacyStats, to: Self.privacyStatsFilename) }
     }
+    @Published public var recentSearches: [RecentSearchRecord] = [] {
+        didSet { persistence.save(recentSearches, to: Self.recentSearchesFilename) }
+    }
 
     // Runtime Collections
     @Published public var downloads: [DownloadItem] = []
@@ -146,6 +155,7 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
     public var onWindowShouldClose: ((_ windowId: UUID) -> Void)?
 
     private var handleToLocation: [BrowserTabHandle: (windowId: UUID, tabId: UUID)] = [:]
+    private var liveSuggestTasks: [UUID: Task<Void, Never>] = [:]
     private var cancellables: Set<AnyCancellable> = []
 
     public init(
@@ -166,6 +176,7 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
             ?? PersistenceManager.defaultTabGroups()
         self.recentlyClosedTabs = persistence.load([ClosedTabRecord].self, from: Self.closedTabsFilename) ?? []
         self.privacyStats = persistence.load(PrivacyStats.self, from: Self.privacyStatsFilename) ?? PrivacyStats()
+        self.recentSearches = persistence.load([RecentSearchRecord].self, from: Self.recentSearchesFilename) ?? []
 
         self.engine.delegate = self
         self.engineCapabilities = engine.capabilities
@@ -300,6 +311,9 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         targetWindow.selectedTabGroupId = targetWindow.tabs[idx].groupId
         targetWindow.activeTabId = tabId
         targetWindow.isTabOverviewVisible = false
+        targetWindow.isAddressBarFocused = false
+        targetWindow.selectedSuggestionIndex = 0
+        cancelLiveSearchSuggestions(in: targetWindow)
         targetWindow.hoverURL = nil
 
         let selected = targetWindow.tabs[idx]
@@ -321,6 +335,11 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
     public func navigate(tabId: UUID, to rawInput: String, in window: BrowserWindowState? = nil) {
         guard let targetWindow = window ?? primaryWindow else { return }
         guard let idx = targetWindow.tabs.firstIndex(where: { $0.id == tabId }) else { return }
+
+        let trimmedInput = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !targetWindow.isPrivate, SafariumURL.isSearchQuery(trimmedInput) {
+            recordRecentSearch(trimmedInput)
+        }
 
         let normalized = SafariumURL.normalizedURLOrSearch(rawInput, searchEngine: settingsStore.settings.searchEngine)
         let wasStartPage = targetWindow.tabs[idx].isStartPage
@@ -346,6 +365,8 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         targetWindow.tabs[idx].isLoading = true
         targetWindow.tabs[idx].loadingProgress = 0.1
         targetWindow.isAddressBarFocused = false
+        targetWindow.selectedSuggestionIndex = 0
+        cancelLiveSearchSuggestions(in: targetWindow)
 
         if let handle = targetWindow.tabs[idx].engineHandle {
             engine.showTab(handle)
@@ -904,7 +925,217 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         NSWorkspace.shared.open(url)
     }
 
-    // MARK: - Address Bar Autocomplete
+    // MARK: - Address Bar Autocomplete & Live Search Suggestions
+
+    public func recordRecentSearch(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        recentSearches.removeAll { $0.query.caseInsensitiveCompare(trimmed) == .orderedSame }
+        recentSearches.insert(RecentSearchRecord(query: trimmed, timestamp: Date()), at: 0)
+        if recentSearches.count > 50 {
+            recentSearches.removeLast(recentSearches.count - 50)
+        }
+    }
+
+    public func dismissAddressBarFocus(in window: BrowserWindowState? = nil) {
+        let target = window ?? primaryWindow
+        guard let target else { return }
+        if target.isAddressBarFocused {
+            target.isAddressBarFocused = false
+        }
+        target.selectedSuggestionIndex = 0
+        cancelLiveSearchSuggestions(in: target)
+    }
+
+    public func cancelLiveSearchSuggestions(in window: BrowserWindowState) {
+        liveSuggestTasks[window.id]?.cancel()
+        liveSuggestTasks.removeValue(forKey: window.id)
+        if !window.liveSearchSuggestions.isEmpty {
+            window.liveSearchSuggestions = []
+        }
+    }
+
+    public func fetchLiveSearchSuggestions(for query: String, in window: BrowserWindowState) {
+        liveSuggestTasks[window.id]?.cancel()
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              settingsStore.settings.enableSmartSearchField,
+              settingsStore.settings.includeSearchEngineSuggestions,
+              SafariumURL.isSearchQuery(trimmed)
+        else {
+            window.liveSearchSuggestions = []
+            return
+        }
+
+        let engineKind = settingsStore.settings.searchEngine
+        guard let endpoint = engineKind.suggestEndpointURL(for: trimmed) else {
+            window.liveSearchSuggestions = []
+            return
+        }
+
+        let windowId = window.id
+        liveSuggestTasks[windowId] = Task { [weak self, weak window] in
+            try? await Task.sleep(for: .milliseconds(110))
+            guard !Task.isCancelled else { return }
+
+            var request = URLRequest(url: endpoint)
+            request.timeoutInterval = 2.5
+            request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+
+            do {
+                let (data, _) = try await URLSession.shared.data(for: request)
+                guard !Task.isCancelled else { return }
+                let parsed = Self.parseOpenSearchSuggestions(data: data, engineKind: engineKind)
+                await MainActor.run {
+                    guard let self, let window else { return }
+                    let current = window.addressBarDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard window.isAddressBarFocused, current == trimmed else { return }
+                    window.liveSearchSuggestions = parsed
+                    let total = self.groupedSuggestions(for: current, in: window).reduce(0) { $0 + $1.items.count }
+                    if window.selectedSuggestionIndex >= total {
+                        window.selectedSuggestionIndex = 0
+                    }
+                }
+            } catch {
+                // Gracefully fall back to local recent searches / bookmarks / history
+            }
+        }
+    }
+
+    private nonisolated static func parseOpenSearchSuggestions(
+        data: Data,
+        engineKind: SearchEngineKind
+    ) -> [AddressBarSuggestion] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [Any],
+              json.count >= 2,
+              let terms = json[1] as? [String]
+        else { return [] }
+        let descriptions = (json.count >= 3 ? json[2] as? [String] : nil) ?? []
+        let section = engineKind.suggestionsSectionTitle
+
+        var out: [AddressBarSuggestion] = []
+        var seen: Set<String> = []
+        for (idx, rawTerm) in terms.enumerated() {
+            let term = rawTerm.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !term.isEmpty else { continue }
+            let key = term.lowercased()
+            guard seen.insert(key).inserted else { continue }
+            let desc = idx < descriptions.count ? descriptions[idx].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            out.append(AddressBarSuggestion(
+                kind: .search,
+                title: term,
+                subtitle: desc,
+                urlString: engineKind.searchURL(for: term),
+                systemImage: "magnifyingglass",
+                sectionTitle: section
+            ))
+            if out.count >= 8 { break }
+        }
+        return out
+    }
+
+    /// Native macOS 26 Safari grouped autocomplete sections (`谷歌建议` + `书签和历史记录`).
+    public func groupedSuggestions(for query: String, in window: BrowserWindowState) -> [AddressBarSuggestionSection] {
+        guard settingsStore.settings.enableSmartSearchField else { return [] }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let lower = trimmed.lowercased()
+        let engineKind = settingsStore.settings.searchEngine
+        let searchSectionTitle = engineKind.suggestionsSectionTitle
+        let now = Date()
+
+        var sections: [AddressBarSuggestionSection] = []
+
+        // 1. Search engine suggestions section (recent searches + typed query + live API suggestions)
+        if settingsStore.settings.includeSearchEngineSuggestions {
+            var searchItems: [AddressBarSuggestion] = []
+            var seenQueries: Set<String> = []
+
+            // Recent matching searches (clock icon + relative age like "34 秒钟前")
+            for rec in recentSearches where rec.query.lowercased().hasPrefix(lower) || rec.query.lowercased().contains(lower) {
+                let key = rec.query.lowercased()
+                guard seenQueries.insert(key).inserted else { continue }
+                searchItems.append(AddressBarSuggestion(
+                    kind: .recentSearch,
+                    title: rec.query,
+                    subtitle: rec.relativeTimestampText(now: now),
+                    urlString: engineKind.searchURL(for: rec.query),
+                    systemImage: "clock",
+                    sectionTitle: searchSectionTitle
+                ))
+                if searchItems.count >= 3 { break }
+            }
+
+            // Ensure the exact typed query is selectable first if not already in recent searches
+            if !seenQueries.contains(lower) {
+                seenQueries.insert(lower)
+                searchItems.insert(AddressBarSuggestion(
+                    kind: .search,
+                    title: trimmed,
+                    subtitle: "",
+                    urlString: engineKind.searchURL(for: trimmed),
+                    systemImage: "magnifyingglass",
+                    sectionTitle: searchSectionTitle
+                ), at: 0)
+            }
+
+            // Append live network search suggestions
+            for live in window.liveSearchSuggestions {
+                let key = live.title.lowercased()
+                guard seenQueries.insert(key).inserted else { continue }
+                searchItems.append(live)
+                if searchItems.count >= 10 { break }
+            }
+
+            if !searchItems.isEmpty {
+                sections.append(AddressBarSuggestionSection(title: searchSectionTitle, items: searchItems))
+            }
+        }
+
+        // 2. Bookmarks & History section
+        var bhItems: [AddressBarSuggestion] = []
+        var seenURLs: Set<String> = []
+
+        var flatBookmarks: [BookmarkItem] = []
+        func flatten(_ list: [BookmarkItem]) {
+            for item in list {
+                if item.isFolder { flatten(item.children) } else { flatBookmarks.append(item) }
+            }
+        }
+        flatten(bookmarks)
+
+        for bm in flatBookmarks where bm.title.lowercased().contains(lower) || bm.urlString.lowercased().contains(lower) {
+            guard seenURLs.insert(bm.urlString).inserted else { continue }
+            bhItems.append(AddressBarSuggestion(
+                kind: .bookmark,
+                title: bm.title,
+                subtitle: bm.displayDomain,
+                urlString: bm.urlString,
+                systemImage: bm.isFavorite ? "star.fill" : "book",
+                sectionTitle: "书签和历史记录"
+            ))
+            if bhItems.count >= 3 { break }
+        }
+
+        for entry in history where entry.title.lowercased().contains(lower) || entry.urlString.lowercased().contains(lower) {
+            guard seenURLs.insert(entry.urlString).inserted else { continue }
+            bhItems.append(AddressBarSuggestion(
+                kind: .history,
+                title: entry.title,
+                subtitle: entry.domain,
+                urlString: entry.urlString,
+                systemImage: "clock",
+                sectionTitle: "书签和历史记录"
+            ))
+            if bhItems.count >= 5 { break }
+        }
+
+        if !bhItems.isEmpty {
+            sections.append(AddressBarSuggestionSection(title: "书签和历史记录", items: bhItems))
+        }
+
+        return sections
+    }
 
     public func suggestions(for query: String) -> [AddressBarSuggestion] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1136,6 +1367,16 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
               let win = windows.first(where: { $0.id == loc.windowId })
         else { return }
         closeTab(loc.tabId, in: win)
+    }
+
+    public func engine(_ engine: any BrowserEngineProtocol, didFocusTab tab: BrowserTabHandle) {
+        if let loc = handleToLocation[tab],
+           let win = windows.first(where: { $0.id == loc.windowId })
+        {
+            dismissAddressBarFocus(in: win)
+        } else {
+            dismissAddressBarFocus(in: primaryWindow)
+        }
     }
 
     public func engine(_ engine: any BrowserEngineProtocol, didFinishInitialSetup capabilities: BrowserEngineCapabilities) {

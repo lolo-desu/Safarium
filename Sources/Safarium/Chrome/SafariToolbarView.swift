@@ -141,8 +141,8 @@ public struct SafariToolbarView: View {
 
     private var idealAddressBarWidth: CGFloat {
         if isSingleStartPage {
-            // Exact measured native Safari 26 Start Page URL pill width (309 pt)
-            return 309
+            // Smoothly expands 309pt resting -> 480pt when focused, matching native Safari 26!
+            return windowState.isAddressBarFocused ? 480 : 309
         }
         return SafariMetrics.Toolbar.addressBarIdealWidth
     }
@@ -296,6 +296,7 @@ public struct SafariToolbarView: View {
                     isCompactMode: false
                 )
                 .frame(width: addressBarWidth)
+                .animation(.spring(response: 0.24, dampingFraction: 0.88), value: windowState.isAddressBarFocused)
             }
         }
     }

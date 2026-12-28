@@ -128,44 +128,61 @@ public struct SafariCompactTabStripView: View {
         self.windowState = windowState
     }
 
+    private var focusAnimation: Animation {
+        .spring(response: 0.24, dampingFraction: 0.88)
+    }
+
     public var body: some View {
         let tabs = windowState.visibleTabs
+        let isFocused = windowState.isAddressBarFocused
         if tabs.count <= 1 {
-            // Native Safari 26 single-tab compact look: centered 309pt URL pill (compresses safely on narrow windows)
-            let targetWidth: CGFloat = (windowState.activeTab?.isStartPage ?? true) ? 309 : SafariMetrics.Toolbar.addressBarIdealWidth
+            // Native Safari 26 single-tab compact look: 309pt URL pill expanding smoothly on focus, locked at 36pt height
+            let baseWidth: CGFloat = (windowState.activeTab?.isStartPage ?? true) ? 309 : SafariMetrics.Toolbar.addressBarIdealWidth
+            let targetWidth: CGFloat = isFocused ? max(baseWidth, 460) : baseWidth
             SafariAddressBarView(
                 appState: appState,
                 windowState: windowState,
                 isCompactMode: false
             )
             .frame(minWidth: 160, idealWidth: targetWidth, maxWidth: targetWidth)
+            .frame(height: SafariMetrics.Toolbar.addressBarHeight)
+            .animation(focusAnimation, value: isFocused)
         } else {
             GeometryReader { geo in
-                let availableWidth = max(0, geo.size.width)
+                let innerWidth = max(0, geo.size.width - 4)
+                let innerHeight = max(0, geo.size.height - 4)
                 let activeIsPinned = windowState.activeTab?.isPinned == true
                 let pinnedCount = tabs.filter(\.isPinned).count
                 let inactiveRegularCount = max(0, tabs.count - pinnedCount - (activeIsPinned ? 0 : 1))
                 let dividerTotal = CGFloat(max(0, tabs.count - 1))
                 let minRegularTabWidth: CGFloat = 84
-                let minActiveAddressWidth: CGFloat = min(200, max(140, availableWidth * 0.40))
+                let minActiveAddressWidth: CGFloat = min(200, max(140, innerWidth * 0.40))
                 let requiredWidth = CGFloat(pinnedCount) * SafariMetrics.TabBar.pinnedTabWidth
                     + minActiveAddressWidth
                     + CGFloat(inactiveRegularCount) * minRegularTabWidth
                     + dividerTotal
-                let needsScroll = availableWidth > 0 && requiredWidth > availableWidth
+                let needsScroll = innerWidth > 0 && requiredWidth > innerWidth
 
                 if needsScroll {
-                    let scrolledAddressWidth = min(260, max(160, availableWidth * 0.44))
+                    let scrolledAddressWidth: CGFloat = isFocused
+                        ? min(440, max(260, innerWidth * 0.56))
+                        : min(260, max(160, innerWidth * 0.44))
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
                             compactTabRow(
                                 tabs: tabs,
+                                innerWidth: innerWidth,
+                                innerHeight: innerHeight,
+                                pinnedCount: pinnedCount,
+                                inactiveRegularCount: inactiveRegularCount,
+                                dividerTotal: dividerTotal,
                                 fixedRegularWidth: minRegularTabWidth,
                                 fixedAddressWidth: scrolledAddressWidth
                             )
+                            .padding(.horizontal, 2)
                             .frame(height: geo.size.height)
                         }
-                        .frame(width: availableWidth, height: geo.size.height)
+                        .frame(width: geo.size.width, height: geo.size.height)
                         .clipShape(Capsule())
                         .onAppear {
                             if let activeId = windowState.activeTabId {
@@ -178,17 +195,28 @@ public struct SafariCompactTabStripView: View {
                                 proxy.scrollTo(activeId, anchor: .center)
                             }
                         }
+                        .onChange(of: windowState.isAddressBarFocused) { _, focused in
+                            guard focused, let activeId = windowState.activeTabId else { return }
+                            withAnimation(focusAnimation) {
+                                proxy.scrollTo(activeId, anchor: .center)
+                            }
+                        }
                     }
                 } else {
                     compactTabRow(
                         tabs: tabs,
+                        innerWidth: innerWidth,
+                        innerHeight: innerHeight,
+                        pinnedCount: pinnedCount,
+                        inactiveRegularCount: inactiveRegularCount,
+                        dividerTotal: dividerTotal,
                         fixedRegularWidth: nil,
                         fixedAddressWidth: nil
                     )
-                    .frame(width: availableWidth, height: geo.size.height)
+                    .frame(width: innerWidth, height: innerHeight)
+                    .frame(width: geo.size.width, height: geo.size.height)
                 }
             }
-            .padding(2)
             .frame(minWidth: 160, maxWidth: .infinity)
             .frame(height: SafariMetrics.TabBar.compactTrackHeight)
             .safariGlass(
@@ -197,17 +225,35 @@ public struct SafariCompactTabStripView: View {
                 tint: windowState.isPrivate ? SafariColors.privateModeChromeTint : nil,
                 interactive: false
             )
+            .animation(focusAnimation, value: isFocused)
         }
     }
 
     @ViewBuilder
     private func compactTabRow(
         tabs: [TabItem],
+        innerWidth: CGFloat,
+        innerHeight: CGFloat,
+        pinnedCount: Int,
+        inactiveRegularCount: Int,
+        dividerTotal: CGFloat,
         fixedRegularWidth: CGFloat?,
         fixedAddressWidth: CGFloat?
     ) -> some View {
         let activeIsPinned = windowState.activeTab?.isPinned == true
         let lastPinnedIndex = tabs.lastIndex(where: { $0.isPinned })
+        let isFocused = windowState.isAddressBarFocused
+
+        // Smooth horizontal expansion when active Compact tab enters edit mode
+        let expandedTarget = min(520, max(340, innerWidth * 0.54))
+        let maxSafeExpanded = max(
+            220,
+            innerWidth
+                - CGFloat(pinnedCount) * SafariMetrics.TabBar.pinnedTabWidth
+                - CGFloat(inactiveRegularCount) * 72
+                - dividerTotal
+        )
+        let focusedMinWidth = min(expandedTarget, maxSafeExpanded)
 
         HStack(spacing: 0) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
@@ -233,10 +279,12 @@ public struct SafariCompactTabStripView: View {
                         }
                     )
                     .frame(
-                        minWidth: fixedAddressWidth ?? 160,
-                        idealWidth: fixedAddressWidth ?? 300,
-                        maxWidth: fixedAddressWidth ?? 480
+                        minWidth: fixedAddressWidth ?? (isFocused ? focusedMinWidth : 160),
+                        idealWidth: fixedAddressWidth ?? (isFocused ? expandedTarget : 300),
+                        maxWidth: fixedAddressWidth ?? (isFocused ? max(expandedTarget, 540) : 480)
                     )
+                    .frame(height: innerHeight)
+                    .layoutPriority(isFocused ? 2 : 1)
                     .id(tab.id)
                     .contextMenu {
                         tabContextMenu(for: tab)
@@ -268,6 +316,7 @@ public struct SafariCompactTabStripView: View {
                             }
                         }
                     )
+                    .frame(height: innerHeight)
                     .id(tab.id)
                     .onDrag {
                         draggedTabId = tab.id
@@ -289,10 +338,12 @@ public struct SafariCompactTabStripView: View {
                         isCompactMode: true
                     )
                     .frame(
-                        minWidth: fixedAddressWidth ?? 160,
-                        idealWidth: fixedAddressWidth ?? 280,
-                        maxWidth: fixedAddressWidth ?? 440
+                        minWidth: fixedAddressWidth ?? (isFocused ? focusedMinWidth : 160),
+                        idealWidth: fixedAddressWidth ?? (isFocused ? expandedTarget : 280),
+                        maxWidth: fixedAddressWidth ?? (isFocused ? max(expandedTarget, 520) : 440)
                     )
+                    .frame(height: innerHeight)
+                    .layoutPriority(isFocused ? 2 : 1)
                     .padding(.horizontal, 1)
                 }
             }
@@ -335,18 +386,35 @@ private struct SafariTabCellView: View {
     @State private var isHoveringClose: Bool = false
 
     var body: some View {
-        Button {
-            withAnimation(SafariAnimation.tabSwitch) {
-                appState.selectTab(tab.id, in: windowState)
+        ZStack {
+            // Full-capsule click hit area (every pixel inside the capsule switches tabs cleanly)
+            Button {
+                if windowState.isAddressBarFocused {
+                    appState.dismissAddressBarFocus(in: windowState)
+                }
+                withAnimation(SafariAnimation.tabSwitch) {
+                    appState.selectTab(tab.id, in: windowState)
+                }
+            } label: {
+                ZStack {
+                    // Sub-visible fill + Capsule contentShape guarantees 100% full-capsule hit-testing over window drag backdrop
+                    Color.primary.opacity(0.0001)
+                    if tab.isPinned {
+                        pinnedContent
+                    } else {
+                        regularLabelContent
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Capsule())
             }
-        } label: {
-            if tab.isPinned {
-                pinnedContent
-            } else {
-                regularContent
+            .buttonStyle(.plain)
+
+            // Non-nested overlay controls (close button & audio mute) so they never block full-capsule tab clicks
+            if !tab.isPinned {
+                regularAccessoryOverlay
             }
         }
-        .buttonStyle(.plain)
         .frame(
             minWidth: fixedWidth ?? (tab.isPinned ? SafariMetrics.TabBar.pinnedTabWidth : 0),
             maxWidth: fixedWidth ?? (tab.isPinned ? SafariMetrics.TabBar.pinnedTabWidth : .infinity)
@@ -382,70 +450,74 @@ private struct SafariTabCellView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var regularContent: some View {
-        ZStack {
-            // Centered favicon + title matching native Safari 26
-            HStack(spacing: 6) {
-                if appState.settingsStore.settings.showWebsiteIconsInTabs {
-                    tabFavicon
-                        .opacity(isActive ? 1.0 : 0.78)
-                }
-                Text(tab.displayTitle)
-                    .font(isActive ? SafariTypography.tabTitleActive : SafariTypography.tabTitle)
-                    .foregroundStyle(isActive ? Color.primary.opacity(0.78) : SafariColors.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+    private var regularLabelContent: some View {
+        // Centered favicon + title matching native Safari 26
+        HStack(spacing: 6) {
+            if appState.settingsStore.settings.showWebsiteIconsInTabs {
+                tabFavicon
+                    .opacity(isActive ? 1.0 : 0.78)
             }
-            .padding(.horizontal, 24)
-
-            // Leading close button on hover & trailing audio / loading indicator
-            HStack {
-                if isHovering && canClose {
-                    Button {
-                        withAnimation(SafariAnimation.tabSwitch) {
-                            appState.closeTab(tab.id, in: windowState)
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(isHoveringClose ? Color.primary.opacity(0.85) : .secondary)
-                            .frame(
-                                width: SafariMetrics.TabBar.closeButtonSize,
-                                height: SafariMetrics.TabBar.closeButtonSize
-                            )
-                            .background(
-                                Circle()
-                                    .fill(isHoveringClose ? Color.primary.opacity(0.14) : SafariColors.capsuleHoverBackground)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("关闭标签页")
-                    .onHover { hovering in
-                        isHoveringClose = hovering
-                    }
-                }
-
-                Spacer()
-
-                if tab.isAudioPlaying || tab.isMuted {
-                    Button {
-                        appState.toggleMuteTab(tab.id, in: windowState)
-                    } label: {
-                        Image(systemName: tab.isMuted ? SafariSymbols.audioMuted : SafariSymbols.audioPlaying)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(tab.isMuted ? .secondary : Color.accentColor)
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(.plain)
-                    .help(tab.isMuted ? "取消静音" : "将标签页静音")
-                } else if tab.isLoading {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .scaleEffect(0.7)
-                }
-            }
-            .padding(.horizontal, 8)
+            Text(tab.displayTitle)
+                .font(isActive ? SafariTypography.tabTitleActive : SafariTypography.tabTitle)
+                .foregroundStyle(isActive ? Color.primary.opacity(0.78) : SafariColors.secondaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
         }
+        .padding(.horizontal, 24)
+    }
+
+    private var regularAccessoryOverlay: some View {
+        // Leading close button on hover & trailing audio / loading indicator
+        HStack(spacing: 0) {
+            if isHovering && canClose {
+                Button {
+                    withAnimation(SafariAnimation.tabSwitch) {
+                        appState.closeTab(tab.id, in: windowState)
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(isHoveringClose ? Color.primary.opacity(0.85) : .secondary)
+                        .frame(
+                            width: SafariMetrics.TabBar.closeButtonSize,
+                            height: SafariMetrics.TabBar.closeButtonSize
+                        )
+                        .background(
+                            Circle()
+                                .fill(isHoveringClose ? Color.primary.opacity(0.14) : SafariColors.capsuleHoverBackground)
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("关闭标签页")
+                .onHover { hovering in
+                    isHoveringClose = hovering
+                }
+            }
+
+            Spacer(minLength: 0)
+                .allowsHitTesting(false)
+
+            if tab.isAudioPlaying || tab.isMuted {
+                Button {
+                    appState.toggleMuteTab(tab.id, in: windowState)
+                } label: {
+                    Image(systemName: tab.isMuted ? SafariSymbols.audioMuted : SafariSymbols.audioPlaying)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(tab.isMuted ? .secondary : Color.accentColor)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(tab.isMuted ? "取消静音" : "将标签页静音")
+            } else if tab.isLoading {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.7)
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(.horizontal, 8)
     }
 
     @ViewBuilder

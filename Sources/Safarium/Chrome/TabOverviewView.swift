@@ -7,6 +7,7 @@ public struct TabOverviewView: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
 
+    @Environment(\.controlActiveState) private var controlActiveState
     @State private var searchText: String = ""
     @State private var isHoveringNewTabCard: Bool = false
     @FocusState private var isSearchFocused: Bool
@@ -76,7 +77,7 @@ public struct TabOverviewView: View {
                         interactive: !isSearchFocused
                     )
                     .overlay {
-                        if isSearchFocused {
+                        if isSearchFocused && controlActiveState != .inactive {
                             Capsule()
                                 .strokeBorder(SafariColors.focusRing, lineWidth: 2)
                                 .allowsHitTesting(false)

@@ -8,6 +8,7 @@ public struct SafariFindBarView: View {
     @ObservedObject public var windowState: BrowserWindowState
 
     @FocusState private var isFieldFocused: Bool
+    @Environment(\.controlActiveState) private var controlActiveState
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -116,13 +117,14 @@ public struct SafariFindBarView: View {
                 )
                 .frame(height: 22)
                 .background {
+                    let showFocusRing = isFieldFocused && controlActiveState != .inactive
                     Capsule()
                         .fill(Color(nsColor: .textBackgroundColor))
                         .overlay {
                             Capsule()
                                 .strokeBorder(
-                                    isFieldFocused ? Color.accentColor.opacity(0.85) : SafariColors.divider.opacity(0.55),
-                                    lineWidth: isFieldFocused ? 1.25 : 0.5
+                                    showFocusRing ? Color.accentColor.opacity(0.75) : SafariColors.divider.opacity(0.55),
+                                    lineWidth: showFocusRing ? 2.0 : 0.5
                                 )
                         }
                 }

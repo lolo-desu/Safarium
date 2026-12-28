@@ -64,6 +64,32 @@ public enum SafariumURL {
         }
         return searchEngine.searchURL(for: trimmed)
     }
+
+    public static func isSearchQuery(_ rawInput: String) -> Bool {
+        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return false }
+        let lower = trimmed.lowercased()
+        if lower == startPage || lower == blankPage || trimmed.contains("://") {
+            return false
+        }
+        if lower.hasPrefix("localhost") || lower.hasPrefix("127.0.0.1") || lower.hasPrefix("[::1]") {
+            return false
+        }
+        if !trimmed.contains(" "), trimmed.contains(".") {
+            let parts = trimmed.split(separator: "/")
+            if let hostPart = parts.first {
+                let hostSegments = hostPart.split(separator: ".")
+                if hostSegments.count >= 2,
+                   let last = hostSegments.last,
+                   last.count >= 2,
+                   last.allSatisfy({ $0.isLetter || $0.isNumber || $0 == ":" })
+                {
+                    return false
+                }
+            }
+        }
+        return true
+    }
 }
 
 // MARK: - Tab Models
@@ -774,6 +800,48 @@ public enum SearchEngineKind: String, Codable, CaseIterable, Identifiable, Senda
         }
     }
 
+    /// Native macOS 26 Safari zh-Hans engine short name (`谷歌` / `百度` / `必应`).
+    public var localizedShortName: String {
+        switch self {
+        case .google: return "谷歌"
+        case .bing: return "必应"
+        case .duckDuckGo: return "DuckDuckGo"
+        case .baidu: return "百度"
+        case .perplexity: return "Perplexity"
+        }
+    }
+
+    /// Inline address bar hint suffix shown after cursor (`— 搜索“谷歌”`).
+    public var inlineSearchHint: String {
+        "— 搜索“\(localizedShortName)”"
+    }
+
+    /// Section title at top of search suggestions popover (`谷歌建议`).
+    public var suggestionsSectionTitle: String {
+        switch self {
+        case .google, .bing, .baidu:
+            return "\(localizedShortName)建议"
+        case .duckDuckGo, .perplexity:
+            return "\(localizedShortName) 建议"
+        }
+    }
+
+    public func suggestEndpointURL(for query: String) -> URL? {
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              !encoded.isEmpty
+        else { return nil }
+        switch self {
+        case .google, .perplexity:
+            return URL(string: "https://suggestqueries.google.com/complete/search?client=firefox&hl=zh-CN&q=\(encoded)")
+        case .baidu:
+            return URL(string: "https://suggestion.baidu.com/su?wd=\(encoded)&action=opensearch")
+        case .bing:
+            return URL(string: "https://api.bing.com/osjson.aspx?query=\(encoded)")
+        case .duckDuckGo:
+            return URL(string: "https://duckduckgo.com/ac/?q=\(encoded)&type=list")
+        }
+    }
+
     public func searchURL(for query: String) -> String {
         let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
         switch self {
@@ -963,7 +1031,7 @@ public struct BrowserSettings: Codable, Equatable, Sendable {
         downloadsFolderPath: String = BrowserEngineConfiguration.defaultDownloadsDirectory.path,
         historyClearInterval: HistoryClearInterval = .afterOneYear,
         openSafeFilesAfterDownloading: Bool = false,
-        tabBarLayout: TabBarLayoutStyle = .separate,
+        tabBarLayout: TabBarLayoutStyle = .compact,
         cmdClickOpensInNewTab: Bool = true,
         switchToNewTabImmediately: Bool = true,
         enableCmdNumberTabSwitching: Bool = true,
@@ -1039,11 +1107,40 @@ public struct BrowserSettings: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - Autocomplete Suggestion
+// MARK: - Recent Search & Autocomplete Suggestion
+
+public struct RecentSearchRecord: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public var query: String
+    public var timestamp: Date
+
+    public init(id: UUID = UUID(), query: String, timestamp: Date = Date()) {
+        self.id = id
+        self.query = query
+        self.timestamp = timestamp
+    }
+
+    /// Native macOS 26 Safari relative age string (`34 秒钟前`, `2 分钟前`, etc.).
+    public func relativeTimestampText(now: Date = Date()) -> String {
+        let elapsed = max(0, Int(now.timeIntervalSince(timestamp)))
+        if elapsed < 5 {
+            return "刚刚"
+        } else if elapsed < 60 {
+            return "\(elapsed) 秒钟前"
+        } else if elapsed < 3600 {
+            return "\(elapsed / 60) 分钟前"
+        } else if elapsed < 86_400 {
+            return "\(elapsed / 3600) 小时前"
+        } else {
+            return "\(elapsed / 86_400) 天前"
+        }
+    }
+}
 
 public struct AddressBarSuggestion: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable {
         case topHit
+        case recentSearch
         case bookmark
         case history
         case search
@@ -1055,6 +1152,7 @@ public struct AddressBarSuggestion: Identifiable, Equatable, Sendable {
     public var subtitle: String
     public var urlString: String
     public var systemImage: String
+    public var sectionTitle: String
 
     public init(
         id: UUID = UUID(),
@@ -1062,7 +1160,8 @@ public struct AddressBarSuggestion: Identifiable, Equatable, Sendable {
         title: String,
         subtitle: String,
         urlString: String,
-        systemImage: String
+        systemImage: String,
+        sectionTitle: String = ""
     ) {
         self.id = id
         self.kind = kind
@@ -1070,5 +1169,18 @@ public struct AddressBarSuggestion: Identifiable, Equatable, Sendable {
         self.subtitle = subtitle
         self.urlString = urlString
         self.systemImage = systemImage
+        self.sectionTitle = sectionTitle
+    }
+}
+
+public struct AddressBarSuggestionSection: Identifiable, Equatable, Sendable {
+    public let id: String
+    public var title: String
+    public var items: [AddressBarSuggestion]
+
+    public init(id: String? = nil, title: String, items: [AddressBarSuggestion]) {
+        self.id = id ?? title
+        self.title = title
+        self.items = items
     }
 }

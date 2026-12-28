@@ -575,6 +575,13 @@ extension CEFEngineAdapter: CEFBridgeDelegate {
         }
     }
 
+    public nonisolated func cefBridge(_ engine: CEFBridgeEngine, didFocusTab tabId: String) {
+        MainActor.assumeIsolated {
+            guard let tab = self.handle(for: tabId) else { return }
+            self.delegate?.engine(self, didFocusTab: tab)
+        }
+    }
+
     public nonisolated func cefBridgeDidFinishInitialSetup(_ engine: CEFBridgeEngine) {
         MainActor.assumeIsolated {
             self.delegate?.engine(self, didFinishInitialSetup: self.capabilities)

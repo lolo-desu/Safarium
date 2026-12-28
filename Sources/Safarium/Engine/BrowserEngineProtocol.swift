@@ -422,6 +422,7 @@ public protocol BrowserEngineDelegate: AnyObject {
     func engine(_ engine: any BrowserEngineProtocol, didUpdateFindResult result: BrowserFindResult)
     func engine(_ engine: any BrowserEngineProtocol, didBlockTracker event: BrowserTrackerBlockEvent)
     func engine(_ engine: any BrowserEngineProtocol, didCloseTab tab: BrowserTabHandle)
+    func engine(_ engine: any BrowserEngineProtocol, didFocusTab tab: BrowserTabHandle)
     func engine(_ engine: any BrowserEngineProtocol, didFinishInitialSetup capabilities: BrowserEngineCapabilities)
 }
 
@@ -440,7 +441,12 @@ public extension BrowserEngineDelegate {
     func engine(_ engine: any BrowserEngineProtocol, didUpdateFindResult result: BrowserFindResult) {}
     func engine(_ engine: any BrowserEngineProtocol, didBlockTracker event: BrowserTrackerBlockEvent) {}
     func engine(_ engine: any BrowserEngineProtocol, didCloseTab tab: BrowserTabHandle) {}
+    func engine(_ engine: any BrowserEngineProtocol, didFocusTab tab: BrowserTabHandle) {}
     func engine(_ engine: any BrowserEngineProtocol, didFinishInitialSetup capabilities: BrowserEngineCapabilities) {}
+}
+
+public extension Notification.Name {
+    static let safariumWebViewDidReceiveFocus = Notification.Name("SafariumWebViewDidReceiveFocus")
 }
 
 // MARK: - Engine Protocol

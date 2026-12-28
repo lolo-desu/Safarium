@@ -1,9 +1,11 @@
 import AppKit
 import SwiftUI
 
+// MARK: - Native NSTextField Wrapper for Safari Smart Search Field
+
 /// Native NSTextField wrapper for Safari's Smart Search / URL Field:
-/// automatically selects all text when focused via Cmd+L or click, and handles
-/// Return, Escape, Up/Down suggestion navigation cleanly.
+/// automatically selects all text when focused via Cmd+L or click, syncs AXValue edits on Return,
+/// and handles Return, Escape, Up/Down suggestion navigation cleanly.
 struct SafariURLTextField: NSViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
@@ -11,6 +13,8 @@ struct SafariURLTextField: NSViewRepresentable {
     var onCommit: (String) -> Void
     var onCancel: () -> Void
     var onMoveSelection: (Int) -> Void
+
+    static let font = NSFont.systemFont(ofSize: 13.5, weight: .regular)
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -22,7 +26,7 @@ struct SafariURLTextField: NSViewRepresentable {
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        field.font = Self.font
         field.textColor = .labelColor
         field.lineBreakMode = .byTruncatingTail
         field.usesSingleLineMode = true
@@ -47,11 +51,14 @@ struct SafariURLTextField: NSViewRepresentable {
                 DispatchQueue.main.async {
                     guard self.isFocused, window.firstResponder != nsView.currentEditor() else { return }
                     window.makeFirstResponder(nsView)
-                    nsView.currentEditor()?.selectAll(nil)
+                    if !nsView.stringValue.isEmpty {
+                        nsView.currentEditor()?.selectAll(nil)
+                    }
                 }
             }
         } else if nsView.window?.firstResponder == nsView.currentEditor() {
             DispatchQueue.main.async {
+                nsView.abortEditing()
                 nsView.window?.makeFirstResponder(nil)
             }
         }
@@ -119,18 +126,22 @@ struct SafariURLTextField: NSViewRepresentable {
     }
 }
 
+// MARK: - Unified Liquid Glass Address & Smart Search Pill (0.0pt Vertical Drift)
+
 /// Pixel-accurate macOS 26 Tahoe Unified Liquid Glass Address & Smart Search Pill.
-/// Matches native Safari 26 in Start Page (309pt centered pill with left-aligned search prompt),
-/// Separate Tab Bar (512pt pill with Page Menu left, centered domain, Reload right),
-/// and Compact Tab Bar (elevated active tab pill inside 36pt shared track).
+/// Strictly fixed height (`32pt` Compact / `36pt` Separate & Start Page) — ZERO vertical displacement
+/// during focus, typing, or suggestion display. Suggestions render in the window-level floating overlay
+/// (`SafariSearchSuggestionsOverlay`) anchored cleanly `6pt` below `windowState.addressBarAnchorRect`.
 public struct SafariAddressBarView: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
     public var isCompactMode: Bool
     public var onCloseTab: (() -> Void)?
 
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
+
     @State private var isHovering: Bool = false
-    @State private var selectedSuggestionIndex: Int = -1
 
     public init(
         appState: AppState,
@@ -156,16 +167,8 @@ public struct SafariAddressBarView: View {
         isCompactMode ? 32 : SafariMetrics.Toolbar.addressBarHeight
     }
 
-    private var suggestions: [AddressBarSuggestion] {
-        let settings = appState.settingsStore.settings
-        guard windowState.isAddressBarFocused,
-              settings.enableSmartSearchField
-        else { return [] }
-        let all = appState.suggestions(for: windowState.addressBarDraftText)
-        if settings.includeSearchEngineSuggestions {
-            return all
-        }
-        return all.filter { $0.kind != .search }
+    private var showActiveFocusRing: Bool {
+        windowState.isAddressBarFocused && controlActiveState != .inactive
     }
 
     private var unfocusedDisplayText: String {
@@ -179,30 +182,62 @@ public struct SafariAddressBarView: View {
         return tab.displayDomain
     }
 
-    public var body: some View {
-        ZStack(alignment: .top) {
-            capsuleBar
-                .zIndex(2)
+    private var inlineSearchHintSuffix: String? {
+        guard windowState.isAddressBarFocused else { return nil }
+        let trimmed = windowState.addressBarDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, SafariumURL.isSearchQuery(trimmed) else {
+            return nil
+        }
+        return appState.settingsStore.settings.searchEngine.inlineSearchHint
+    }
 
-            if windowState.isAddressBarFocused && !suggestions.isEmpty {
-                suggestionsDropdown
-                    .offset(y: pillHeight + 6)
-                    .zIndex(10)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .onChange(of: windowState.isAddressBarFocused) { _, focused in
-            if focused {
-                if let tab = activeTab, !tab.isStartPage {
-                    windowState.addressBarDraftText = tab.urlString
-                } else {
-                    windowState.addressBarDraftText = ""
+    private var flattenedSuggestions: [AddressBarSuggestion] {
+        appState.groupedSuggestions(for: windowState.addressBarDraftText, in: windowState)
+            .flatMap(\.items)
+    }
+
+    public var body: some View {
+        capsuleBar
+            .frame(height: pillHeight)
+            .background {
+                GeometryReader { geo in
+                    let frame = geo.frame(in: .named("SafariWindowRoot"))
+                    Color.clear
+                        .onAppear {
+                            if frame.width > 10 && frame.height > 10 {
+                                windowState.addressBarAnchorRect = frame
+                            }
+                        }
+                        .onChange(of: frame) { _, newFrame in
+                            if newFrame.width > 10 && newFrame.height > 10 {
+                                windowState.addressBarAnchorRect = newFrame
+                            }
+                        }
                 }
-                selectedSuggestionIndex = -1
-            } else {
-                selectedSuggestionIndex = -1
             }
-        }
+            .onChange(of: windowState.isAddressBarFocused) { _, focused in
+                if focused {
+                    if let tab = activeTab, !tab.isStartPage {
+                        windowState.addressBarDraftText = tab.urlString
+                    } else {
+                        windowState.addressBarDraftText = ""
+                    }
+                    windowState.selectedSuggestionIndex = 0
+                    appState.fetchLiveSearchSuggestions(for: windowState.addressBarDraftText, in: windowState)
+                } else {
+                    windowState.selectedSuggestionIndex = 0
+                    appState.cancelLiveSearchSuggestions(in: windowState)
+                }
+            }
+            .onChange(of: windowState.addressBarDraftText) { _, newText in
+                guard windowState.isAddressBarFocused else { return }
+                windowState.selectedSuggestionIndex = 0
+                appState.fetchLiveSearchSuggestions(for: newText, in: windowState)
+            }
+            .onChange(of: appState.settingsStore.settings.searchEngine) { _, _ in
+                guard windowState.isAddressBarFocused else { return }
+                appState.fetchLiveSearchSuggestions(for: windowState.addressBarDraftText, in: windowState)
+            }
     }
 
     private var capsuleBar: some View {
@@ -211,23 +246,28 @@ public struct SafariAddressBarView: View {
             centerField
             trailingControls
         }
-        .padding(.horizontal, isCompactMode ? 8 : 6)
+        .padding(.horizontal, windowState.isAddressBarFocused ? 10 : (isCompactMode ? 8 : 6))
         .frame(height: pillHeight)
         .modifier(AddressPillGlassModifier(
             isCompactMode: isCompactMode,
             isStartPage: isStartPage,
             isFocused: windowState.isAddressBarFocused,
-            isPrivate: windowState.isPrivate
+            isPrivate: windowState.isPrivate,
+            colorScheme: colorScheme
         ))
         .overlay {
             loadingProgressBar
         }
         .overlay {
-            if windowState.isAddressBarFocused {
+            // Smooth continuous macOS 26 Tahoe blue focus ring (matches media_1798472340084_10870c2a.jpg)
+            ZStack {
                 Capsule()
-                    .strokeBorder(SafariColors.focusRing, lineWidth: SafariMetrics.Toolbar.focusRingWidth)
-                    .allowsHitTesting(false)
+                    .stroke(Color.accentColor.opacity(showActiveFocusRing ? 0.24 : 0.0), lineWidth: 5.0)
+                Capsule()
+                    .strokeBorder(Color.accentColor.opacity(showActiveFocusRing ? 0.72 : 0.0), lineWidth: 2.5)
             }
+            .allowsHitTesting(false)
+            .animation(.easeOut(duration: 0.16), value: showActiveFocusRing)
         }
         .contentShape(Capsule())
         .onHover { hovering in
@@ -237,16 +277,20 @@ public struct SafariAddressBarView: View {
         }
         .onTapGesture {
             if !windowState.isAddressBarFocused {
-                windowState.isAddressBarFocused = true
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+                    windowState.isAddressBarFocused = true
+                }
             }
         }
     }
 
     @ViewBuilder
     private var leadingControls: some View {
-        if isCompactMode {
+        if windowState.isAddressBarFocused {
+            EmptyView()
+        } else if isCompactMode {
             // Compact active tab: hover close button on far left
-            if isHovering, !windowState.isAddressBarFocused, let onCloseTab, windowState.visibleTabs.count > 1 {
+            if isHovering, let onCloseTab, windowState.visibleTabs.count > 1 {
                 Button(action: onCloseTab) {
                     Image(systemName: "xmark")
                         .font(.system(size: 8.5, weight: .bold))
@@ -256,11 +300,11 @@ public struct SafariAddressBarView: View {
                 }
                 .buttonStyle(.plain)
                 .help("关闭标签页")
-            } else if !windowState.isAddressBarFocused {
+            } else {
                 Color.clear.frame(width: 16, height: 1)
             }
-        } else if let tab = activeTab, !tab.isStartPage, !windowState.isAddressBarFocused {
-            // Separate mode on webpage: native macOS 26 Page Menu / Site Info button on left (05-webpage-separate-tabs.png)
+        } else if let tab = activeTab, !tab.isStartPage {
+            // Separate mode on webpage: native macOS 26 Page Menu / Site Info button on left
             Button {
                 windowState.isSiteInfoPopoverPresented.toggle()
             } label: {
@@ -283,43 +327,49 @@ public struct SafariAddressBarView: View {
         if windowState.isAddressBarFocused {
             HStack(spacing: 6) {
                 Image(systemName: SafariSymbols.search)
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 13.5, weight: .regular))
+                    .foregroundStyle(Color.primary.opacity(0.55))
 
-                SafariURLTextField(
-                    text: $windowState.addressBarDraftText,
-                    isFocused: $windowState.isAddressBarFocused,
-                    placeholder: "搜索或输入网站名称",
-                    onCommit: { raw in
-                        commitNavigation(rawInput: raw)
-                    },
-                    onCancel: {
-                        windowState.isAddressBarFocused = false
-                    },
-                    onMoveSelection: { delta in
-                        guard !suggestions.isEmpty else { return }
-                        let count = suggestions.count
-                        if selectedSuggestionIndex < 0 {
-                            selectedSuggestionIndex = delta > 0 ? 0 : count - 1
-                        } else {
-                            selectedSuggestionIndex = (selectedSuggestionIndex + delta + count) % count
+                GeometryReader { fieldGeo in
+                    ZStack(alignment: .leading) {
+                        SafariURLTextField(
+                            text: $windowState.addressBarDraftText,
+                            isFocused: $windowState.isAddressBarFocused,
+                            placeholder: "搜索或输入网站名称",
+                            onCommit: { raw in
+                                commitNavigation(rawInput: raw)
+                            },
+                            onCancel: {
+                                withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+                                    appState.dismissAddressBarFocus(in: windowState)
+                                }
+                            },
+                            onMoveSelection: { delta in
+                                moveSelection(delta: delta)
+                            }
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+
+                        // Native Safari 26 inline suffix right after caret: `123|— 搜索“谷歌”`
+                        if let hint = inlineSearchHintSuffix {
+                            let typedWidth = ceil((windowState.addressBarDraftText as NSString)
+                                .size(withAttributes: [.font: SafariURLTextField.font]).width)
+                            let suffixOffset = typedWidth + 4
+                            if suffixOffset + 76 < fieldGeo.size.width {
+                                Text(hint)
+                                    .font(.system(size: 13.5, weight: .regular))
+                                    .foregroundStyle(Color.primary.opacity(0.46))
+                                    .lineLimit(1)
+                                    .padding(.leading, suffixOffset)
+                                    .allowsHitTesting(false)
+                            }
                         }
                     }
-                )
-                .frame(maxWidth: .infinity)
-
-                if !windowState.addressBarDraftText.isEmpty {
-                    Button {
-                        windowState.addressBarDraftText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .buttonStyle(.plain)
                 }
+                .frame(maxWidth: .infinity, maxHeight: 20)
             }
             .frame(maxWidth: .infinity)
+            .transition(.opacity)
         } else {
             // Centered search prompt (Start Page) or centered domain display (Separate & Compact modes)
             HStack(spacing: 6) {
@@ -361,6 +411,7 @@ public struct SafariAddressBarView: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity)
+            .transition(.opacity)
         }
     }
 
@@ -447,86 +498,275 @@ public struct SafariAddressBarView: View {
         }
     }
 
-    private var suggestionsDropdown: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
-                let isSelected = index == selectedSuggestionIndex
-                Button {
-                    commitSuggestion(suggestion)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: suggestion.systemImage)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(isSelected ? .white : .secondary)
-                            .frame(width: 20)
-
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(suggestion.title)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(isSelected ? .white : .primary)
-                                .lineLimit(1)
-                            if !suggestion.subtitle.isEmpty {
-                                Text(suggestion.subtitle)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(isSelected ? Color.white.opacity(0.85) : SafariColors.secondaryText)
-                                    .lineLimit(1)
-                            }
-                        }
-
-                        Spacer()
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.accentColor)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    if hovering { selectedSuggestionIndex = index }
-                }
-            }
+    private func moveSelection(delta: Int) {
+        let count = flattenedSuggestions.count
+        guard count > 0 else {
+            windowState.selectedSuggestionIndex = -1
+            return
         }
-        .padding(6)
-        .frame(minWidth: 309, maxWidth: 540)
-        .safariGlassCard(cornerRadius: 14, style: .popover)
+        let current = windowState.selectedSuggestionIndex
+        if current < 0 || current >= count {
+            windowState.selectedSuggestionIndex = delta > 0 ? 0 : count - 1
+        } else {
+            windowState.selectedSuggestionIndex = (current + delta + count) % count
+        }
     }
 
     private func commitNavigation(rawInput: String) {
-        if selectedSuggestionIndex >= 0, selectedSuggestionIndex < suggestions.count {
-            commitSuggestion(suggestions[selectedSuggestionIndex])
+        let items = flattenedSuggestions
+        let idx = windowState.selectedSuggestionIndex
+        if idx >= 0, idx < items.count {
+            let item = items[idx]
+            if item.kind == .search || item.kind == .recentSearch {
+                appState.recordRecentSearch(item.title)
+            }
+            appState.dismissAddressBarFocus(in: windowState)
+            appState.navigateActiveTab(to: item.urlString, in: windowState)
             return
         }
-        windowState.isAddressBarFocused = false
+        appState.dismissAddressBarFocus(in: windowState)
         appState.navigateActiveTab(to: rawInput, in: windowState)
-    }
-
-    private func commitSuggestion(_ suggestion: AddressBarSuggestion) {
-        windowState.isAddressBarFocused = false
-        appState.navigateActiveTab(to: suggestion.urlString, in: windowState)
     }
 }
 
-/// Pure macOS 26 Tahoe native Liquid Glass surface for the Address Pill.
+// MARK: - Window-Level Floating Search Suggestions Popover (Native macOS 26 Safari Design)
+
+/// Renders strictly at the root window overlay layer (`zIndex = 12`) anchored below `windowState.addressBarAnchorRect`,
+/// completely decoupled from toolbar layout (0.0pt vertical shift!) and always above CEF webviews.
+/// Matches `media_1798472340084_10870c2a.jpg`: wider rounded Liquid Glass card (`r=20pt`),
+/// muted section headers (`谷歌建议` / `书签和历史记录`), `26×26pt` `r=7pt` icon badges,
+/// prefix-dark + completion-gray typography, and full-width `r=10pt` Tahoe blue selection row.
+public struct SafariSearchSuggestionsOverlay: View {
+    @ObservedObject public var appState: AppState
+    @ObservedObject public var windowState: BrowserWindowState
+    public var onDropdownFrameChanged: (CGRect) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(
+        appState: AppState,
+        windowState: BrowserWindowState,
+        onDropdownFrameChanged: @escaping (CGRect) -> Void = { _ in }
+    ) {
+        self.appState = appState
+        self.windowState = windowState
+        self.onDropdownFrameChanged = onDropdownFrameChanged
+    }
+
+    private var sections: [AddressBarSuggestionSection] {
+        guard windowState.isAddressBarFocused else { return [] }
+        return appState.groupedSuggestions(for: windowState.addressBarDraftText, in: windowState)
+    }
+
+    public var body: some View {
+        let currentSections = sections
+        let flatItems = currentSections.flatMap(\.items)
+
+        GeometryReader { winGeo in
+            let pill = windowState.addressBarAnchorRect
+            if windowState.isAddressBarFocused,
+               !flatItems.isEmpty,
+               pill.width > 40,
+               winGeo.size.width > 120
+            {
+                let idealCardWidth = max(pill.width + 136, 560)
+                let cardWidth = min(idealCardWidth, min(690, winGeo.size.width - 24))
+                let rawLeft = pill.midX - cardWidth / 2.0
+                let clampedLeft = min(max(12, rawLeft), max(12, winGeo.size.width - cardWidth - 12))
+                let topY = pill.maxY + 6
+
+                suggestionCardContent(sections: currentSections, flatItems: flatItems)
+                    .frame(width: cardWidth)
+                    .safariGlassCard(cornerRadius: 20, style: .popover)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(
+                                Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                                lineWidth: 0.5
+                            )
+                            .allowsHitTesting(false)
+                    }
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.16), radius: 22, x: 0, y: 10)
+                    .background {
+                        GeometryReader { cardGeo in
+                            let cardRect = cardGeo.frame(in: .named("SafariWindowRoot"))
+                            Color.clear
+                                .onAppear { onDropdownFrameChanged(cardRect) }
+                                .onChange(of: cardRect) { _, newRect in
+                                    onDropdownFrameChanged(newRect)
+                                }
+                                .onDisappear { onDropdownFrameChanged(.zero) }
+                        }
+                    }
+                    .offset(x: clampedLeft, y: topY)
+                    .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+            } else {
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .onAppear { onDropdownFrameChanged(.zero) }
+            }
+        }
+        .animation(.spring(response: 0.20, dampingFraction: 0.88), value: currentSections)
+    }
+
+    private func suggestionCardContent(
+        sections: [AddressBarSuggestionSection],
+        flatItems: [AddressBarSuggestion]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(sections.enumerated()), id: \.element.id) { secIdx, section in
+                if secIdx > 0 {
+                    Divider()
+                        .opacity(0.35)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 4)
+                }
+
+                Text(section.title)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(Color.primary.opacity(0.45))
+                    .padding(.leading, 18)
+                    .padding(.top, secIdx == 0 ? 10 : 4)
+                    .padding(.bottom, 4)
+
+                ForEach(section.items) { item in
+                    let flatIdx = flatItems.firstIndex(where: { $0.id == item.id }) ?? -1
+                    let isSelected = flatIdx == windowState.selectedSuggestionIndex
+                    suggestionRow(item: item, flatIndex: flatIdx, isSelected: isSelected)
+                }
+            }
+        }
+        .padding(.bottom, 10)
+    }
+
+    private func suggestionRow(item: AddressBarSuggestion, flatIndex: Int, isSelected: Bool) -> some View {
+        Button {
+            if item.kind == .search || item.kind == .recentSearch {
+                appState.recordRecentSearch(item.title)
+            }
+            appState.dismissAddressBarFocus(in: windowState)
+            appState.navigateActiveTab(to: item.urlString, in: windowState)
+        } label: {
+            HStack(spacing: 12) {
+                // 26×26pt rounded-square icon badge (matches native Safari 26 media_1798472340084_10870c2a.jpg)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(
+                            isSelected
+                                ? Color.white.opacity(0.22)
+                                : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08)
+                        )
+                    if (item.kind == .bookmark || item.kind == .history || item.kind == .topHit),
+                       let fav = appState.favicon(for: item.urlString)
+                    {
+                        Image(nsImage: fav)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 16, height: 16)
+                            .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                    } else {
+                        Image(systemName: item.systemImage)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.72))
+                    }
+                }
+                .frame(width: 26, height: 26)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    formattedTitleText(item.title, query: windowState.addressBarDraftText, isSelected: isSelected)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if !item.subtitle.isEmpty {
+                        Text(item.subtitle)
+                            .font(.system(size: 11.5, weight: .regular))
+                            .foregroundStyle(isSelected ? Color.white.opacity(0.84) : Color.primary.opacity(0.52))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, item.subtitle.isEmpty ? 6 : 6.5)
+            .frame(minHeight: item.subtitle.isEmpty ? 38 : 44)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.accentColor)
+                }
+            }
+            .padding(.horizontal, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering, flatIndex >= 0 {
+                windowState.selectedSuggestionIndex = flatIndex
+            }
+        }
+    }
+
+    private func formattedTitleText(_ title: String, query: String, isSelected: Bool) -> Text {
+        if isSelected {
+            return Text(title)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(Color.white)
+        }
+
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedQuery.isEmpty,
+           title.lowercased().hasPrefix(trimmedQuery.lowercased()),
+           trimmedQuery.count < title.count
+        {
+            let splitIndex = title.index(title.startIndex, offsetBy: trimmedQuery.count)
+            let prefixPart = String(title[..<splitIndex])
+            let suffixPart = String(title[splitIndex...])
+            let prefixStyled = Text(prefixPart)
+                .font(.system(size: 13.5, weight: .regular))
+                .foregroundStyle(Color.primary.opacity(0.92))
+            let suffixStyled = Text(suffixPart)
+                .font(.system(size: 13.5, weight: .regular))
+                .foregroundStyle(Color.primary.opacity(0.48))
+            return Text("\(prefixStyled)\(suffixStyled)")
+        }
+
+        return Text(title)
+            .font(.system(size: 13.5, weight: .regular))
+            .foregroundStyle(Color.primary.opacity(0.90))
+    }
+}
+
+// MARK: - Pure Native macOS 26 Tahoe Liquid Glass Surface for Address Pill
+
 private struct AddressPillGlassModifier: ViewModifier {
     let isCompactMode: Bool
     let isStartPage: Bool
     let isFocused: Bool
     let isPrivate: Bool
+    let colorScheme: ColorScheme
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if isCompactMode || isStartPage {
+        if isFocused {
+            // Focused input capsule uses crisp bright Tahoe surface under the blue focus ring
+            content
+                .safariGlass(
+                    .activeCapsule,
+                    in: Capsule(),
+                    tint: isPrivate
+                        ? SafariColors.privateModeChromeTint
+                        : (colorScheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.85)),
+                    interactive: false
+                )
+        } else if isCompactMode || isStartPage {
             content
                 .safariGlass(
                     .activeCapsule,
                     in: Capsule(),
                     tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
-                    interactive: !isCompactMode && !isFocused
+                    interactive: !isCompactMode
                 )
         } else {
             content
@@ -534,7 +774,7 @@ private struct AddressPillGlassModifier: ViewModifier {
                     .regular,
                     in: Capsule(),
                     tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
-                    interactive: !isFocused
+                    interactive: true
                 )
         }
     }
