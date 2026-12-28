@@ -142,6 +142,7 @@ public struct SafariAddressBarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var isHovering: Bool = false
+    @State private var userNavigatedSuggestions: Bool = false
 
     public init(
         appState: AppState,
@@ -167,8 +168,12 @@ public struct SafariAddressBarView: View {
         isCompactMode ? 32 : SafariMetrics.Toolbar.addressBarHeight
     }
 
+    private var isActiveWindow: Bool {
+        controlActiveState != .inactive
+    }
+
     private var showActiveFocusRing: Bool {
-        windowState.isAddressBarFocused && controlActiveState != .inactive
+        windowState.isAddressBarFocused && isActiveWindow
     }
 
     private var unfocusedDisplayText: String {
@@ -216,6 +221,7 @@ public struct SafariAddressBarView: View {
                 }
             }
             .onChange(of: windowState.isAddressBarFocused) { _, focused in
+                userNavigatedSuggestions = false
                 if focused {
                     if let tab = activeTab, !tab.isStartPage {
                         windowState.addressBarDraftText = tab.urlString
@@ -231,6 +237,7 @@ public struct SafariAddressBarView: View {
             }
             .onChange(of: windowState.addressBarDraftText) { _, newText in
                 guard windowState.isAddressBarFocused else { return }
+                userNavigatedSuggestions = false
                 windowState.selectedSuggestionIndex = 0
                 appState.fetchLiveSearchSuggestions(for: newText, in: windowState)
             }
@@ -309,8 +316,8 @@ public struct SafariAddressBarView: View {
                 windowState.isSiteInfoPopoverPresented.toggle()
             } label: {
                 Image(systemName: tab.isHTTPS ? "list.bullet.below.rectangle" : SafariSymbols.insecureWarning)
-                    .font(.system(size: 13.5, weight: .regular))
-                    .foregroundStyle(tab.isHTTPS ? AnyShapeStyle(Color.primary.opacity(0.62)) : AnyShapeStyle(.orange))
+                    .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
+                    .foregroundStyle(tab.isHTTPS ? AnyShapeStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow)) : AnyShapeStyle(.orange))
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
@@ -327,8 +334,8 @@ public struct SafariAddressBarView: View {
         if windowState.isAddressBarFocused {
             HStack(spacing: 6) {
                 Image(systemName: SafariSymbols.search)
-                    .font(.system(size: 13.5, weight: .regular))
-                    .foregroundStyle(Color.primary.opacity(0.55))
+                    .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
+                    .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
 
                 GeometryReader { fieldGeo in
                     ZStack(alignment: .leading) {
@@ -378,34 +385,39 @@ public struct SafariAddressBarView: View {
                 if let tab = activeTab {
                     if tab.isStartPage {
                         Image(systemName: SafariSymbols.search)
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(Color.primary.opacity(0.50))
+                            .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
+                            .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
                     } else if isCompactMode {
                         if let favicon = appState.favicon(for: tab.urlString) {
                             Image(nsImage: favicon)
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
-                                .frame(width: 14, height: 14)
-                                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                .frame(width: 15, height: 15)
+                                .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                                .opacity(isActiveWindow ? 1.0 : 0.65)
                         } else {
                             Image(systemName: SafariSymbols.globe)
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 12.5, weight: .regular))
+                                .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
                         }
                     }
 
                     Text(unfocusedDisplayText)
                         .font(SafariTypography.urlBar)
-                        .foregroundStyle(tab.isStartPage ? Color.primary.opacity(0.52) : Color.primary.opacity(0.76))
+                        .foregroundStyle(
+                            tab.isStartPage
+                                ? SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow)
+                                : SafariColors.tabTitleColor(isActiveWindow: isActiveWindow, isActiveTab: true)
+                        )
                         .lineLimit(1)
                         .truncationMode(.tail)
                 } else {
                     Image(systemName: SafariSymbols.search)
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(Color.primary.opacity(0.50))
+                        .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
+                        .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
                     Text("搜索或输入网站名称")
                         .font(SafariTypography.urlBar)
-                        .foregroundStyle(Color.primary.opacity(0.52))
+                        .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
                 }
 
                 Spacer(minLength: 0)
@@ -438,21 +450,21 @@ public struct SafariAddressBarView: View {
                             appState.reloadOrStop(in: windowState)
                         } label: {
                             Image(systemName: SafariSymbols.stop)
-                                .font(.system(size: 12.5, weight: .regular))
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
+                                .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
                                 .frame(width: 22, height: 22)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help("停止加载")
                     } else {
-                        // Compact active tab puts Page Menu on right (matching 04-webpage-compact-tabs.png)
+                        // Compact active tab puts Page Menu on right (matching active/04-webpage-compact-tabs.png)
                         Button {
                             windowState.isSiteInfoPopoverPresented.toggle()
                         } label: {
                             Image(systemName: "list.bullet.below.rectangle")
-                                .font(.system(size: 13, weight: .regular))
-                                .foregroundStyle(Color.primary.opacity(0.62))
+                                .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
+                                .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
                                 .frame(width: 22, height: 22)
                                 .contentShape(Rectangle())
                         }
@@ -463,13 +475,13 @@ public struct SafariAddressBarView: View {
                         }
                     }
                 } else {
-                    // Separate mode puts Reload / Stop on right (matching 05-webpage-separate-tabs.png)
+                    // Separate mode puts Reload / Stop on right (matching active/05-webpage-separate-tabs.png)
                     Button {
                         appState.reloadOrStop(in: windowState)
                     } label: {
                         Image(systemName: tab.isLoading ? SafariSymbols.stop : SafariSymbols.reload)
-                            .font(.system(size: 14.5, weight: .light))
-                            .foregroundStyle(Color.primary.opacity(0.62))
+                            .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
+                            .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
                             .frame(width: 24, height: 24)
                             .contentShape(Rectangle())
                     }
@@ -504,6 +516,7 @@ public struct SafariAddressBarView: View {
             windowState.selectedSuggestionIndex = -1
             return
         }
+        userNavigatedSuggestions = true
         let current = windowState.selectedSuggestionIndex
         if current < 0 || current >= count {
             windowState.selectedSuggestionIndex = delta > 0 ? 0 : count - 1
@@ -513,16 +526,22 @@ public struct SafariAddressBarView: View {
     }
 
     private func commitNavigation(rawInput: String) {
+        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isExplicitURL = !trimmed.isEmpty && !SafariumURL.isSearchQuery(trimmed)
         let items = flattenedSuggestions
         let idx = windowState.selectedSuggestionIndex
         if idx >= 0, idx < items.count {
             let item = items[idx]
-            if item.kind == .search || item.kind == .recentSearch {
-                appState.recordRecentSearch(item.title)
+            // Never hijack an explicit URL (`http://...`, `example.com`) to a search suggestion unless user arrowed to it
+            let shouldSkipSearchHijack = isExplicitURL && !userNavigatedSuggestions && (item.kind == .search || item.kind == .recentSearch)
+            if !shouldSkipSearchHijack {
+                if item.kind == .search || item.kind == .recentSearch {
+                    appState.recordRecentSearch(item.title)
+                }
+                appState.dismissAddressBarFocus(in: windowState)
+                appState.navigateActiveTab(to: item.urlString, in: windowState)
+                return
             }
-            appState.dismissAddressBarFocus(in: windowState)
-            appState.navigateActiveTab(to: item.urlString, in: windowState)
-            return
         }
         appState.dismissAddressBarFocus(in: windowState)
         appState.navigateActiveTab(to: rawInput, in: windowState)
@@ -569,17 +588,17 @@ public struct SafariSearchSuggestionsOverlay: View {
                pill.width > 40,
                winGeo.size.width > 120
             {
-                let idealCardWidth = max(pill.width + 136, 560)
+                let idealCardWidth = max(pill.width + SafariMetrics.Suggestions.extraHorizontalWidth, SafariMetrics.Suggestions.minWidth)
                 let cardWidth = min(idealCardWidth, min(690, winGeo.size.width - 24))
                 let rawLeft = pill.midX - cardWidth / 2.0
                 let clampedLeft = min(max(12, rawLeft), max(12, winGeo.size.width - cardWidth - 12))
-                let topY = pill.maxY + 6
+                let topY = pill.maxY + SafariMetrics.Suggestions.verticalOffset
 
                 suggestionCardContent(sections: currentSections, flatItems: flatItems)
                     .frame(width: cardWidth)
-                    .safariGlassCard(cornerRadius: 20, style: .popover)
+                    .safariGlassCard(cornerRadius: SafariMetrics.Suggestions.cornerRadius, style: .popover)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        RoundedRectangle(cornerRadius: SafariMetrics.Suggestions.cornerRadius, style: .continuous)
                             .strokeBorder(
                                 Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08),
                                 lineWidth: 0.5
@@ -625,8 +644,8 @@ public struct SafariSearchSuggestionsOverlay: View {
                 Text(section.title)
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(Color.primary.opacity(0.45))
-                    .padding(.leading, 18)
-                    .padding(.top, secIdx == 0 ? 10 : 4)
+                    .padding(.leading, SafariMetrics.Suggestions.sectionHeaderLeading)
+                    .padding(.top, secIdx == 0 ? SafariMetrics.Suggestions.sectionHeaderTopPadding : 4)
                     .padding(.bottom, 4)
 
                 ForEach(section.items) { item in
@@ -650,7 +669,7 @@ public struct SafariSearchSuggestionsOverlay: View {
             HStack(spacing: 12) {
                 // 26×26pt rounded-square icon badge (matches native Safari 26 media_1798472340084_10870c2a.jpg)
                 ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: SafariMetrics.Suggestions.badgeCornerRadius, style: .continuous)
                         .fill(
                             isSelected
                                 ? Color.white.opacity(0.22)
@@ -667,10 +686,10 @@ public struct SafariSearchSuggestionsOverlay: View {
                     } else {
                         Image(systemName: item.systemImage)
                             .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.72))
+                            .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.75))
                     }
                 }
-                .frame(width: 26, height: 26)
+                .frame(width: SafariMetrics.Suggestions.badgeSize, height: SafariMetrics.Suggestions.badgeSize)
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     formattedTitleText(item.title, query: windowState.addressBarDraftText, isSelected: isSelected)
@@ -688,16 +707,16 @@ public struct SafariSearchSuggestionsOverlay: View {
 
                 Spacer(minLength: 8)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, SafariMetrics.Suggestions.rowHorizontalInset)
             .padding(.vertical, item.subtitle.isEmpty ? 6 : 6.5)
-            .frame(minHeight: item.subtitle.isEmpty ? 38 : 44)
+            .frame(minHeight: item.subtitle.isEmpty ? SafariMetrics.Suggestions.rowHeightSingle : SafariMetrics.Suggestions.rowHeightDouble)
             .background {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: SafariMetrics.Suggestions.rowCornerRadius, style: .continuous)
                         .fill(Color.accentColor)
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, SafariMetrics.Suggestions.rowHorizontalInset)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -750,14 +769,12 @@ private struct AddressPillGlassModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if isFocused {
-            // Focused input capsule uses crisp bright Tahoe surface under the blue focus ring
+            // Focused input capsule uses crisp active Tahoe Liquid Glass under the blue focus ring
             content
                 .safariGlass(
                     .activeCapsule,
                     in: Capsule(),
-                    tint: isPrivate
-                        ? SafariColors.privateModeChromeTint
-                        : (colorScheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.85)),
+                    tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
                     interactive: false
                 )
         } else if isCompactMode || isStartPage {

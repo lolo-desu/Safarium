@@ -30,9 +30,16 @@ public struct SafariToolbarView: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
 
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
+
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
         self.windowState = windowState
+    }
+
+    private var isActiveWindow: Bool {
+        controlActiveState != .inactive
     }
 
     private var settings: BrowserSettings {
@@ -43,11 +50,25 @@ public struct SafariToolbarView: View {
         windowState.activeTab
     }
 
+    private var canGoBack: Bool {
+        activeTab?.effectiveCanGoBack ?? false
+    }
+
+    private var canGoForward: Bool {
+        (activeTab?.canGoForward ?? false) || (activeTab?.isStartPage == true && activeTab?.engineHandle != nil)
+    }
+
+    /// Native macOS 26 Safari Compact mode renders a single `36×36pt` circular Back `<` capsule
+    /// when there is no forward history (`docs/safari-ref/active/04-webpage-compact-tabs.png`).
+    private var usesCompactSingleBackButton: Bool {
+        settings.tabBarLayout == .compact && !canGoForward
+    }
+
     private var isSingleStartPage: Bool {
         (activeTab?.isStartPage ?? true)
             && windowState.visibleTabs.count <= 1
-            && !(activeTab?.effectiveCanGoBack ?? false)
-            && !(activeTab?.canGoForward ?? false)
+            && !canGoBack
+            && !canGoForward
     }
 
     private enum ToolbarSegment: Identifiable {
@@ -88,6 +109,14 @@ public struct SafariToolbarView: View {
             }
             // Match native macOS 26 Safari: hide Extensions capsule when no extensions are installed
             if entry.kind == .extensions && settings.extensions.isEmpty && !windowState.isCustomizeToolbarPresented {
+                continue
+            }
+            // Match native macOS 26 Safari (`active/01`, `02`, `04`, `05`): auto-hide Downloads button when list is empty
+            if entry.kind == .downloads
+                && appState.downloads.isEmpty
+                && !windowState.isDownloadsPopoverPresented
+                && !windowState.isCustomizeToolbarPresented
+            {
                 continue
             }
 
@@ -177,26 +206,26 @@ public struct SafariToolbarView: View {
         case .flexibleSpace, .addressBar:
             return 0
         case .backForward:
-            return SafariMetrics.Toolbar.navPillWidth
+            return usesCompactSingleBackButton ? SafariMetrics.Toolbar.capsuleHeight : SafariMetrics.Toolbar.navPillWidth
         case .buttonCapsule(_, let entries):
             let isSidebarGroup = entries.count == 2
                 && entries.contains(where: { $0.kind == .sidebar })
                 && entries.contains(where: { $0.kind == .tabGroups })
-            if isSidebarGroup { return 75 }
+            if isSidebarGroup { return SafariMetrics.Toolbar.sidebarGroupWidth }
             if entries.count == 1 && entries[0].kind == .extensions { return 36 }
             let itemsW = entries.reduce(CGFloat(0)) { sum, entry in
                 switch entry.kind {
                 case .sidebar: return sum + 36
-                case .tabGroups: return sum + 18
+                case .tabGroups: return sum + 22
                 case .extensions: return sum + 28
-                case .downloads: return sum + 33
-                case .share: return sum + 36
+                case .downloads: return sum + 36
+                case .share: return sum + 39
                 case .newTab: return sum + 38
                 case .tabOverview: return sum + 35
                 default: return sum + SafariMetrics.Toolbar.compactActionItemWidth
                 }
             }
-            let hPad: CGFloat = entries.count > 1 ? 7 : 8
+            let hPad: CGFloat = entries.count > 1 ? 5 : 8
             return itemsW + hPad
         }
     }
@@ -356,52 +385,74 @@ public struct SafariToolbarView: View {
         }
     }
 
-    // MARK: - Paired Back / Forward Capsule (73 x 36 pt)
+    // MARK: - Paired Back / Forward Capsule (36pt circular in Compact when !canForward, 73pt paired otherwise)
 
     private var backForwardCapsule: some View {
-        let canBack = activeTab?.effectiveCanGoBack ?? false
-        let canForward = (activeTab?.canGoForward ?? false) || (activeTab?.isStartPage == true && activeTab?.engineHandle != nil)
+        let canBack = canGoBack
+        let canForward = canGoForward
 
-        return HStack(spacing: 0) {
-            Button {
-                appState.goBack(in: windowState)
-            } label: {
-                Image(systemName: SafariSymbols.back)
-                    .font(.system(size: 14.5, weight: .light))
-                    .foregroundStyle(canBack ? Color.primary.opacity(0.62) : Color.primary.opacity(0.26))
-                    .frame(width: 36, height: SafariMetrics.Toolbar.capsuleHeight)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!canBack)
-            .help("后退 (⌘[)")
-            .contextMenu {
-                historyMenuContent(forward: false)
-            }
+        return Group {
+            if usesCompactSingleBackButton {
+                Button {
+                    appState.goBack(in: windowState)
+                } label: {
+                    Image(systemName: SafariSymbols.back)
+                        .font(.system(size: SafariMetrics.ToolbarIcons.navChevronSize, weight: .medium))
+                        .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: canBack, colorScheme: colorScheme))
+                        .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canBack)
+                .help("后退 (⌘[)")
+                .contextMenu {
+                    historyMenuContent(forward: false)
+                }
+                .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
+                .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
+            } else {
+                HStack(spacing: 0) {
+                    Button {
+                        appState.goBack(in: windowState)
+                    } label: {
+                        Image(systemName: SafariSymbols.back)
+                            .font(.system(size: SafariMetrics.ToolbarIcons.navChevronSize, weight: .medium))
+                            .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: canBack, colorScheme: colorScheme))
+                            .frame(width: 36, height: SafariMetrics.Toolbar.capsuleHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canBack)
+                    .help("后退 (⌘[)")
+                    .contextMenu {
+                        historyMenuContent(forward: false)
+                    }
 
-            Rectangle()
-                .fill(SafariColors.divider.opacity(0.32))
-                .frame(width: 0.75, height: 15)
+                    Rectangle()
+                        .fill(SafariColors.divider.opacity(isActiveWindow ? 0.36 : 0.22))
+                        .frame(width: 0.75, height: 15)
 
-            Button {
-                appState.goForward(in: windowState)
-            } label: {
-                Image(systemName: SafariSymbols.forward)
-                    .font(.system(size: 14.5, weight: .light))
-                    .foregroundStyle(canForward ? Color.primary.opacity(0.62) : Color.primary.opacity(0.26))
-                    .offset(x: -2.5)
-                    .frame(width: 36, height: SafariMetrics.Toolbar.capsuleHeight)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!canForward)
-            .help("前进 (⌘])")
-            .contextMenu {
-                historyMenuContent(forward: true)
+                    Button {
+                        appState.goForward(in: windowState)
+                    } label: {
+                        Image(systemName: SafariSymbols.forward)
+                            .font(.system(size: SafariMetrics.ToolbarIcons.navChevronSize, weight: .medium))
+                            .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: canForward, colorScheme: colorScheme))
+                            .offset(x: -2.0)
+                            .frame(width: 36, height: SafariMetrics.Toolbar.capsuleHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canForward)
+                    .help("前进 (⌘])")
+                    .contextMenu {
+                        historyMenuContent(forward: true)
+                    }
+                }
+                .frame(width: SafariMetrics.Toolbar.navPillWidth, height: SafariMetrics.Toolbar.capsuleHeight)
+                .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
             }
         }
-        .frame(width: SafariMetrics.Toolbar.navPillWidth, height: SafariMetrics.Toolbar.capsuleHeight)
-        .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
     }
 
     @ViewBuilder
@@ -424,10 +475,10 @@ public struct SafariToolbarView: View {
         let isSidebarGroup = entries.count == 2
             && entries.contains(where: { $0.kind == .sidebar })
             && entries.contains(where: { $0.kind == .tabGroups })
-        // Right action capsule: leading=3, trailing=4 + widths 33/36/38/35 = 149pt (x=1093..1242 @1250w)
-        // Locks icon centers to exact native Safari 26 distances from right edge: 137.5 / 103.0 / 66.0 / 29.5pt (0.0pt delta)
-        let leadingPad: CGFloat = isSidebarGroup ? 9 : (entries.count > 1 ? 3 : 4)
-        let trailingPad: CGFloat = isSidebarGroup ? 12 : (entries.count > 1 ? 4 : 4)
+        // Left [Sidebar|v] (`68pt`, x=92..160): leading=6, sidebar=36 (cx=24.0), tabGroups=22 (cx=53.0), trailing=4 -> pitch=29.0pt (4x verified 0.0-0.5pt)
+        // Right [Share|+|Overview] (`117pt`, x=1125..1242): leading=1, share=39, newTab=38, overview=35, trailing=4 -> 0.0pt locked across all 3 icons
+        let leadingPad: CGFloat = isSidebarGroup ? 6 : (entries.count > 1 ? 1 : 4)
+        let trailingPad: CGFloat = isSidebarGroup ? 4 : 4
 
         return HStack(spacing: 0) {
             ForEach(entries) { entry in
@@ -436,7 +487,7 @@ public struct SafariToolbarView: View {
         }
         .padding(.leading, leadingPad)
         .padding(.trailing, trailingPad)
-        .frame(width: isSidebarGroup ? 75 : nil, height: SafariMetrics.Toolbar.capsuleHeight)
+        .frame(width: isSidebarGroup ? SafariMetrics.Toolbar.sidebarGroupWidth : nil, height: SafariMetrics.Toolbar.capsuleHeight)
         .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
     }
 
@@ -447,8 +498,8 @@ public struct SafariToolbarView: View {
             ToolbarIconButton(
                 systemImage: SafariSymbols.sidebar,
                 width: 36,
-                iconSize: 15.5,
-                iconWeight: .light,
+                iconSize: SafariMetrics.ToolbarIcons.sidebarSize,
+                iconWeight: .medium,
                 help: "显示/隐藏边栏 (⇧⌘L)"
             ) {
                 withAnimation(SafariAnimation.sidebarToggle) {
@@ -461,9 +512,9 @@ public struct SafariToolbarView: View {
                 windowState.isTabGroupsPopoverPresented.toggle()
             } label: {
                 Image(systemName: SafariSymbols.tabGroupChevron)
-                    .font(.system(size: 9.5, weight: .regular))
-                    .foregroundStyle(Color.primary.opacity(0.55))
-                    .frame(width: 18, height: SafariMetrics.Toolbar.capsuleHeight)
+                    .font(.system(size: SafariMetrics.ToolbarIcons.tabGroupChevronSize, weight: .semibold))
+                    .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: true, colorScheme: colorScheme))
+                    .frame(width: 22, height: SafariMetrics.Toolbar.capsuleHeight)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -488,10 +539,14 @@ public struct SafariToolbarView: View {
                             .frame(width: 22, height: 22)
                     }
                     Image(systemName: SafariSymbols.downloads)
-                        .font(.system(size: 16.5, weight: .light))
-                        .foregroundStyle(appState.activeDownloadsProgress != nil ? Color.accentColor : Color.primary.opacity(0.62))
+                        .font(.system(size: 16.5, weight: .medium))
+                        .foregroundStyle(
+                            appState.activeDownloadsProgress != nil
+                                ? Color.accentColor
+                                : SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: true, colorScheme: colorScheme)
+                        )
                 }
-                .frame(width: 33, height: SafariMetrics.Toolbar.capsuleHeight)
+                .frame(width: 36, height: SafariMetrics.Toolbar.capsuleHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -501,11 +556,13 @@ public struct SafariToolbarView: View {
             }
 
         case .share:
+            let canShare = !(activeTab?.isStartPage ?? true)
             ToolbarIconButton(
                 systemImage: SafariSymbols.share,
-                width: 36,
+                width: 39,
                 iconSize: 16.5,
-                iconWeight: .light,
+                iconWeight: .medium,
+                isEnabled: canShare,
                 help: "共享当前页面"
             ) {
                 shareActivePage()
@@ -516,7 +573,7 @@ public struct SafariToolbarView: View {
                 systemImage: SafariSymbols.newTab,
                 width: 38,
                 iconSize: 17.0,
-                iconWeight: .light,
+                iconWeight: .medium,
                 help: "新建标签页 (⌘T)"
             ) {
                 withAnimation(SafariAnimation.tabSwitch) {
@@ -529,7 +586,7 @@ public struct SafariToolbarView: View {
                 systemImage: SafariSymbols.tabOverview,
                 width: 35,
                 iconSize: 16.5,
-                iconWeight: .light,
+                iconWeight: .medium,
                 isActive: windowState.isTabOverviewVisible,
                 help: "显示标签页概览 (⇧⌘\\)"
             ) {
@@ -543,8 +600,8 @@ public struct SafariToolbarView: View {
                 windowState.isExtensionsPopoverPresented.toggle()
             } label: {
                 Image(systemName: SafariSymbols.extensions)
-                    .font(.system(size: 15.5, weight: .light))
-                    .foregroundStyle(Color.primary.opacity(0.62))
+                    .font(.system(size: 16.0, weight: .medium))
+                    .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: true, colorScheme: colorScheme))
                     .frame(width: 28, height: SafariMetrics.Toolbar.capsuleHeight)
                     .contentShape(Rectangle())
             }
@@ -627,22 +684,33 @@ private struct PureTahoeGlassCapsule: ViewModifier {
 private struct ToolbarIconButton: View {
     let systemImage: String
     var width: CGFloat = SafariMetrics.Toolbar.compactActionItemWidth
-    var iconSize: CGFloat = 15.5
-    var iconWeight: Font.Weight = .light
+    var iconSize: CGFloat = SafariMetrics.ToolbarIcons.actionSize
+    var iconWeight: Font.Weight = .medium
     var isActive: Bool = false
+    var isEnabled: Bool = true
     let help: String
     let action: () -> Void
 
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovering: Bool = false
+
+    private var isActiveWindow: Bool {
+        controlActiveState != .inactive
+    }
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: iconSize, weight: iconWeight))
-                .foregroundStyle(isActive ? Color.accentColor : Color.primary.opacity(isHovering ? 0.85 : 0.62))
+                .foregroundStyle(
+                    isActive
+                        ? (isActiveWindow ? Color.accentColor : SafariColors.toolbarIcon(isActiveWindow: false, isEnabled: true, colorScheme: colorScheme))
+                        : SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: isEnabled, colorScheme: colorScheme)
+                )
                 .frame(width: width, height: 28)
                 .background {
-                    if isHovering || isActive {
+                    if (isHovering && isEnabled) || isActive {
                         Capsule()
                             .fill(SafariColors.capsuleHoverBackground)
                     }
@@ -650,6 +718,7 @@ private struct ToolbarIconButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!isEnabled)
         .help(help)
         .onHover { hovering in
             withAnimation(SafariAnimation.hover) {

@@ -37,6 +37,7 @@
 #include "include/cef_resource_request_handler.h"
 #include "include/cef_ssl_status.h"
 #include "include/cef_task.h"
+#include "include/cef_urlrequest.h"
 #include "include/cef_version.h"
 #include "include/cef_x509_certificate.h"
 #include "include/internal/cef_time.h"
@@ -543,6 +544,57 @@ class DeleteCookiesDoneCallback : public CefDeleteCookiesCallback {
  private:
   dispatch_group_t group_;
   IMPLEMENT_REFCOUNTING(DeleteCookiesDoneCallback);
+};
+
+class SimpleURLRequestClient : public CefURLRequestClient {
+ public:
+  explicit SimpleURLRequestClient(void (^completion)(NSData * _Nullable, NSInteger))
+      : completion_([completion copy]) {}
+
+  void OnRequestComplete(CefRefPtr<CefURLRequest> request) override {
+      CEF_REQUIRE_UI_THREAD();
+      NSData *resultData = nil;
+      NSInteger statusCode = 0;
+      if (request && request->GetResponse()) {
+          statusCode = request->GetResponse()->GetStatus();
+      }
+      if (request && request->GetRequestStatus() == UR_SUCCESS && !buffer_.empty()) {
+          resultData = [NSData dataWithBytes:buffer_.data() length:buffer_.size()];
+      }
+      auto cb = completion_;
+      completion_ = nil;
+      if (cb) {
+          dispatch_async(dispatch_get_main_queue(), ^{
+              cb(resultData, statusCode);
+          });
+      }
+  }
+
+  void OnUploadProgress(CefRefPtr<CefURLRequest> request, int64_t current, int64_t total) override {}
+  void OnDownloadProgress(CefRefPtr<CefURLRequest> request, int64_t current, int64_t total) override {}
+
+  void OnDownloadData(CefRefPtr<CefURLRequest> request, const void *data, size_t data_length) override {
+      if (!data || data_length == 0) return;
+      constexpr size_t kMaxBytes = 2 * 1024 * 1024;
+      if (buffer_.size() < kMaxBytes) {
+          size_t toCopy = std::min(data_length, kMaxBytes - buffer_.size());
+          buffer_.append(static_cast<const char *>(data), toCopy);
+      }
+  }
+
+  bool GetAuthCredentials(bool isProxy,
+                          const CefString &host,
+                          int port,
+                          const CefString &realm,
+                          const CefString &scheme,
+                          CefRefPtr<CefAuthCallback> callback) override {
+      return false;
+  }
+
+ private:
+  std::string buffer_;
+  void (^completion_)(NSData * _Nullable, NSInteger);
+  IMPLEMENT_REFCOUNTING(SimpleURLRequestClient);
 };
 
 class SafariumDevToolsClient : public CefClient, public CefLifeSpanHandler {
@@ -2218,6 +2270,23 @@ class SafariumCefClient : public CefClient,
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
         if (completion) completion();
     });
+}
+
+- (void)fetchURL:(NSString *)urlString
+      completion:(void (^)(NSData * _Nullable data, NSInteger statusCode))completion {
+    if (!completion) return;
+    if (!self.isInitialized || !urlString || urlString.length == 0) {
+        completion(nil, 0);
+        return;
+    }
+
+    CefRefPtr<CefRequest> req = CefRequest::Create();
+    req->SetURL(ToCefString(urlString));
+    req->SetMethod("GET");
+    req->SetFlags(UR_FLAG_SKIP_CACHE | UR_FLAG_NO_RETRY_ON_5XX);
+
+    CefRefPtr<SimpleURLRequestClient> client(new SimpleURLRequestClient(completion));
+    CefURLRequest::Create(req, client, CefRequestContext::GetGlobalContext());
 }
 
 @end

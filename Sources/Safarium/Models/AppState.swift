@@ -975,66 +975,124 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
 
         let windowId = window.id
         liveSuggestTasks[windowId] = Task { [weak self, weak window] in
-            try? await Task.sleep(for: .milliseconds(110))
+            try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
 
-            var request = URLRequest(url: endpoint)
-            request.timeoutInterval = 2.5
-            request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-
-            do {
-                let (data, _) = try await URLSession.shared.data(for: request)
-                guard !Task.isCancelled else { return }
-                let parsed = Self.parseOpenSearchSuggestions(data: data, engineKind: engineKind)
-                await MainActor.run {
-                    guard let self, let window else { return }
-                    let current = window.addressBarDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard window.isAddressBarFocused, current == trimmed else { return }
-                    window.liveSearchSuggestions = parsed
-                    let total = self.groupedSuggestions(for: current, in: window).reduce(0) { $0 + $1.items.count }
-                    if window.selectedSuggestionIndex >= total {
-                        window.selectedSuggestionIndex = 0
+            let fetchedData: Data? = await withCheckedContinuation { continuation in
+                Task { @MainActor [weak self] in
+                    guard let self else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    self.engine.fetchURL(endpoint.absoluteString) { data in
+                        continuation.resume(returning: data)
                     }
                 }
-            } catch {
-                // Gracefully fall back to local recent searches / bookmarks / history
+            }
+            guard !Task.isCancelled else { return }
+
+            var payload = fetchedData
+            if payload == nil || payload?.isEmpty == true {
+                var request = URLRequest(url: endpoint)
+                request.timeoutInterval = 2.5
+                request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+                payload = try? await URLSession.shared.data(for: request).0
+            }
+            guard !Task.isCancelled, let payload, !payload.isEmpty else { return }
+
+            let parsed = Self.parseSearchSuggestions(data: payload, engineKind: engineKind)
+            await MainActor.run {
+                guard let self, let window else { return }
+                let current = window.addressBarDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard window.isAddressBarFocused, current == trimmed else { return }
+                window.liveSearchSuggestions = parsed
+                let total = self.groupedSuggestions(for: current, in: window).reduce(0) { $0 + $1.items.count }
+                if window.selectedSuggestionIndex >= total {
+                    window.selectedSuggestionIndex = 0
+                }
             }
         }
     }
 
-    private nonisolated static func parseOpenSearchSuggestions(
+    private nonisolated static func decodeJSONObject(_ data: Data) -> Any? {
+        if let obj = try? JSONSerialization.jsonObject(with: data) {
+            return obj
+        }
+        // Fallback for legacy GB18030-encoded endpoints
+        let gb18030 = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+            )
+        )
+        if let text = String(data: data, encoding: gb18030),
+           let utf8Data = text.data(using: .utf8)
+        {
+            return try? JSONSerialization.jsonObject(with: utf8Data)
+        }
+        return nil
+    }
+
+    private nonisolated static func parseSearchSuggestions(
         data: Data,
         engineKind: SearchEngineKind
     ) -> [AddressBarSuggestion] {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [Any],
-              json.count >= 2,
-              let terms = json[1] as? [String]
-        else { return [] }
-        let descriptions = (json.count >= 3 ? json[2] as? [String] : nil) ?? []
+        guard let obj = decodeJSONObject(data) else { return [] }
         let section = engineKind.suggestionsSectionTitle
-
         var out: [AddressBarSuggestion] = []
         var seen: Set<String> = []
-        for (idx, rawTerm) in terms.enumerated() {
-            let term = rawTerm.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !term.isEmpty else { continue }
-            let key = term.lowercased()
-            guard seen.insert(key).inserted else { continue }
-            let desc = idx < descriptions.count ? descriptions[idx].trimmingCharacters(in: .whitespacesAndNewlines) : ""
-            out.append(AddressBarSuggestion(
-                kind: .search,
-                title: term,
-                subtitle: desc,
-                urlString: engineKind.searchURL(for: term),
-                systemImage: "magnifyingglass",
-                sectionTitle: section
-            ))
-            if out.count >= 8 { break }
+
+        // 1. OpenSearch JSON array format: [query, [terms...], [descriptions...]] (Google / Bing / DuckDuckGo)
+        if let json = obj as? [Any],
+           json.count >= 2,
+           let terms = json[1] as? [String]
+        {
+            let descriptions = (json.count >= 3 ? json[2] as? [String] : nil) ?? []
+            for (idx, rawTerm) in terms.enumerated() {
+                let term = rawTerm.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !term.isEmpty else { continue }
+                let key = term.lowercased()
+                guard seen.insert(key).inserted else { continue }
+                let desc = idx < descriptions.count ? descriptions[idx].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                out.append(AddressBarSuggestion(
+                    kind: .search,
+                    title: term,
+                    subtitle: desc,
+                    urlString: engineKind.searchURL(for: term),
+                    systemImage: "magnifyingglass",
+                    sectionTitle: section
+                ))
+                if out.count >= 10 { break }
+            }
+            return out
         }
-        return out
+
+        // 2. Baidu UTF-8 sugrec JSON format: {"q":"...", "g":[{"q":"12306官网", ...}, ...]}
+        if let dict = obj as? [String: Any],
+           let group = dict["g"] as? [[String: Any]]
+        {
+            for item in group {
+                guard let rawTerm = item["q"] as? String else { continue }
+                let term = rawTerm.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !term.isEmpty else { continue }
+                let key = term.lowercased()
+                guard seen.insert(key).inserted else { continue }
+                out.append(AddressBarSuggestion(
+                    kind: .search,
+                    title: term,
+                    subtitle: "",
+                    urlString: engineKind.searchURL(for: term),
+                    systemImage: "magnifyingglass",
+                    sectionTitle: section
+                ))
+                if out.count >= 10 { break }
+            }
+            return out
+        }
+
+        return []
     }
 
-    /// Native macOS 26 Safari grouped autocomplete sections (`谷歌建议` + `书签和历史记录`).
+    /// Native macOS 26 Safari grouped autocomplete sections (`最佳匹配` / `谷歌建议` + `书签和历史记录`).
     public func groupedSuggestions(for query: String, in window: BrowserWindowState) -> [AddressBarSuggestionSection] {
         guard settingsStore.settings.enableSmartSearchField else { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1042,12 +1100,25 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         let lower = trimmed.lowercased()
         let engineKind = settingsStore.settings.searchEngine
         let searchSectionTitle = engineKind.suggestionsSectionTitle
+        let isSearch = SafariumURL.isSearchQuery(trimmed)
         let now = Date()
 
         var sections: [AddressBarSuggestionSection] = []
 
-        // 1. Search engine suggestions section (recent searches + typed query + live API suggestions)
-        if settingsStore.settings.includeSearchEngineSuggestions {
+        if !isSearch {
+            // Explicit URL / domain / localhost: NEVER hijack to search engine at index 0!
+            let directURL = SafariumURL.normalizedURLOrSearch(trimmed, searchEngine: engineKind)
+            let topHit = AddressBarSuggestion(
+                kind: .topHit,
+                title: trimmed,
+                subtitle: "前往网站",
+                urlString: directURL,
+                systemImage: "globe",
+                sectionTitle: "最佳匹配"
+            )
+            sections.append(AddressBarSuggestionSection(title: "最佳匹配", items: [topHit]))
+        } else if settingsStore.settings.includeSearchEngineSuggestions {
+            // Search engine suggestions section (recent searches + typed query + live API suggestions)
             var searchItems: [AddressBarSuggestion] = []
             var seenQueries: Set<String> = []
 

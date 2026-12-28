@@ -55,6 +55,47 @@ public enum SafariMetrics {
         public static let focusRingWidth: CGFloat = 2.5
     }
 
+    // MARK: Verified Active Toolbar & Sidebar Icon Sizes (Measured from docs/safari-ref/active/)
+    public enum ToolbarIcons {
+        /// `sidebar.left` (`19.5 × 15.5 pt` measured glyph)
+        public static let sidebarSize: CGFloat = 16.5
+        /// `chevron.down` inside left Sidebar/TabGroup pill (`9.0 × 5.5 pt` measured glyph)
+        public static let tabGroupChevronSize: CGFloat = 10.5
+        /// `chevron.left` / `chevron.right` (`8.0 × 14.0 pt` measured glyph)
+        public static let navChevronSize: CGFloat = 15.0
+        /// `square.and.arrow.up`, `square.on.square`, `arrow.down.circle` (`14.5–17.5 pt` measured glyphs)
+        public static let actionSize: CGFloat = 16.0
+        /// `plus` (`13.5 × 13.5 pt` measured glyph)
+        public static let newTabPlusSize: CGFloat = 16.5
+        /// Inline icons inside URL pill (`magnifyingglass`, `PageMenu`, `arrow.clockwise`, `11.5 × 13.5 pt`)
+        public static let urlInlineSize: CGFloat = 13.5
+        /// Floating sidebar header buttons (`plus.square.on.square`, `sidebar.left`, `17.5–19.5 pt`)
+        public static let sidebarHeaderSize: CGFloat = 16.0
+        /// Floating sidebar list icons (`book`, `eyeglasses`, `clock`, `18.0 × 14.5 pt`)
+        public static let sidebarRowSize: CGFloat = 15.5
+
+        /// Exact center-to-center icon pitches measured from active `04-webpage-compact-tabs.png`.
+        public static let leftCapsuleIconPitch: CGFloat = 28.7
+        public static let rightCapsuleSlotPitch: CGFloat = 36.0
+    }
+
+    // MARK: Search Suggestions Floating Glass Popover (Matched to User Reference)
+    public enum Suggestions {
+        public static let verticalOffset: CGFloat = 7
+        public static let cornerRadius: CGFloat = 20
+        public static let extraHorizontalWidth: CGFloat = 140
+        public static let minWidth: CGFloat = 560
+        public static let maxHeight: CGFloat = 460
+        public static let rowHeightSingle: CGFloat = 40
+        public static let rowHeightDouble: CGFloat = 46
+        public static let rowCornerRadius: CGFloat = 10
+        public static let rowHorizontalInset: CGFloat = 10
+        public static let badgeSize: CGFloat = 26
+        public static let badgeCornerRadius: CGFloat = 6
+        public static let sectionHeaderTopPadding: CGFloat = 12
+        public static let sectionHeaderLeading: CGFloat = 20
+    }
+
     // MARK: Tab Bar (Separate & Compact)
     public enum TabBar {
         /// Separate Tab Bar adds 38 pt below the 52 pt toolbar (total chrome = 90 pt).
@@ -320,6 +361,53 @@ public enum SafariColors {
     public static let secondaryText = Color.secondary
     public static let tertiaryText = Color(nsColor: .tertiaryLabelColor)
     public static let divider = Color(nsColor: .separatorColor)
+
+    // MARK: Dual-State (Active vs Inactive) Icon & Label Contrast Tokens
+
+    /// Primary toolbar icon ink measured directly from `docs/safari-ref/active/` vs `inactive`:
+    /// - Active Light: `#343434` (`0.86`), Active Dark: `#EDEEEE` (`0.92`)
+    /// - Inactive: fades cleanly to `#B8B8B8` (`0.32`) ONLY when `controlActiveState == .inactive`.
+    public static func toolbarIcon(
+        isActiveWindow: Bool,
+        isEnabled: Bool = true,
+        colorScheme: ColorScheme = .light
+    ) -> Color {
+        if !isEnabled {
+            return Color.primary.opacity(isActiveWindow ? (colorScheme == .dark ? 0.32 : 0.28) : 0.20)
+        }
+        if isActiveWindow {
+            return Color.primary.opacity(colorScheme == .dark ? 0.92 : 0.85)
+        }
+        return Color.primary.opacity(0.42)
+    }
+
+    /// Secondary inline icons inside the URL / Search pill (`magnifyingglass`, `PageMenu`, `Reload`).
+    public static func toolbarInlineIcon(isActiveWindow: Bool) -> Color {
+        Color.primary.opacity(isActiveWindow ? 0.58 : 0.32)
+    }
+
+    /// Floating sidebar header & row icons matching active `06-sidebar-clean.png` / `06b-sidebar-dark.png`.
+    public static func sidebarIcon(
+        isActiveWindow: Bool,
+        isSelected: Bool = false,
+        colorScheme: ColorScheme = .light
+    ) -> Color {
+        if isSelected {
+            return isActiveWindow ? Color.accentColor : Color.primary.opacity(0.55)
+        }
+        if isActiveWindow {
+            return Color.primary.opacity(colorScheme == .dark ? 0.90 : 0.85)
+        }
+        return Color.primary.opacity(0.38)
+    }
+
+    /// Tab bar title contrast across Active/Inactive window states and Active/Inactive tabs.
+    public static func tabTitleColor(isActiveWindow: Bool, isActiveTab: Bool) -> Color {
+        if isActiveWindow {
+            return Color.primary.opacity(isActiveTab ? 0.90 : 0.68)
+        }
+        return Color.primary.opacity(isActiveTab ? 0.55 : 0.42)
+    }
 }
 
 // MARK: - SafariTypography
@@ -466,9 +554,12 @@ public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
         if #available(macOS 26.0, *) {
             switch style {
             case .capsuleTrack:
+                // Measured 4x active luminance ladder:
+                // Light: #F1F1F1 recessed over #FFFFFF toolbar (black@3.5%)
+                // Dark:  #393F44 subtle translucent track over #242C31 toolbar (white@8.5%)
                 content
                     .background {
-                        shape.fill(isDark ? Color.black.opacity(0.22) : Color.black.opacity(0.065))
+                        shape.fill(isDark ? Color.white.opacity(0.085) : Color.black.opacity(0.035))
                     }
                     .overlay {
                         if let tint {
@@ -514,6 +605,7 @@ public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
     @available(macOS 26.0, *)
     private var resolvedGlass: Glass {
         let isDark = (colorScheme == .dark)
+        let isInactive = (controlActiveState == .inactive)
         var base: Glass = switch style {
         case .clear:
             .clear
@@ -525,15 +617,20 @@ public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
             base = base.tint(tint)
         } else {
             switch style {
+            case .regular:
+                if isDark && !isInactive {
+                    // Elevates active Dark floating capsules (#393E41 vs #252525) while keeping inactive Dark muted.
+                    base = base.tint(Color.white.opacity(0.08))
+                }
             case .activeCapsule:
-                base = base.tint(Color.white.opacity(isDark ? 0.14 : 0.55))
+                base = base.tint(Color.white.opacity(isDark ? 0.18 : 0.65))
             case .capsuleTrack:
-                base = base.tint(Color.black.opacity(isDark ? 0.22 : 0.065))
+                base = base.tint(isDark ? Color.white.opacity(0.085) : Color.black.opacity(0.035))
             case .sidebar:
                 if isDark {
-                    base = base.tint(Color.white.opacity(0.05))
+                    base = base.tint(Color.white.opacity(0.06))
                 }
-            case .regular, .clear, .popover:
+            case .clear, .popover:
                 break
             }
         }

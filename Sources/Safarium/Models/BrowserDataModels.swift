@@ -834,7 +834,7 @@ public enum SearchEngineKind: String, Codable, CaseIterable, Identifiable, Senda
         case .google, .perplexity:
             return URL(string: "https://suggestqueries.google.com/complete/search?client=firefox&hl=zh-CN&q=\(encoded)")
         case .baidu:
-            return URL(string: "https://suggestion.baidu.com/su?wd=\(encoded)&action=opensearch")
+            return URL(string: "https://www.baidu.com/sugrec?prod=pc&wd=\(encoded)")
         case .bing:
             return URL(string: "https://api.bing.com/osjson.aspx?query=\(encoded)")
         case .duckDuckGo:

@@ -48,7 +48,7 @@ public struct TabOverviewView: View {
                     HStack(spacing: 3.5) {
                         Image(systemName: SafariSymbols.search)
                             .font(.system(size: 11.5, weight: .regular))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: controlActiveState != .inactive))
                         TextField("搜索标签页", text: $searchText)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12.5))
@@ -157,6 +157,8 @@ public struct TabOverviewView: View {
 }
 
 private struct TabOverviewCard: View {
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var appState: AppState
     @ObservedObject var windowState: BrowserWindowState
     let tab: TabItem
@@ -166,21 +168,32 @@ private struct TabOverviewCard: View {
     @State private var isHovering: Bool = false
     @State private var isHoveringClose: Bool = false
 
+    private var isActiveWindow: Bool {
+        controlActiveState != .inactive
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            // 24pt clean header: plain `×` on far left, centered bold 12pt title (matching 07-tab-overview.png)
+            // 24pt clean header: `×` on far left, centered favicon/star + bold 12pt title (matching active/07-tab-overview.png)
             ZStack {
-                Text(tab.displayTitle)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.primary.opacity(0.85))
-                    .lineLimit(1)
-                    .padding(.horizontal, 28)
+                HStack(spacing: 5) {
+                    cardHeaderIcon
+                    Text(tab.displayTitle)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.88 : 0.52))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 28)
 
                 HStack {
                     Button(action: onClose) {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(isHoveringClose ? Color.primary.opacity(0.85) : Color.primary.opacity(0.45))
+                            .foregroundStyle(
+                                isActiveWindow
+                                    ? Color.primary.opacity(isHoveringClose ? 0.88 : 0.56)
+                                    : Color.primary.opacity(0.35)
+                            )
                             .frame(
                                 width: SafariMetrics.TabOverview.closeButtonSize,
                                 height: SafariMetrics.TabOverview.closeButtonSize
@@ -260,6 +273,38 @@ private struct TabOverviewCard: View {
                 appState.closeOtherTabs(except: tab.id, in: windowState)
             }
             .disabled(windowState.visibleTabs.count <= 1)
+        }
+    }
+
+    @ViewBuilder
+    private var cardHeaderIcon: some View {
+        if tab.isStartPage {
+            Image(systemName: SafariSymbols.favorites)
+                .font(.system(size: 11.5, weight: .regular))
+                .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.68 : 0.40))
+        } else if let img = appState.favicon(for: tab.urlString) {
+            let appearance = StartPageColorHelper.faviconAppearance(for: img)
+            let needsLightChip = colorScheme == .dark && !appearance.isFullBleed && !appearance.needsDarkBacking
+            if needsLightChip {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(Color.white)
+                    Image(nsImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .padding(1)
+                }
+                .frame(width: 14, height: 14)
+                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                .opacity(isActiveWindow ? 1.0 : 0.55)
+            } else {
+                Image(nsImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 14, height: 14)
+                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    .opacity(isActiveWindow ? 1.0 : 0.55)
+            }
         }
     }
 }

@@ -6,6 +6,7 @@ import SwiftUI
 public struct SettingsWindowView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var settingsStore: SettingsStore
+    @Environment(\.controlActiveState) private var controlActiveState
     @State private var isHelpAlertPresented: Bool = false
 
     public init(appState: AppState, settingsStore: SettingsStore) {
@@ -13,21 +14,24 @@ public struct SettingsWindowView: View {
         self.settingsStore = settingsStore
     }
 
+    private var titleForeground: Color {
+        SafariColors.primaryText.opacity(controlActiveState == .inactive ? 0.28 : 0.64)
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
-            // Top 28pt centered titlebar strip (title Y=8..20pt, 0pt locked to native Safari 26)
+            // Top 28pt centered titlebar strip (active rgb(108,108,108) / inactive rgb(197,197,197) matching active/11..16)
             Text(appState.selectedSettingsPane.displayName)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(SafariColors.primaryText)
+                .foregroundStyle(titleForeground)
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
 
-            // Centered native macOS 26 Liquid Glass SF Symbol tab strip:
-            // pulled -3pt up (card Y=26.5..78.5pt) + 10pt bottom padding -> Divider at exact Y=90.0pt
+            // Centered native macOS 26 Liquid Glass SF Symbol tab strip (divider at y=88pt matching native 87-89pt)
             settingsToolbarStrip
                 .padding(.horizontal, 16)
-                .padding(.top, -3)
-                .padding(.bottom, 10)
+                .padding(.top, -2)
+                .padding(.bottom, 7)
 
             Divider()
 
@@ -135,16 +139,16 @@ private struct SettingsToolbarTabButton: View {
 
     private var iconForeground: Color {
         if isSelected {
-            return isWindowActive ? Color.accentColor : SafariColors.primaryText.opacity(0.66)
+            return isWindowActive ? Color.accentColor : SafariColors.primaryText.opacity(0.64)
         }
-        return SafariColors.primaryText.opacity(isWindowActive ? 0.58 : 0.42)
+        return SafariColors.primaryText.opacity(isWindowActive ? 0.54 : 0.36)
     }
 
     private var labelForeground: Color {
         if isSelected {
-            return isWindowActive ? Color.accentColor : SafariColors.primaryText.opacity(0.72)
+            return isWindowActive ? Color.accentColor : SafariColors.primaryText.opacity(0.68)
         }
-        return SafariColors.primaryText.opacity(isWindowActive ? 0.64 : 0.44)
+        return SafariColors.primaryText.opacity(isWindowActive ? 0.56 : 0.32)
     }
 
     private var cardShape: RoundedRectangle {
@@ -162,18 +166,18 @@ private struct SettingsToolbarTabButton: View {
     }
 
     private var tabContent: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 2.5) {
             Image(systemName: iconName)
-                .font(.system(size: 20, weight: .regular))
+                .font(.system(size: 22, weight: .light))
                 .foregroundStyle(iconForeground)
-                .frame(height: 24)
+                .frame(height: 26)
 
             Text(pane.displayName)
                 .font(SafariTypography.settingsTabLabel)
                 .foregroundStyle(labelForeground)
                 .lineLimit(1)
         }
-        .frame(width: 62, height: 52)
+        .frame(width: 64, height: 54)
     }
 }
 

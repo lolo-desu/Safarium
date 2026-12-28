@@ -509,6 +509,7 @@ public protocol BrowserEngineProtocol: AnyObject {
     func setExtensionDirectories(_ directories: [String])
     func loadedExtensions() -> [BrowserExtensionInfo]
     func clearBrowsingData(cache: Bool, cookies: Bool, completion: (@MainActor @Sendable () -> Void)?)
+    func fetchURL(_ urlString: String, completion: @escaping @MainActor @Sendable (Data?) -> Void)
 }
 
 public extension BrowserEngineProtocol {
@@ -522,5 +523,9 @@ public extension BrowserEngineProtocol {
 
     func openDevTools(for tab: BrowserTabHandle) {
         openDevTools(for: tab, inspectPoint: nil)
+    }
+
+    func fetchURL(_ urlString: String, completion: @escaping @MainActor @Sendable (Data?) -> Void) {
+        completion(nil)
     }
 }

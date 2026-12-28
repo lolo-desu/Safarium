@@ -159,20 +159,38 @@ All values below were measured directly from live Safari 26 Accessibility frames
 
 ---
 
-## 4. Exact Color Tokens (Sampled from Native macOS 26 Safari)
+## 4. Exact Color & Icon Contrast Tokens (Sampled from Active & Inactive Native macOS 26 Safari)
 
-| Token | Light Mode | Dark Mode | Usage |
+### 4.1 Active vs Inactive Icon Ink & Glyph Sizes (`docs/safari-ref/active/`)
+> **CRITICAL**: Never apply inactive-state dimmed gray (`0.32`–`0.60`) to active windows! Gate dimming strictly on `@Environment(\.controlActiveState) == .inactive` using `SafariColors.toolbarIcon(isActiveWindow:isEnabled:colorScheme:)`.
+
+| Icon / Control | SF Symbol | Measured Glyph (pt) | SF Point Size / Weight | Active Light Ink | Active Dark Ink | Inactive Ink |
+|---|---|---|---|---|---|---|
+| Sidebar toggle | `sidebar.left` | `19.5 × 15.5` | `16.5 pt .regular` | `#343434` (`0.86`) | `#EDEEEE` (`0.92`) | `#B8B8B8` (`0.32`) |
+| TabGroup chevron | `chevron.down` | `9.0 × 5.5` | `10.5 pt .semibold` | `#343434` (`0.86`) | `#E5E5E6` (`0.90`) | `#B8B8B8` (`0.32`) |
+| Back / Forward | `chevron.left` / `.right` | `8.0 × 14.0` | `15.0 pt .regular` | `#343434` (`0.86`) / dis `0.28` | `#EDEEEE` (`0.92`) / dis `0.32` | `#B8B8B8` (`0.32`) |
+| Share / Overview / Downloads | `square.and.arrow.up` / `square.on.square` | `14.5–17.5` | `16.0 pt .regular` | `#343434` (`0.86`) | `#EDEEEE` (`0.92`) | `#C4C4C4` (`0.32`) |
+| New Tab | `plus` | `13.5 × 13.5` | `16.5 pt .regular` | `#343434` (`0.86`) | `#EDEEEE` (`0.92`) | `#B8B8B8` (`0.32`) |
+| URL Inline (PageMenu / Reload / Search) | `rectangle.topthird.inset.filled` | `11.5 × 13.5` | `13.5 pt .regular` | `#6E6E73` (`0.58`) | `#A0A4A8` (`0.58`) | `0.32` |
+| Sidebar header (`NewTabGroup`/`Hide`) | `plus.square.on.square` / `sidebar.left` | `17.5–19.5` | `16.0 pt .regular` | `#343434` (`0.85`) | `#EDEDED` (`0.92`) | `0.38` |
+| Sidebar rows (`Bookmarks`, etc.) | `book` / `eyeglasses` | `18.0 × 14.5` | `15.5 pt .regular` | `#1E2124` (`0.85`) | `#EDEDED` (`0.90`) | `0.38` |
+
+- **Exact Icon Center Pitches (`04-webpage-compact-tabs.png` @ 1250w)**:
+  - Left `[Sidebar | v]` capsule: `Sidebar cx = 115.5 pt`, `chevron cx = 144.2 pt` (**pitch `28.7 pt`**); standalone Back `<` pill `cx = 187.8 pt`.
+  - Right `[Share | + | Overview]` capsule: `cx = 1148.5 / 1184.0 / 1220.5 pt` (**uniform pitch `36.0 pt`**).
+
+### 4.2 Surface & Glass Hierarchy Ladder
+
+| Token | Light Mode (Active) | Dark Mode (Active) | Usage |
 |---|---|---|---|
 | `startPageBackground` | `#EEEEEE` | `#2E2E30` | Default Start Page / empty backdrop |
-| `toolbarTint` | `#FBFBFD` @ 78% | `#2C2C2E` @ 78% | Seamless top chrome glass tint |
-| `capsuleTrackBackground` | `#E8E8EA` @ 85% | `#FFFFFF` @ 10% | Recessed tab bar track & secondary pills |
-| `activeCapsuleBackground` | `#FFFFFF` @ 92% | `#FFFFFF` @ 18% | Elevated active tab / URL pill |
-| `capsuleRimHighlight` | `#FFFFFF` @ 80% | `#FFFFFF` @ 22% | 0.5pt top/outer specular Liquid Glass rim |
-| `capsuleBorder` | `#000000` @ 8% | `#FFFFFF` @ 14% | Subtle glass edge definition |
-| `sidebarBackground` | `#F3F3F3` @ 82% | `#2A2A2C` @ 82% | Floating sidebar Liquid Glass tint |
-| `sidebarSelectedRow` | `#007AFF` @ 12% | `#0A84FF` @ 20% | Selected sidebar item pill |
-| `privacyCardBackground` | `#FFFFFF` @ 72% | `#FFFFFF` @ 12% | Start Page Privacy Report outer card |
-| `privacySubCardBackground` | `#F5F5F5` @ 90% | `#000000` @ 75% | Inner metric boxes inside Privacy Report |
+| `toolbarTint` | `#FFFFFF` / `#FBFBFD` | `#242C31` / `#2C2C2E` | Seamless top chrome glass tint |
+| `capsuleTrackBackground` | `#F1F1F1` (`black @ 5.5%`) | `#393F44` (`white @ 8.5%`) | Recessed tab bar track (lighter than Dark toolbar!) |
+| `activeCapsuleBackground` | `#FBFBFB` (`.glassEffect` + `white @ 65%`) | `#5B6063` (`.glassEffect` + `white @ 18%`) | Elevated active tab / URL pill |
+| `sidebarBackground` | `#F4F5F7` (`.glassEffect(.regular)`) | `#323538` (`.glassEffect` + `white @ 6%`) | Floating 7pt-inset sidebar card |
+| `sidebarSelectedRow` | `#EDEEEE` (`#007AFF` active text) | `#414245` (`#0A84FF` active text) | Selected sidebar item pill |
+| `privacyCardBackground` | `#FFFFFF` @ 74% | `#FFFFFF` @ 12% | Start Page Privacy Report outer card |
+| `privacySubCardBackground` | `#F5F5F5` @ 92% | `#000000` @ 72% | Inner metric boxes inside Privacy Report |
 | `loadingBarBlue` | `#007AFF` | `#0A84FF` | Inline URL loading bar & focus ring |
 | `privateModeTint` | `#2C2A35` | `#1E1C28` | Private browsing subtle dark-violet tint |
 

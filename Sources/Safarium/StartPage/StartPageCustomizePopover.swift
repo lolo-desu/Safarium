@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 public struct StartPageCustomizePopover: View {
+    @Environment(\.controlActiveState) private var controlActiveState
     @ObservedObject var settingsStore: SettingsStore
     @State private var draggedSection: StartPageSectionKind?
 
@@ -9,9 +10,22 @@ public struct StartPageCustomizePopover: View {
         self.settingsStore = settingsStore
     }
 
+    private var iconForeground: Color {
+        controlActiveState == .inactive ? Color.primary.opacity(0.58) : Color.primary
+    }
+
+    private var orderedWallpaperPresets: [StartPageBackgroundPreset] {
+        // Native macOS 26 Safari (`active/03-startpage-customize-popover.png`) places custom photo `+` first.
+        var ordered: [StartPageBackgroundPreset] = [.customImage]
+        for preset in StartPageBackgroundPreset.allCases where preset != .customImage {
+            ordered.append(preset)
+        }
+        return ordered
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Top sync toggle matching native macOS 26 Safari popover (`06-sidebar-tabgroups.png`)
+            // Top sync toggle matching native macOS 26 Safari popover
             Toggle(isOn: $settingsStore.startPageConfig.useSameConfigAcrossWindows) {
                 Text("在所有设备上使用起始页")
                     .font(.system(size: 12.5))
@@ -22,7 +36,7 @@ public struct StartPageCustomizePopover: View {
 
             Divider()
 
-            // Reorderable sections list (compact 26pt native row pitch, flush checkbox alignment)
+            // Reorderable sections list (compact 24–26pt native row pitch, flush checkbox alignment)
             VStack(alignment: .leading, spacing: 2) {
                 Text("拖移以重新排序")
                     .font(.system(size: 11.5, weight: .regular))
@@ -48,13 +62,13 @@ public struct StartPageCustomizePopover: View {
 
             Divider()
 
-            // Background image toggle + native thumbnail grid (custom photo `+` tile + built-in wallpapers)
-            VStack(alignment: .leading, spacing: 8) {
+            // Background image toggle + native 100×80pt horizontal tile carousel (`active/03-startpage-customize-popover.png`)
+            VStack(alignment: .leading, spacing: 10) {
                 Toggle(isOn: $settingsStore.startPageConfig.showBackgroundImage) {
                     HStack(spacing: 6) {
                         Image(systemName: SafariSymbols.backgroundImage)
                             .font(.system(size: 12.5))
-                            .foregroundStyle(Color.primary.opacity(0.80))
+                            .foregroundStyle(iconForeground)
                             .frame(width: 16, alignment: .center)
                         Text("背景图像")
                             .font(.system(size: 12.5))
@@ -65,38 +79,37 @@ public struct StartPageCustomizePopover: View {
                 .frame(height: 22, alignment: .leading)
 
                 if settingsStore.startPageConfig.showBackgroundImage {
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.fixed(52), spacing: 8), count: 4),
-                        spacing: 8
-                    ) {
-                        ForEach(StartPageBackgroundPreset.allCases) { preset in
-                            StartPageWallpaperSwatch(
-                                preset: preset,
-                                customImagePath: settingsStore.startPageConfig.customBackgroundImagePath,
-                                isSelected: settingsStore.startPageConfig.backgroundPreset == preset
-                            ) {
-                                if preset == .customImage {
-                                    if settingsStore.startPageConfig.customBackgroundImagePath == nil
-                                        || settingsStore.startPageConfig.backgroundPreset == .customImage
-                                    {
-                                        StartPageBackgroundPicker.chooseCustomImage { path in
-                                            settingsStore.startPageConfig.customBackgroundImagePath = path
-                                            settingsStore.startPageConfig.backgroundPreset = .customImage
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(orderedWallpaperPresets) { preset in
+                                StartPageWallpaperSwatch(
+                                    preset: preset,
+                                    customImagePath: settingsStore.startPageConfig.customBackgroundImagePath,
+                                    isSelected: settingsStore.startPageConfig.backgroundPreset == preset
+                                ) {
+                                    if preset == .customImage {
+                                        if settingsStore.startPageConfig.customBackgroundImagePath == nil
+                                            || settingsStore.startPageConfig.backgroundPreset == .customImage
+                                        {
+                                            StartPageBackgroundPicker.chooseCustomImage { path in
+                                                settingsStore.startPageConfig.customBackgroundImagePath = path
+                                                settingsStore.startPageConfig.backgroundPreset = .customImage
+                                            }
+                                        } else {
+                                            withAnimation(SafariAnimation.hover) {
+                                                settingsStore.startPageConfig.backgroundPreset = .customImage
+                                            }
                                         }
                                     } else {
                                         withAnimation(SafariAnimation.hover) {
-                                            settingsStore.startPageConfig.backgroundPreset = .customImage
+                                            settingsStore.startPageConfig.backgroundPreset = preset
                                         }
-                                    }
-                                } else {
-                                    withAnimation(SafariAnimation.hover) {
-                                        settingsStore.startPageConfig.backgroundPreset = preset
                                     }
                                 }
                             }
                         }
+                        .padding(.vertical, 2)
                     }
-                    .padding(.top, 2)
                 }
             }
         }
@@ -117,7 +130,7 @@ public struct StartPageCustomizePopover: View {
                 Image(systemName: symbolForSection(section))
                     .font(.system(size: 12.5))
                     .frame(width: 16, alignment: .center)
-                    .foregroundStyle(Color.primary.opacity(0.80))
+                    .foregroundStyle(iconForeground)
                 Text(section.displayTitle)
                     .font(.system(size: 12.5))
                     .foregroundStyle(SafariColors.primaryText)

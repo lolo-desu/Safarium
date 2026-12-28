@@ -359,12 +359,14 @@ public struct SafariCompactTabStripView: View {
 // MARK: - Subtle Divider Between Adjacent Inactive Tabs
 
 private struct TabSeparatorDivider: View {
+    @Environment(\.controlActiveState) private var controlActiveState
     let height: CGFloat
     let isVisible: Bool
 
     var body: some View {
+        let isActiveWindow = controlActiveState != .inactive
         Rectangle()
-            .fill(SafariColors.divider.opacity(isVisible ? 0.45 : 0.0))
+            .fill(Color.primary.opacity(isVisible ? (isActiveWindow ? 0.14 : 0.08) : 0.0))
             .frame(width: 1, height: height)
             .allowsHitTesting(false)
     }
@@ -373,6 +375,8 @@ private struct TabSeparatorDivider: View {
 // MARK: - Single Tab Cell
 
 private struct SafariTabCellView: View {
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var appState: AppState
     @ObservedObject var windowState: BrowserWindowState
     let tab: TabItem
@@ -450,20 +454,31 @@ private struct SafariTabCellView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var isActiveWindow: Bool {
+        controlActiveState != .inactive
+    }
+
     private var regularLabelContent: some View {
-        // Centered favicon + title matching native Safari 26
+        // Centered favicon + title matching native Safari 26 (active/04, active/05, active/05b)
         HStack(spacing: 6) {
             if appState.settingsStore.settings.showWebsiteIconsInTabs {
                 tabFavicon
-                    .opacity(isActive ? 1.0 : 0.78)
+                    .opacity(isActiveWindow ? 1.0 : 0.55)
             }
             Text(tab.displayTitle)
                 .font(isActive ? SafariTypography.tabTitleActive : SafariTypography.tabTitle)
-                .foregroundStyle(isActive ? Color.primary.opacity(0.78) : SafariColors.secondaryText)
+                .foregroundStyle(tabTitleInk)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
         .padding(.horizontal, 24)
+    }
+
+    private var tabTitleInk: Color {
+        if isActiveWindow {
+            return Color.primary.opacity(isActive ? 0.90 : 0.76)
+        }
+        return Color.primary.opacity(isActive ? 0.56 : 0.45)
     }
 
     private var regularAccessoryOverlay: some View {
@@ -477,7 +492,11 @@ private struct SafariTabCellView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(isHoveringClose ? Color.primary.opacity(0.85) : .secondary)
+                        .foregroundStyle(
+                            isActiveWindow
+                                ? Color.primary.opacity(isHoveringClose ? 0.88 : 0.62)
+                                : Color.primary.opacity(0.42)
+                        )
                         .frame(
                             width: SafariMetrics.TabBar.closeButtonSize,
                             height: SafariMetrics.TabBar.closeButtonSize
@@ -523,21 +542,41 @@ private struct SafariTabCellView: View {
     @ViewBuilder
     private var tabFavicon: some View {
         if tab.isStartPage {
-            Image(systemName: "safari")
+            // Native macOS 26 Safari Start Page tab uses outline `star` (active/04, active/05, active/05b)
+            Image(systemName: SafariSymbols.favorites)
                 .font(.system(size: 12.5, weight: .regular))
-                .foregroundStyle(isActive ? Color.primary.opacity(0.75) : SafariColors.secondaryText)
+                .foregroundStyle(
+                    isActiveWindow
+                        ? Color.primary.opacity(isActive ? 0.80 : 0.70)
+                        : Color.primary.opacity(0.42)
+                )
                 .frame(width: SafariMetrics.TabBar.faviconSize, height: SafariMetrics.TabBar.faviconSize)
         } else if let img = appState.favicon(for: tab.urlString) {
-            Image(nsImage: img)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
+            let appearance = StartPageColorHelper.faviconAppearance(for: img)
+            let needsLightChip = colorScheme == .dark && !appearance.isFullBleed && !appearance.needsDarkBacking
+            if needsLightChip {
+                ZStack {
+                    RoundedRectangle(cornerRadius: SafariMetrics.TabBar.faviconCornerRadius, style: .continuous)
+                        .fill(Color.white)
+                    Image(nsImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .padding(1.5)
+                }
                 .frame(width: SafariMetrics.TabBar.faviconSize, height: SafariMetrics.TabBar.faviconSize)
                 .clipShape(RoundedRectangle(cornerRadius: SafariMetrics.TabBar.faviconCornerRadius, style: .continuous))
+            } else {
+                Image(nsImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: SafariMetrics.TabBar.faviconSize, height: SafariMetrics.TabBar.faviconSize)
+                    .clipShape(RoundedRectangle(cornerRadius: SafariMetrics.TabBar.faviconCornerRadius, style: .continuous))
+            }
         } else {
-            // Native Safari 26 muted gray monogram badge with crisp white letter (matching 04 & 05)
+            // Native Safari 26 mid-gray (#6E6E73) monogram badge with crisp white letter (active/04, active/05b)
             ZStack {
                 RoundedRectangle(cornerRadius: SafariMetrics.TabBar.faviconCornerRadius, style: .continuous)
-                    .fill(Color.primary.opacity(0.28))
+                    .fill(Color(nsColor: NSColor(srgbRed: 0.44, green: 0.44, blue: 0.46, alpha: 1.0)))
                 Text(String(tab.displayDomain.prefix(1)).uppercased())
                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)

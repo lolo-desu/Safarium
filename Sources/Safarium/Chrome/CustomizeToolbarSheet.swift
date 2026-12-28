@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 public struct CustomizeToolbarSheet: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
+    @Environment(\.controlActiveState) private var controlActiveState
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -122,13 +123,15 @@ public struct CustomizeToolbarSheet: View {
                     .opacity(0.45)
                 defaultTrayItem(kind: .tabGroups)
                 defaultTrayItem(kind: .backForward)
+                defaultTrayItem(kind: .flexibleSpace)
 
-                Spacer(minLength: 6)
+                Spacer(minLength: 4)
 
                 defaultTrayItem(kind: .addressBar)
 
-                Spacer(minLength: 6)
+                Spacer(minLength: 4)
 
+                defaultTrayItem(kind: .flexibleSpace)
                 defaultTrayItem(kind: .downloads)
                 defaultTrayItem(kind: .share)
                 defaultTrayItem(kind: .newTab)
@@ -196,6 +199,8 @@ public struct CustomizeToolbarSheet: View {
 
     @ViewBuilder
     private func toolbarItemGlyph(kind: ToolbarItemKind, elevated: Bool) -> some View {
+        let isActiveWindow = controlActiveState != .inactive
+        let inkOpacity: Double = isActiveWindow ? 0.88 : 0.55
         let fill: Color = elevated
             ? Color(nsColor: .controlBackgroundColor)
             : Color.primary.opacity(0.065)
@@ -207,7 +212,7 @@ public struct CustomizeToolbarSheet: View {
                 Image(systemName: SafariSymbols.forward)
             }
             .font(.system(size: 13, weight: .regular))
-            .foregroundStyle(.primary.opacity(0.75))
+            .foregroundStyle(.primary.opacity(inkOpacity))
             .frame(width: 68, height: 32)
             .background(Capsule().fill(fill))
 
@@ -218,7 +223,7 @@ public struct CustomizeToolbarSheet: View {
                 Image(systemName: SafariSymbols.tabGroupChevron)
                     .font(.system(size: 9, weight: .medium))
             }
-            .foregroundStyle(.primary.opacity(0.75))
+            .foregroundStyle(.primary.opacity(inkOpacity))
             .padding(.horizontal, 12)
             .frame(height: 32)
             .background(Capsule().fill(fill))
@@ -227,13 +232,14 @@ public struct CustomizeToolbarSheet: View {
             HStack(spacing: 6) {
                 Image(systemName: SafariSymbols.search)
                     .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
                 Text("搜索或输入网站名称")
                     .font(.system(size: 12))
+                    .foregroundStyle(elevated ? Color.primary.opacity(inkOpacity) : Color.secondary)
                     .lineLimit(1)
             }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 18)
-            .frame(minWidth: elevated ? 190 : 210, idealWidth: elevated ? 260 : 240, maxWidth: elevated ? 300 : 260)
+            .padding(.horizontal, 16)
+            .frame(minWidth: elevated ? 176 : 210, idealWidth: elevated ? 248 : 240, maxWidth: elevated ? 286 : 260)
             .frame(height: 32)
             .background(Capsule().fill(fill))
 
@@ -251,35 +257,26 @@ public struct CustomizeToolbarSheet: View {
         default:
             Image(systemName: kind.systemImage)
                 .font(.system(size: 14.5, weight: .regular))
-                .foregroundStyle(.primary.opacity(0.75))
+                .foregroundStyle(.primary.opacity(inkOpacity))
                 .frame(width: 34, height: 32)
                 .background(Circle().fill(fill))
         }
     }
 
-    // MARK: - Native Done Button
+    // MARK: - Native Done Button (active #007AFF blue / inactive light gray matching active/10-customize-toolbar-sheet.png)
 
-    @ViewBuilder
     private var doneButton: some View {
-        if #available(macOS 26.0, *) {
-            Button("完成") {
-                withAnimation(SafariAnimation.popover) {
-                    windowState.isCustomizeToolbarPresented = false
-                }
+        Button {
+            withAnimation(SafariAnimation.popover) {
+                windowState.isCustomizeToolbarPresented = false
             }
-            .keyboardShortcut(.defaultAction)
-            .buttonStyle(.glass)
-            .controlSize(.regular)
-        } else {
-            Button("完成") {
-                withAnimation(SafariAnimation.popover) {
-                    windowState.isCustomizeToolbarPresented = false
-                }
-            }
-            .keyboardShortcut(.defaultAction)
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
+        } label: {
+            Text("完成")
+                .frame(minWidth: 52)
         }
+        .keyboardShortcut(.defaultAction)
+        .buttonStyle(.borderedProminent)
+        .controlSize(.regular)
     }
 }
 

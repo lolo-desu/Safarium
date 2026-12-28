@@ -31,12 +31,15 @@ public struct SafariFindBarView: View {
 
     public var body: some View {
         let buttonShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let isActiveWindow = controlActiveState != .inactive
+        let controlInk: Color = .primary.opacity(isActiveWindow ? 0.90 : 0.55)
+        let navEnabledInk: Color = .primary.opacity(isActiveWindow ? 0.85 : 0.50)
 
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Spacer(minLength: 8)
 
-                // Match mode dropdown (exact 74x22pt r=6pt #E8E8EA button matching 08-find-in-page.png)
+                // Match mode dropdown (exact 74x22pt r=6pt #E8E8EA button matching active/08-find-in-page.png)
                 Menu {
                     Toggle("区分大小写", isOn: $windowState.findMatchCase)
                         .onChange(of: windowState.findMatchCase) { _, _ in
@@ -45,7 +48,7 @@ public struct SafariFindBarView: View {
                 } label: {
                     Text(windowState.findMatchCase ? "区分大小写" : "包含")
                         .font(.system(size: 12))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(controlInk)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.leading, 10)
@@ -63,7 +66,7 @@ public struct SafariFindBarView: View {
                 .overlay(alignment: .trailing) {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(controlInk)
                         .padding(.trailing, 9)
                         .allowsHitTesting(false)
                 }
@@ -72,10 +75,10 @@ public struct SafariFindBarView: View {
 
                 Spacer().frame(width: 26.5)
 
-                // Search pill field (exact 502x22pt Capsule matching 08-find-in-page.png)
+                // Search pill field (exact 502x22pt Capsule matching active/08-find-in-page.png)
                 HStack(spacing: 6) {
                     Image(systemName: SafariSymbols.search)
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5, weight: .regular))
                         .foregroundStyle(.secondary)
 
                     TextField("搜索", text: $windowState.findQuery)
@@ -117,27 +120,28 @@ public struct SafariFindBarView: View {
                 )
                 .frame(height: 22)
                 .background {
-                    let showFocusRing = isFieldFocused && controlActiveState != .inactive
+                    let showFocusRing = isFieldFocused && !windowState.isAddressBarFocused && isActiveWindow
                     Capsule()
                         .fill(Color(nsColor: .textBackgroundColor))
                         .overlay {
                             Capsule()
                                 .strokeBorder(
-                                    showFocusRing ? Color.accentColor.opacity(0.75) : SafariColors.divider.opacity(0.55),
-                                    lineWidth: showFocusRing ? 2.0 : 0.5
+                                    showFocusRing ? Color.accentColor.opacity(0.68) : SafariColors.divider.opacity(0.55),
+                                    lineWidth: showFocusRing ? 2.25 : 0.5
                                 )
                         }
                 }
 
                 Spacer().frame(width: 7)
 
-                // Segmented Prev / Next (exact 39x24pt r=6pt matching 08-find-in-page.png)
+                // Segmented Prev / Next (exact 39x24pt r=6pt matching active/08-find-in-page.png)
                 HStack(spacing: 0) {
                     Button {
                         appState.performFind(query: windowState.findQuery, forward: false, findNext: true, in: windowState)
                     } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(windowState.findQuery.isEmpty ? Color.primary.opacity(0.28) : navEnabledInk)
                             .frame(width: 19, height: 24)
                             .contentShape(Rectangle())
                     }
@@ -153,6 +157,7 @@ public struct SafariFindBarView: View {
                     } label: {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(windowState.findQuery.isEmpty ? Color.primary.opacity(0.28) : navEnabledInk)
                             .frame(width: 19, height: 24)
                             .contentShape(Rectangle())
                     }
@@ -165,12 +170,13 @@ public struct SafariFindBarView: View {
 
                 Spacer().frame(width: 8)
 
-                // Done button (exact 46x24pt r=6pt matching 08-find-in-page.png)
+                // Done button (exact 46x24pt r=6pt matching active/08-find-in-page.png)
                 Button {
                     appState.closeFindBar(in: windowState)
                 } label: {
                     Text("完成")
                         .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(controlInk)
                         .padding(.horizontal, 10)
                         .frame(minWidth: 46)
                         .frame(height: 24)
@@ -196,7 +202,20 @@ public struct SafariFindBarView: View {
             }
         }
         .onAppear {
+            if windowState.isAddressBarFocused {
+                appState.dismissAddressBarFocus(in: windowState)
+            }
             isFieldFocused = true
+        }
+        .onChange(of: windowState.isAddressBarFocused) { _, addressFocused in
+            if addressFocused {
+                isFieldFocused = false
+            }
+        }
+        .onChange(of: isFieldFocused) { _, findFocused in
+            if findFocused && windowState.isAddressBarFocused {
+                appState.dismissAddressBarFocus(in: windowState)
+            }
         }
         .onExitCommand {
             appState.closeFindBar(in: windowState)
@@ -628,6 +647,7 @@ public struct TabGroupsPopoverView: View {
     @State private var isCreatingGroup: Bool = false
     @State private var hoveredRowId: String?
     @FocusState private var isNewGroupFieldFocused: Bool
+    @Environment(\.controlActiveState) private var controlActiveState
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -728,7 +748,7 @@ public struct TabGroupsPopoverView: View {
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(SafariColors.sidebarSelectedRow)
+                        .fill(controlActiveState != .inactive ? SafariColors.sidebarSelectedRow : Color.primary.opacity(0.08))
                 } else if isHovered {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(SafariColors.capsuleHoverBackground)

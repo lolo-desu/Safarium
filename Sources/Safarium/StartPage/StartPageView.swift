@@ -4,6 +4,7 @@ import SwiftUI
 // MARK: - StartPageView (Pixel-Matched to Native macOS 26 Tahoe Safari Start Page)
 
 public struct StartPageView: View {
+    @Environment(\.controlActiveState) private var controlActiveState
     @ObservedObject var appState: AppState
     @ObservedObject var windowState: BrowserWindowState
     @ObservedObject var settingsStore: SettingsStore
@@ -99,10 +100,10 @@ public struct StartPageView: View {
             }
             .contentMargins(.top, chromeHeaderHeight, for: .scrollIndicators)
 
-            // Layer 3: Bottom-right native Safari 26 "编辑" pill button (56×24pt, inset 19pt)
+            // Layer 3: Bottom-right native Safari 26 "编辑" pill button (56×28pt, trailing 20pt / bottom 17pt)
             editStartPageButton
-                .padding(.trailing, SafariMetrics.StartPage.editButtonInset)
-                .padding(.bottom, SafariMetrics.StartPage.editButtonInset)
+                .padding(.trailing, 20)
+                .padding(.bottom, 17)
         }
         .sheet(isPresented: $isAddFavoriteSheetPresented) {
             FavoriteEditorSheet(
@@ -306,36 +307,22 @@ public struct StartPageView: View {
             HStack(alignment: .top, spacing: 24) {
                 // Left summary column (matches native Safari 26 shield + summary + blue "更多内容")
                 VStack(alignment: .leading, spacing: 0) {
-                    // Exact native Safari 26 two-tone green/white shield (green left + white right + green rim)
-                    ZStack {
-                        Image(systemName: "shield.fill")
-                            .font(.system(size: 42, weight: .regular))
-                            .foregroundStyle(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 0.98, green: 0.98, blue: 0.99),
-                                        Color(red: 0.89, green: 0.90, blue: 0.92)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
+                    // Exact native Safari 26 green shield with hollow right half (matches card fill in both Light & Dark, Active & Inactive)
+                    Image(systemName: "shield.lefthalf.filled")
+                        .font(.system(size: 42, weight: .regular))
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.27, green: 0.84, blue: 0.25),
+                                    Color(red: 0.12, green: 0.76, blue: 0.20)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
                             )
-                        Image(systemName: "shield.lefthalf.filled")
-                            .font(.system(size: 42, weight: .regular))
-                            .foregroundStyle(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 0.28, green: 0.84, blue: 0.36),
-                                        Color(red: 0.14, green: 0.72, blue: 0.26)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                    }
-                    .frame(width: 44, height: 48, alignment: .leading)
-                    .padding(.top, 20)
-                    .padding(.leading, 24)
+                        )
+                        .frame(width: 44, height: 48, alignment: .leading)
+                        .padding(.top, 20)
+                        .padding(.leading, 24)
 
                     Text(
                         settingsStore.settings.blockTrackersAndAds
@@ -548,19 +535,18 @@ public struct StartPageView: View {
     }
 
     private var editStartPageButton: some View {
-        Button {
+        let isActive = controlActiveState != .inactive
+        return Button {
             isCustomizePopoverPresented.toggle()
         } label: {
             Text("编辑")
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(Color.primary.opacity(0.82))
-                .frame(
-                    width: SafariMetrics.StartPage.editButtonWidth,
-                    height: SafariMetrics.StartPage.editButtonHeight
-                )
+                .font(.system(size: 12.5, weight: isActive ? .medium : .regular))
+                .foregroundStyle(isActive ? Color.white : Color.primary.opacity(0.62))
+                .frame(width: 56, height: 28)
                 .safariGlass(
                     .regular,
                     in: Capsule(),
+                    tint: isActive ? Color(red: 0.42, green: 0.42, blue: 0.45) : nil,
                     interactive: true
                 )
         }

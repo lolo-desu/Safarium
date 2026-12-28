@@ -296,6 +296,18 @@ public final class CEFEngineAdapter: NSObject, BrowserEngineProtocol {
         }
     }
 
+    public func fetchURL(_ urlString: String, completion: @escaping @MainActor @Sendable (Data?) -> Void) {
+        bridge.fetchURL(urlString) { data, statusCode in
+            Task { @MainActor in
+                if let data, (200..<300).contains(statusCode) {
+                    completion(data)
+                } else {
+                    completion(nil)
+                }
+            }
+        }
+    }
+
     // MARK: - Mapping Helpers
 
     private static func mapColorScheme(_ scheme: BrowserColorScheme) -> CEFBridgeColorScheme {

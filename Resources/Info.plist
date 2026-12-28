@@ -37,6 +37,8 @@
         <key>NSAllowsArbitraryLoads</key>
         <true/>
     </dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Safarium accesses local network proxies and development servers.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

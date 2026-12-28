@@ -517,37 +517,39 @@ struct StartPageWallpaperSwatch: View {
                         .aspectRatio(contentMode: .fill)
                 } else if preset == .customImage {
                     ZStack {
-                        Color.secondary.opacity(0.14)
+                        (colorScheme == .dark
+                            ? Color(red: 58.0 / 255.0, green: 58.0 / 255.0, blue: 60.0 / 255.0)
+                            : Color(red: 216.0 / 255.0, green: 216.0 / 255.0, blue: 220.0 / 255.0))
                         Image(systemName: "plus")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(0.72))
                     }
                 } else if preset == .minimalSystem {
                     ZStack {
                         SafariColors.startPageBackground
                         Image(systemName: "circle.lefthalf.filled")
-                            .font(.system(size: 13))
+                            .font(.system(size: 18))
                             .foregroundStyle(.secondary)
                     }
                 } else {
                     StartPageProceduralWallpaper(preset: preset, colorScheme: colorScheme)
                 }
             }
-            .frame(width: 52, height: 36)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .frame(width: 100, height: 80)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
                         isSelected ? Color.accentColor : SafariColors.capsuleBorder,
-                        lineWidth: isSelected ? 2.2 : 0.75
+                        lineWidth: isSelected ? 2.5 : 0.5
                     )
             }
             .overlay(alignment: .bottomTrailing) {
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white, Color.accentColor)
-                        .padding(2)
+                        .padding(5)
                 }
             }
         }

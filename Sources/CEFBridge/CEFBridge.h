@@ -225,6 +225,10 @@ typedef NS_ENUM(NSInteger, CEFBridgeColorScheme) {
                        cookies:(BOOL)clearCookies
                     completion:(nullable void (^)(void))completion;
 
+/// Perform an HTTP GET through Chromium's network stack (honoring system proxy & TLS).
+- (void)fetchURL:(NSString *)urlString
+      completion:(void (^)(NSData * _Nullable data, NSInteger statusCode))completion;
+
 @end
 
 NS_ASSUME_NONNULL_END
