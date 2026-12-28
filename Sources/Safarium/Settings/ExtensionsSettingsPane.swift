@@ -5,11 +5,24 @@ import SwiftUI
 
 public struct ExtensionsSettingsPane: View {
     @ObservedObject var settingsStore: SettingsStore
+    @Environment(\.controlActiveState) private var controlActiveState
     @State private var selectedExtensionId: String? = nil
     @State private var feedbackMessage: String? = nil
 
     public init(settingsStore: SettingsStore) {
         self.settingsStore = settingsStore
+    }
+
+    private var isWindowActive: Bool {
+        controlActiveState != .inactive
+    }
+
+    private var activeSelectionFill: Color {
+        isWindowActive ? Color.accentColor : Color.primary.opacity(0.12)
+    }
+
+    private var activeSelectionForeground: Color {
+        isWindowActive ? .white : SafariColors.primaryText
     }
 
     private var selectedExtension: BrowserExtensionInfo? {
@@ -42,11 +55,11 @@ public struct ExtensionsSettingsPane: View {
                                 .font(.system(size: 13, weight: .medium))
                             Spacer()
                         }
-                        .foregroundStyle(isAddHeaderSelected ? .white : SafariColors.primaryText)
+                        .foregroundStyle(isAddHeaderSelected ? activeSelectionForeground : SafariColors.primaryText)
                         .padding(.horizontal, 14)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
-                        .background(isAddHeaderSelected ? Color.accentColor : Color.clear)
+                        .background(isAddHeaderSelected ? activeSelectionFill : Color.clear)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -164,14 +177,14 @@ public struct ExtensionsSettingsPane: View {
 
             Text(ext.name)
                 .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(isSelected ? .white : SafariColors.primaryText)
+                .foregroundStyle(isSelected ? activeSelectionForeground : SafariColors.primaryText)
                 .lineLimit(1)
 
             Spacer(minLength: 2)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(isSelected ? Color.accentColor : Color.clear)
+        .background(isSelected ? activeSelectionFill : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture {
             selectedExtensionId = ext.id

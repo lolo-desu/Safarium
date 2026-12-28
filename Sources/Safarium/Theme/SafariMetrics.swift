@@ -436,6 +436,7 @@ public enum SafariGlassSurfaceStyle: Sendable {
 
 public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.controlActiveState) private var controlActiveState
     let style: SafariGlassSurfaceStyle
     let shape: S
     let tint: Color?
@@ -459,9 +460,43 @@ public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
 
     @ViewBuilder
     public func body(content: Content) -> some View {
+        let isDark = (colorScheme == .dark)
+        let isInactive = (controlActiveState == .inactive)
+
         if #available(macOS 26.0, *) {
-            content
-                .glassEffect(resolvedGlass, in: shape)
+            switch style {
+            case .capsuleTrack:
+                content
+                    .background {
+                        shape.fill(isDark ? Color.black.opacity(0.22) : Color.black.opacity(0.065))
+                    }
+                    .overlay {
+                        if let tint {
+                            shape.fill(tint.opacity(0.24))
+                                .allowsHitTesting(false)
+                        }
+                    }
+            case .activeCapsule where isInactive:
+                // macOS 26 .glassEffect(.regular.tint(...)) drops its tint when a window is inactive,
+                // which would invert active-tab/URL luminance below the track. Use .identity with
+                // native inactive elevated capsule luminance so inactive Safari parity stays exact.
+                content
+                    .background {
+                        shape.fill(isDark ? Color.white.opacity(0.15) : Color.white.opacity(0.86))
+                    }
+                    .overlay {
+                        shape
+                            .strokeBorder(
+                                isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
+                                lineWidth: 0.5
+                            )
+                            .allowsHitTesting(false)
+                    }
+                    .glassEffect(.identity, in: shape)
+            default:
+                content
+                    .glassEffect(resolvedGlass, in: shape)
+            }
         } else {
             content
                 .background {

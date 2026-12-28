@@ -44,7 +44,7 @@ public struct TabOverviewView: View {
                 HStack {
                     Spacer()
 
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3.5) {
                         Image(systemName: SafariSymbols.search)
                             .font(.system(size: 11.5, weight: .regular))
                             .foregroundStyle(.secondary)
@@ -63,7 +63,7 @@ public struct TabOverviewView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.leading, 7)
+                    .padding(.leading, 6)
                     .padding(.trailing, 8)
                     .frame(
                         width: SafariMetrics.TabOverview.searchFieldWidth,
@@ -83,9 +83,9 @@ public struct TabOverviewView: View {
                         }
                     }
                 }
-                .padding(.top, SafariMetrics.Toolbar.height + SafariMetrics.TabOverview.searchFieldTopInset - 3.5)
+                .padding(.top, SafariMetrics.Toolbar.height + SafariMetrics.TabOverview.searchFieldTopInset - 2.5)
                 .padding(.trailing, SafariMetrics.TabOverview.searchFieldRightInset + 4)
-                .padding(.bottom, 34.5)
+                .padding(.bottom, 33.5)
 
                 // Tab Grid
                 ScrollView {
