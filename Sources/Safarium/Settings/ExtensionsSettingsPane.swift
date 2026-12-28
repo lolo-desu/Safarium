@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - ExtensionsSettingsPane (扩展 — Aligned with 15-settings-extensions.png)
+// MARK: - ExtensionsSettingsPane (扩展 — Exact Box Coordinates from docs/safari-ref/active/15-settings-extensions.png)
 
 public struct ExtensionsSettingsPane: View {
     @ObservedObject var settingsStore: SettingsStore
@@ -36,11 +36,12 @@ public struct ExtensionsSettingsPane: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Native Safari 26 inset 2-box split pane (16pt outer inset, 10pt center gap, 1pt borders)
-            HStack(spacing: 10) {
+            // Exact active/15-settings-extensions.png geometry (836x600pt):
+            // top=21pt (y=108), left/right=20pt (x=20..816), leftBox=204pt (x=20..224), gap=11pt (x=224..235), rightBox=581pt, bottom=49pt (box h=443pt)
+            HStack(spacing: 11) {
                 // Left bordered list box
                 VStack(spacing: 0) {
-                    // Flush top "添加扩展" header strip matching 15-settings-extensions.png
+                    // Flush top "添加扩展" header strip matching active/15-settings-extensions.png
                     Button {
                         if isAddHeaderSelected {
                             addUnpackedExtensionFolder()
@@ -94,7 +95,7 @@ public struct ExtensionsSettingsPane: View {
                         }
                     }
                 }
-                .frame(width: 214)
+                .frame(width: 204)
                 .frame(maxHeight: .infinity)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .overlay {
@@ -135,10 +136,10 @@ public struct ExtensionsSettingsPane: View {
                         .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
                 }
             }
-            .padding(.top, 16)
-            .padding(.horizontal, 16)
+            .padding(.top, 21)
+            .padding(.horizontal, 20)
 
-            // Bottom strip (matches 15-settings-extensions.png bottom bar; right side has SettingsWindowView's native "?" button)
+            // Bottom strip (49pt, matching y=551..600 in active/15-settings-extensions.png)
             HStack {
                 if !settingsStore.settings.extensions.isEmpty {
                     Button("重新加载扩展") {
@@ -148,8 +149,8 @@ public struct ExtensionsSettingsPane: View {
                 }
                 Spacer()
             }
-            .frame(height: 46)
-            .padding(.horizontal, 16)
+            .frame(height: 49)
+            .padding(.horizontal, 20)
         }
     }
 
@@ -251,15 +252,15 @@ public struct ExtensionsSettingsPane: View {
     }
 
     private var emptyExtensionsHeroView: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 18) {
             HStack(spacing: -8) {
-                extensionBadgeTile(symbol: "moon.fill", color: .purple, size: 42)
-                extensionBadgeTile(symbol: "character.book.closed.fill", color: .pink, size: 48)
-                extensionBadgeTile(symbol: "shield.lefthalf.filled", color: .red, size: 54)
+                extensionBadgeTile(symbol: "moon.fill", color: .purple, size: 46)
+                extensionBadgeTile(symbol: "character.book.closed.fill", color: .pink, size: 54)
+                extensionBadgeTile(symbol: "shield.lefthalf.filled", color: .red, size: 62)
                     .zIndex(2)
-                extensionBadgeTile(symbol: "puzzlepiece.extension.fill", color: .accentColor, size: 48)
+                extensionBadgeTile(symbol: "puzzlepiece.extension.fill", color: .accentColor, size: 54)
                     .zIndex(1)
-                extensionBadgeTile(symbol: "sparkles", color: .orange, size: 42)
+                extensionBadgeTile(symbol: "sparkles", color: .orange, size: 46)
             }
 
             Text("通过已解压的 Chrome 扩展提升 Safarium 浏览体验。")

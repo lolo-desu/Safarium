@@ -1,44 +1,49 @@
 import SwiftUI
 
-// MARK: - TabsSettingsPane (标签页 — Aligned with 12-settings-tabs.png)
+// MARK: - TabsSettingsPane (标签页 — Exact X/Y Parity with docs/safari-ref/active/12-settings-tabs.png)
 
 public struct TabsSettingsPane: View {
     @ObservedObject var settingsStore: SettingsStore
+
+    // Measured directly from active/12-settings-tabs.png (836x465pt):
+    // label right edge x=356, gap=10 -> controls start at exact x=366
+    private static let labelWidth: CGFloat = 356
 
     public init(settingsStore: SettingsStore) {
         self.settingsStore = settingsStore
     }
 
     public var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
-                // Visual Radio-Card Selector: Separate vs Compact Tab Bar
-                VStack(alignment: .leading, spacing: 10) {
-                    SafariSettingsRow("标签页布局", alignment: .center) {
-                        HStack(spacing: SafariMetrics.Settings.tabLayoutCardSpacing) {
-                            TabLayoutPreviewCard(
-                                style: .separate,
-                                title: "单独",
-                                isSelected: settingsStore.settings.tabBarLayout == .separate
-                            ) {
-                                withAnimation(SafariAnimation.tabSwitch) {
-                                    settingsStore.settings.tabBarLayout = .separate
-                                }
+        VStack(alignment: .leading, spacing: 14) {
+            // Visual Radio-Card Selector: Separate vs Compact Tab Bar
+            VStack(alignment: .leading, spacing: 8) {
+                SafariSettingsRow("标签页布局", labelWidth: Self.labelWidth, alignment: .center) {
+                    // Center-to-center pitch 92pt matching active/12-settings-tabs.png (card outer 79pt + 13pt gap)
+                    HStack(spacing: 13) {
+                        TabLayoutPreviewCard(
+                            style: .separate,
+                            title: "单独",
+                            isSelected: settingsStore.settings.tabBarLayout == .separate
+                        ) {
+                            withAnimation(SafariAnimation.tabSwitch) {
+                                settingsStore.settings.tabBarLayout = .separate
                             }
+                        }
 
-                            TabLayoutPreviewCard(
-                                style: .compact,
-                                title: "紧凑",
-                                isSelected: settingsStore.settings.tabBarLayout == .compact
-                            ) {
-                                withAnimation(SafariAnimation.tabSwitch) {
-                                    settingsStore.settings.tabBarLayout = .compact
-                                }
+                        TabLayoutPreviewCard(
+                            style: .compact,
+                            title: "紧凑",
+                            isSelected: settingsStore.settings.tabBarLayout == .compact
+                        ) {
+                            withAnimation(SafariAnimation.tabSwitch) {
+                                settingsStore.settings.tabBarLayout = .compact
                             }
                         }
                     }
+                }
 
-                    SafariSettingsRow("", alignment: .top) {
+                SafariSettingsRow("", labelWidth: Self.labelWidth, alignment: .top) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Toggle("始终显示标签栏", isOn: $settingsStore.settings.alwaysShowTabBar)
                             .toggleStyle(.checkbox)
 
@@ -46,9 +51,11 @@ public struct TabsSettingsPane: View {
                             .toggleStyle(.checkbox)
                     }
                 }
+            }
 
-                // Navigation & Keyboard Switching
-                SafariSettingsRow("导览", alignment: .top) {
+            // Navigation & Keyboard Switching
+            SafariSettingsRow("导览", labelWidth: Self.labelWidth, alignment: .top) {
+                VStack(alignment: .leading, spacing: 6) {
                     Toggle("按住 ⌘ 键点按会在新标签页中打开链接", isOn: $settingsStore.settings.cmdClickOpensInNewTab)
                         .toggleStyle(.checkbox)
 
@@ -58,20 +65,20 @@ public struct TabsSettingsPane: View {
                     Toggle("使用 ⌘-1 至 ⌘-9 切换标签页", isOn: $settingsStore.settings.enableCmdNumberTabSwitching)
                         .toggleStyle(.checkbox)
                 }
-
-                // Native Safari Shortcut Legend Footer
-                VStack(alignment: .leading, spacing: 3) {
-                    shortcutLegendRow("⌘-点按：", "在新标签页中打开链接。")
-                    shortcutLegendRow("⌘-Shift-点按：", "在新标签页中打开链接，使其成为活跃标签页。")
-                    shortcutLegendRow("⌘-Option-点按：", "在新窗口中打开链接。")
-                    shortcutLegendRow("⇧⌘\\：", "进入或退出标签页概览。")
-                }
-                .padding(.top, 2)
             }
-            .padding(.top, 18)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 18)
+
+            // Native Safari Shortcut Legend Footer (16pt row pitch matching active/12-settings-tabs.png)
+            VStack(alignment: .leading, spacing: 4) {
+                shortcutLegendRow("⌘-点按：", "在新标签页中打开链接。")
+                shortcutLegendRow("⌘-Shift-点按：", "在新标签页中打开链接，使其成为活跃标签页。")
+                shortcutLegendRow("⌘-Option-点按：", "在新窗口中打开链接。")
+                shortcutLegendRow("⇧⌘\\：", "进入或退出标签页概览。")
+            }
+
+            Spacer(minLength: 0)
         }
+        .padding(.top, 28)
+        .padding(.trailing, 24)
     }
 
     private func shortcutLegendRow(_ keys: String, _ desc: String) -> some View {
@@ -79,7 +86,7 @@ public struct TabsSettingsPane: View {
             Text(keys)
                 .font(SafariTypography.settingsFootnote)
                 .foregroundStyle(SafariColors.primaryText.opacity(0.85))
-                .frame(width: 210, alignment: .trailing)
+                .frame(width: Self.labelWidth, alignment: .trailing)
             Text(desc)
                 .font(SafariTypography.settingsFootnote)
                 .foregroundStyle(SafariColors.primaryText.opacity(0.85))
@@ -87,7 +94,7 @@ public struct TabsSettingsPane: View {
     }
 }
 
-// MARK: - Miniature macOS 26 Safari Window Visual Radio Card (78×56pt, r=8pt)
+// MARK: - Miniature macOS 26 Safari Window Visual Radio Card (70×50pt thumbnail + 2pt gap + 2.5pt ring = 79×59pt)
 
 private struct TabLayoutPreviewCard: View {
     let style: TabBarLayoutStyle
@@ -99,7 +106,7 @@ private struct TabLayoutPreviewCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 5) {
+            VStack(spacing: 4) {
                 ZStack(alignment: .bottomTrailing) {
                     // Miniature macOS 26 Tahoe ocean/mountain wallpaper backdrop
                     LinearGradient(
@@ -120,39 +127,39 @@ private struct TabLayoutPreviewCard: View {
                                 miniTrafficLights
                                 Capsule()
                                     .fill(Color(nsColor: .windowBackgroundColor))
-                                    .frame(height: 7)
+                                    .frame(height: 6.5)
                                     .shadow(color: .black.opacity(0.06), radius: 0.5, y: 0.5)
                             }
-                            .padding(.horizontal, 5)
-                            .padding(.top, 4)
-                            .padding(.bottom, 3)
+                            .padding(.horizontal, 4.5)
+                            .padding(.top, 3.5)
+                            .padding(.bottom, 2.5)
 
                             // Separate Tab Bar row below toolbar
                             HStack(spacing: 2) {
                                 Capsule()
                                     .fill(Color(nsColor: .windowBackgroundColor))
-                                    .frame(height: 7)
+                                    .frame(height: 6.5)
                                     .shadow(color: .black.opacity(0.06), radius: 0.5, y: 0.5)
                                 Capsule()
                                     .fill(Color.primary.opacity(0.10))
-                                    .frame(width: 22, height: 7)
+                                    .frame(width: 20, height: 6.5)
                             }
-                            .padding(.horizontal, 5)
-                            .padding(.bottom, 4)
+                            .padding(.horizontal, 4.5)
+                            .padding(.bottom, 3.5)
                         } else {
                             // Compact single-row toolbar: traffic lights + active URL capsule + inactive tab
                             HStack(spacing: 3) {
                                 miniTrafficLights
                                 Capsule()
                                     .fill(Color(nsColor: .windowBackgroundColor))
-                                    .frame(height: 8)
+                                    .frame(height: 7.5)
                                     .shadow(color: .black.opacity(0.06), radius: 0.5, y: 0.5)
                                 Capsule()
                                     .fill(Color.primary.opacity(0.10))
-                                    .frame(width: 14, height: 8)
+                                    .frame(width: 13, height: 7.5)
                             }
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 4.5)
                         }
 
                         // Mini page viewport
@@ -170,13 +177,10 @@ private struct TabLayoutPreviewCard: View {
                             style: .continuous
                         )
                     )
-                    .padding(.top, 11)
-                    .padding(.leading, 8)
+                    .padding(.top, 10)
+                    .padding(.leading, 7)
                 }
-                .frame(
-                    width: SafariMetrics.Settings.tabLayoutCardWidth,
-                    height: SafariMetrics.Settings.tabLayoutCardHeight
-                )
+                .frame(width: 70, height: 50)
                 .clipShape(RoundedRectangle(cornerRadius: SafariMetrics.Settings.tabLayoutCardCornerRadius, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: SafariMetrics.Settings.tabLayoutCardCornerRadius, style: .continuous)
@@ -194,7 +198,7 @@ private struct TabLayoutPreviewCard: View {
                 }
 
                 Text(title)
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.system(size: 12.5, weight: .regular))
                     .foregroundStyle(SafariColors.primaryText)
             }
         }
@@ -203,9 +207,9 @@ private struct TabLayoutPreviewCard: View {
 
     private var miniTrafficLights: some View {
         HStack(spacing: 2) {
-            Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 3.5, height: 3.5)
-            Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 3.5, height: 3.5)
-            Circle().fill(Color(red: 0.15, green: 0.79, blue: 0.25)).frame(width: 3.5, height: 3.5)
+            Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 3.2, height: 3.2)
+            Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 3.2, height: 3.2)
+            Circle().fill(Color(red: 0.15, green: 0.79, blue: 0.25)).frame(width: 3.2, height: 3.2)
         }
     }
 }

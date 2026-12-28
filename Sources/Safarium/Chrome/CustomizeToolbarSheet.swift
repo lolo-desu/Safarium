@@ -11,6 +11,7 @@ public struct CustomizeToolbarSheet: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
     @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -43,15 +44,15 @@ public struct CustomizeToolbarSheet: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Native Safari sheet title (no invented subtitle or layout switcher)
+            // Native Safari sheet title (y = 20pt matching active/10-customize-toolbar-sheet.png)
             Text("将喜爱的项目拖入工具栏…")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
                 .padding(.top, 20)
                 .padding(.horizontal, 26)
 
-            // Palette Rows (matching 10-customize-toolbar-sheet.png)
-            VStack(alignment: .leading, spacing: 22) {
+            // Palette Rows (matching active/10-customize-toolbar-sheet.png 8-col layout)
+            VStack(alignment: .leading, spacing: 24) {
                 HStack(alignment: .top, spacing: 0) {
                     ForEach(primaryPaletteRow) { kind in
                         paletteTile(kind: kind)
@@ -59,22 +60,22 @@ public struct CustomizeToolbarSheet: View {
                     }
                 }
 
-                HStack(alignment: .top, spacing: 16) {
+                HStack(alignment: .top, spacing: 18) {
                     ForEach(secondaryPaletteRow) { kind in
                         paletteTile(kind: kind)
-                            .frame(minWidth: kind == .addressBar ? 220 : 68)
+                            .frame(minWidth: kind == .addressBar ? 240 : 72)
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 8)
             }
-            .padding(.top, 24)
+            .padding(.top, 26)
             .padding(.horizontal, 26)
 
             Spacer(minLength: 16)
 
-            // Default-Set Preview Tray (matching 10-customize-toolbar-sheet.png)
-            VStack(alignment: .leading, spacing: 12) {
+            // Default-Set Preview Tray (y = 286pt title, y = 316..394pt tray matching active/10-customize-toolbar-sheet.png)
+            VStack(alignment: .leading, spacing: 14) {
                 Text("…或者将默认的一组拖入工具栏。")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
@@ -83,23 +84,27 @@ public struct CustomizeToolbarSheet: View {
             }
             .padding(.horizontal, 26)
 
-            Spacer(minLength: 18)
-
-            // Native Footer with hairline divider and right-aligned Done pill
+            // Native Footer (divider at y = 410pt, 72x24pt Done button at y = 428..452pt, 27pt from right edge)
             Divider()
                 .opacity(0.45)
+                .padding(.top, 16)
                 .padding(.horizontal, 26)
 
             HStack {
                 Spacer()
                 doneButton
             }
-            .padding(.horizontal, 26)
-            .padding(.vertical, 14)
+            .padding(.top, 17)
+            .padding(.bottom, 18)
+            .padding(.horizontal, 27)
         }
-        .frame(maxWidth: 1198)
+        .frame(maxWidth: 986)
         .frame(height: SafariMetrics.Overlays.customizeSheetHeight)
-        .safariGlassCard(cornerRadius: SafariMetrics.Overlays.customizeSheetCornerRadius, style: .popover)
+        .safariGlassCard(
+            cornerRadius: SafariMetrics.Overlays.customizeSheetCornerRadius,
+            style: .popover,
+            tint: colorScheme == .light ? Color.white.opacity(0.65) : nil
+        )
         .onExitCommand {
             withAnimation(SafariAnimation.popover) {
                 windowState.isCustomizeToolbarPresented = false
@@ -115,7 +120,7 @@ public struct CustomizeToolbarSheet: View {
                 appState.settingsStore.resetToolbarToDefault()
             }
         } label: {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
                 defaultTrayItem(kind: .sidebar)
                 Divider()
                     .frame(height: 22)
@@ -137,9 +142,10 @@ public struct CustomizeToolbarSheet: View {
                 defaultTrayItem(kind: .newTab)
                 defaultTrayItem(kind: .tabOverview)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
             .frame(maxWidth: .infinity)
+            .frame(height: 78)
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(Color.primary.opacity(0.045))
@@ -272,7 +278,7 @@ public struct CustomizeToolbarSheet: View {
             }
         } label: {
             Text("完成")
-                .frame(minWidth: 52)
+                .frame(minWidth: 50)
         }
         .keyboardShortcut(.defaultAction)
         .buttonStyle(.borderedProminent)

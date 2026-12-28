@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 // MARK: - Display Placement Helper (Supports SAFARIUM_LAUNCH_DISPLAY=secondary)
@@ -173,6 +174,12 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
 
         installAddressBarDismissMonitors()
 
+        // Match native macOS 26 Safari (`active/01`, `02`): a fresh Start Page window defaults to
+        // focused Smart Search pill with Tahoe blue focus ring and blinking caret.
+        if windowState.activeTab?.isStartPage == true, windowState.visibleTabs.count <= 1 {
+            windowState.isAddressBarFocused = true
+        }
+
         DispatchQueue.main.async { [weak window] in
             window?.positionTahoeTrafficLights()
         }
@@ -192,12 +199,24 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
             else {
                 return event
             }
+            // Never dismiss if the click hit the URL text field, its field editor, or the pill click catcher
+            if let contentView = self.browserWindow.contentView,
+               let hitView = contentView.hitTest(event.locationInWindow),
+               hitView is FocusAwareURLTextField || hitView is NSTextView || hitView is AddressPillClickNSView
+            {
+                return event
+            }
+
             let contentHeight = self.browserWindow.contentView?.bounds.height ?? self.browserWindow.frame.height
             let ptInRoot = CGPoint(
                 x: event.locationInWindow.x,
                 y: contentHeight - event.locationInWindow.y
             )
-            let pillHit = self.windowState.addressBarAnchorRect.insetBy(dx: -3, dy: -3)
+            let anchor = self.windowState.addressBarAnchorRect
+            guard anchor.width > 10 && anchor.height > 10 else {
+                return event
+            }
+            let pillHit = anchor.insetBy(dx: -4, dy: -4)
             let dropdownHit = self.suggestionsDropdownFrame.width > 10
                 ? self.suggestionsDropdownFrame.insetBy(dx: -2, dy: -2)
                 : .null
@@ -384,10 +403,25 @@ private struct ForceActiveAppearanceModifier: ViewModifier {
 @MainActor
 public final class SettingsWindowController: NSWindowController {
     private let appState: AppState
+    private var paneCancellable: AnyCancellable?
+
+    /// Exact native macOS 26 Safari Settings pane heights measured from `docs/safari-ref/active/11..16` (all `836 pt` wide).
+    private static func nativeSize(for pane: SettingsPaneKind) -> NSSize {
+        let width = SafariMetrics.Settings.nativeWindowWidth // 836 pt
+        let height: CGFloat = switch pane {
+        case .general: 509
+        case .tabs: 465
+        case .search: 354
+        case .privacy: 340
+        case .extensions: 600
+        case .advanced: 538
+        }
+        return NSSize(width: width, height: height)
+    }
 
     public init(appState: AppState) {
         self.appState = appState
-        let size = NSSize(width: 740, height: 488)
+        let size = Self.nativeSize(for: appState.selectedSettingsPane)
         let frame = SafariumWindowPlacement.centeredFrame(size: size)
 
         let window = SafariSettingsWindow(
@@ -415,8 +449,28 @@ public final class SettingsWindowController: NSWindowController {
 
         super.init(window: window)
 
+        paneCancellable = appState.$selectedSettingsPane
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] pane in
+                self?.resizeForPane(pane, animated: true)
+            }
+
         DispatchQueue.main.async { [weak window] in
             window?.positionSettingsTrafficLights()
+        }
+    }
+
+    private func resizeForPane(_ pane: SettingsPaneKind, animated: Bool) {
+        guard let win = window else { return }
+        let target = Self.nativeSize(for: pane)
+        var newFrame = win.frame
+        let topY = newFrame.maxY
+        newFrame.size = target
+        newFrame.origin.y = topY - target.height
+        if abs(win.frame.width - newFrame.width) > 0.5 || abs(win.frame.height - newFrame.height) > 0.5 {
+            win.setFrame(newFrame, display: true, animate: animated)
+            (win as? SafariSettingsWindow)?.positionSettingsTrafficLights()
         }
     }
 
@@ -429,6 +483,7 @@ public final class SettingsWindowController: NSWindowController {
         if let pane {
             appState.selectedSettingsPane = pane
         }
+        resizeForPane(appState.selectedSettingsPane, animated: false)
         if SafariumWindowPlacement.prefersSecondaryDisplay,
            let win = window,
            let target = SafariumWindowPlacement.targetScreen(),
@@ -544,7 +599,9 @@ public struct SafariRootWindowView: View {
                                 }
 
                             CustomizeToolbarSheet(appState: appState, windowState: windowState)
-                                .padding(.top, SafariMetrics.Toolbar.height)
+                                .padding(.top, showSeparateTabBar
+                                    ? (SafariMetrics.Toolbar.height + SafariMetrics.TabBar.separateTotalHeight)
+                                    : SafariMetrics.Toolbar.height)
                                 .padding(.horizontal, 26)
                         }
                         .transition(.opacity.combined(with: .move(edge: .top)))

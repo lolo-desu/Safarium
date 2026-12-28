@@ -187,12 +187,14 @@ public struct StartPageBackgroundView: View {
     public var body: some View {
         Group {
             if !config.showBackgroundImage || config.backgroundPreset == .minimalSystem {
-                // Exact native macOS 26 Safari Start Page surface (#EAEAEA light / #313031 dark)
-                Color(nsColor: NSColor(name: nil) { appearance in
-                    appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                        ? NSColor(srgbRed: 49.0 / 255.0, green: 48.0 / 255.0, blue: 49.0 / 255.0, alpha: 1.0)
-                        : NSColor(srgbRed: 234.0 / 255.0, green: 234.0 / 255.0, blue: 234.0 / 255.0, alpha: 1.0)
-                })
+                // Genuine native macOS 26 Safari Start Page vibrancy surface:
+                // renders desktop-tinted #DBDEE0 (Active Light) / #3E4143 (Active Dark)
+                // and native neutral #EAEAEA (Inactive Light) / #313031 (Inactive Dark).
+                SafariVisualEffectBackdrop(
+                    material: .underWindowBackground,
+                    blendingMode: .behindWindow,
+                    state: .followsWindowActiveState
+                )
             } else if config.backgroundPreset == .customImage,
                       let nsImage = StartPageImageCache.shared.image(atPath: config.customBackgroundImagePath)
             {

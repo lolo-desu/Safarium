@@ -24,15 +24,14 @@ public struct SafariSeparateTabBarView: View {
             let regularCount = tabs.count - pinnedCount
             let dividerTotal = CGFloat(max(0, tabs.count - 1))
             let minRegularTabWidth: CGFloat = 100
-            let requiredWidth = CGFloat(pinnedCount) * SafariMetrics.TabBar.pinnedTabWidth
-                + CGFloat(regularCount) * minRegularTabWidth
-                + dividerTotal
+            let pinnedTotal = CGFloat(pinnedCount) * SafariMetrics.TabBar.pinnedTabWidth
+            let requiredWidth = pinnedTotal + CGFloat(regularCount) * minRegularTabWidth + dividerTotal
             let needsScroll = availableWidth > 0 && requiredWidth > availableWidth
 
             if needsScroll {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        separateTabRow(tabs: tabs, fixedRegularWidth: minRegularTabWidth)
+                        separateTabRow(tabs: tabs, regularTabWidth: minRegularTabWidth)
                             .frame(height: geo.size.height)
                     }
                     .frame(width: availableWidth, height: geo.size.height)
@@ -50,7 +49,10 @@ public struct SafariSeparateTabBarView: View {
                     }
                 }
             } else {
-                separateTabRow(tabs: tabs, fixedRegularWidth: nil)
+                let equalRegularWidth: CGFloat? = regularCount > 0 && availableWidth > 0
+                    ? max(0, (availableWidth - pinnedTotal - dividerTotal) / CGFloat(regularCount))
+                    : nil
+                separateTabRow(tabs: tabs, regularTabWidth: equalRegularWidth)
                     .frame(width: availableWidth, height: geo.size.height)
             }
         }
@@ -69,7 +71,7 @@ public struct SafariSeparateTabBarView: View {
     }
 
     @ViewBuilder
-    private func separateTabRow(tabs: [TabItem], fixedRegularWidth: CGFloat?) -> some View {
+    private func separateTabRow(tabs: [TabItem], regularTabWidth: CGFloat?) -> some View {
         HStack(spacing: 0) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 let isActive = tab.id == windowState.activeTabId
@@ -89,7 +91,7 @@ public struct SafariSeparateTabBarView: View {
                     isActive: isActive,
                     isCompactTrack: false,
                     canClose: tabs.count > 1 || !tab.isStartPage,
-                    fixedWidth: tab.isPinned ? SafariMetrics.TabBar.pinnedTabWidth : fixedRegularWidth,
+                    fixedWidth: tab.isPinned ? SafariMetrics.TabBar.pinnedTabWidth : regularTabWidth,
                     onHoverChanged: { hovering in
                         if hovering {
                             hoveredTabId = tab.id
@@ -136,9 +138,8 @@ public struct SafariCompactTabStripView: View {
         let tabs = windowState.visibleTabs
         let isFocused = windowState.isAddressBarFocused
         if tabs.count <= 1 {
-            // Native Safari 26 single-tab compact look: 309pt URL pill expanding smoothly on focus, locked at 36pt height
-            let baseWidth: CGFloat = (windowState.activeTab?.isStartPage ?? true) ? 309 : SafariMetrics.Toolbar.addressBarIdealWidth
-            let targetWidth: CGFloat = isFocused ? max(baseWidth, 460) : baseWidth
+            // Native macOS 26 Safari single-tab compact look: 512pt centered floating URL pill, zero outer track
+            let targetWidth: CGFloat = SafariMetrics.Toolbar.addressBarIdealWidth
             SafariAddressBarView(
                 appState: appState,
                 windowState: windowState,
@@ -146,7 +147,6 @@ public struct SafariCompactTabStripView: View {
             )
             .frame(minWidth: 160, idealWidth: targetWidth, maxWidth: targetWidth)
             .frame(height: SafariMetrics.Toolbar.addressBarHeight)
-            .animation(focusAnimation, value: isFocused)
         } else {
             GeometryReader { geo in
                 let innerWidth = max(0, geo.size.width - 4)
@@ -155,10 +155,12 @@ public struct SafariCompactTabStripView: View {
                 let pinnedCount = tabs.filter(\.isPinned).count
                 let inactiveRegularCount = max(0, tabs.count - pinnedCount - (activeIsPinned ? 0 : 1))
                 let dividerTotal = CGFloat(max(0, tabs.count - 1))
+                let pinnedTotal = CGFloat(pinnedCount) * SafariMetrics.TabBar.pinnedTabWidth
+                let usableWidth = max(0, innerWidth - pinnedTotal - dividerTotal)
                 let minRegularTabWidth: CGFloat = 84
-                let minActiveAddressWidth: CGFloat = min(200, max(140, innerWidth * 0.40))
-                let requiredWidth = CGFloat(pinnedCount) * SafariMetrics.TabBar.pinnedTabWidth
-                    + minActiveAddressWidth
+                let minActiveScrollThreshold: CGFloat = min(240, max(160, usableWidth * 0.31))
+                let requiredWidth = pinnedTotal
+                    + minActiveScrollThreshold
                     + CGFloat(inactiveRegularCount) * minRegularTabWidth
                     + dividerTotal
                 let needsScroll = innerWidth > 0 && requiredWidth > innerWidth
@@ -166,18 +168,14 @@ public struct SafariCompactTabStripView: View {
                 if needsScroll {
                     let scrolledAddressWidth: CGFloat = isFocused
                         ? min(440, max(260, innerWidth * 0.56))
-                        : min(260, max(160, innerWidth * 0.44))
+                        : min(278, max(180, innerWidth * 0.34))
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
                             compactTabRow(
                                 tabs: tabs,
-                                innerWidth: innerWidth,
                                 innerHeight: innerHeight,
-                                pinnedCount: pinnedCount,
-                                inactiveRegularCount: inactiveRegularCount,
-                                dividerTotal: dividerTotal,
-                                fixedRegularWidth: minRegularTabWidth,
-                                fixedAddressWidth: scrolledAddressWidth
+                                inactiveRegularWidth: minRegularTabWidth,
+                                activeAddressWidth: scrolledAddressWidth
                             )
                             .padding(.horizontal, 2)
                             .frame(height: geo.size.height)
@@ -203,15 +201,34 @@ public struct SafariCompactTabStripView: View {
                         }
                     }
                 } else {
+                    // Exact native macOS 26 Safari Compact width distribution (measured from active/04 & 3-tab 04):
+                    // - Unfocused: equal split when equalShare >= ~278.5pt (2-tab 50/50, 3-tab 33/33/33);
+                    //   for 4+ tabs, active URL pill holds ~278.5pt (31% of track) and inactive tabs split remainder equally (206.5pt x 3)!
+                    // - Focused: active URL pill smoothly expands horizontally while inactive tabs gently compress.
+                    let activeWidth: CGFloat = {
+                        guard inactiveRegularCount > 0 else { return usableWidth }
+                        if isFocused {
+                            let expandedTarget = min(520, max(340, usableWidth * 0.54))
+                            let maxSafeExpanded = max(220, usableWidth - CGFloat(inactiveRegularCount) * 72)
+                            return min(expandedTarget, maxSafeExpanded)
+                        } else {
+                            let equalShare = usableWidth / CGFloat(inactiveRegularCount + 1)
+                            let minActivePreferred = min(
+                                SafariMetrics.TabBar.compactActiveUnfocusedMinWidth,
+                                max(180, usableWidth * 0.31)
+                            )
+                            return max(equalShare, minActivePreferred)
+                        }
+                    }()
+                    let inactiveWidth: CGFloat = inactiveRegularCount > 0
+                        ? max(0, (usableWidth - activeWidth) / CGFloat(inactiveRegularCount))
+                        : 0
+
                     compactTabRow(
                         tabs: tabs,
-                        innerWidth: innerWidth,
                         innerHeight: innerHeight,
-                        pinnedCount: pinnedCount,
-                        inactiveRegularCount: inactiveRegularCount,
-                        dividerTotal: dividerTotal,
-                        fixedRegularWidth: nil,
-                        fixedAddressWidth: nil
+                        inactiveRegularWidth: inactiveWidth,
+                        activeAddressWidth: activeWidth
                     )
                     .frame(width: innerWidth, height: innerHeight)
                     .frame(width: geo.size.width, height: geo.size.height)
@@ -226,34 +243,21 @@ public struct SafariCompactTabStripView: View {
                 interactive: false
             )
             .animation(focusAnimation, value: isFocused)
+            .onChange(of: windowState.activeTabId) { _, _ in
+                hoveredTabId = nil
+            }
         }
     }
 
     @ViewBuilder
     private func compactTabRow(
         tabs: [TabItem],
-        innerWidth: CGFloat,
         innerHeight: CGFloat,
-        pinnedCount: Int,
-        inactiveRegularCount: Int,
-        dividerTotal: CGFloat,
-        fixedRegularWidth: CGFloat?,
-        fixedAddressWidth: CGFloat?
+        inactiveRegularWidth: CGFloat,
+        activeAddressWidth: CGFloat
     ) -> some View {
         let activeIsPinned = windowState.activeTab?.isPinned == true
         let lastPinnedIndex = tabs.lastIndex(where: { $0.isPinned })
-        let isFocused = windowState.isAddressBarFocused
-
-        // Smooth horizontal expansion when active Compact tab enters edit mode
-        let expandedTarget = min(520, max(340, innerWidth * 0.54))
-        let maxSafeExpanded = max(
-            220,
-            innerWidth
-                - CGFloat(pinnedCount) * SafariMetrics.TabBar.pinnedTabWidth
-                - CGFloat(inactiveRegularCount) * 72
-                - dividerTotal
-        )
-        let focusedMinWidth = min(expandedTarget, maxSafeExpanded)
 
         HStack(spacing: 0) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
@@ -270,6 +274,7 @@ public struct SafariCompactTabStripView: View {
                 }
 
                 if isActive && !tab.isPinned {
+                    // Do NOT wrap active SafariAddressBarView in `.onDrag` so single-click focus & URL text drag-selection are never intercepted
                     SafariAddressBarView(
                         appState: appState,
                         windowState: windowState,
@@ -278,20 +283,10 @@ public struct SafariCompactTabStripView: View {
                             appState.closeTab(tab.id, in: windowState)
                         }
                     )
-                    .frame(
-                        minWidth: fixedAddressWidth ?? (isFocused ? focusedMinWidth : 160),
-                        idealWidth: fixedAddressWidth ?? (isFocused ? expandedTarget : 300),
-                        maxWidth: fixedAddressWidth ?? (isFocused ? max(expandedTarget, 540) : 480)
-                    )
-                    .frame(height: innerHeight)
-                    .layoutPriority(isFocused ? 2 : 1)
+                    .frame(width: max(140, activeAddressWidth), height: innerHeight)
                     .id(tab.id)
                     .contextMenu {
                         tabContextMenu(for: tab)
-                    }
-                    .onDrag {
-                        draggedTabId = tab.id
-                        return NSItemProvider(object: tab.id.uuidString as NSString)
                     }
                     .onDrop(of: [UTType.text], delegate: TabReorderDropDelegate(
                         targetTabId: tab.id,
@@ -307,7 +302,7 @@ public struct SafariCompactTabStripView: View {
                         isActive: isActive,
                         isCompactTrack: true,
                         canClose: true,
-                        fixedWidth: tab.isPinned ? SafariMetrics.TabBar.pinnedTabWidth : fixedRegularWidth,
+                        fixedWidth: tab.isPinned ? SafariMetrics.TabBar.pinnedTabWidth : inactiveRegularWidth,
                         onHoverChanged: { hovering in
                             if hovering {
                                 hoveredTabId = tab.id
@@ -337,13 +332,7 @@ public struct SafariCompactTabStripView: View {
                         windowState: windowState,
                         isCompactMode: true
                     )
-                    .frame(
-                        minWidth: fixedAddressWidth ?? (isFocused ? focusedMinWidth : 160),
-                        idealWidth: fixedAddressWidth ?? (isFocused ? expandedTarget : 280),
-                        maxWidth: fixedAddressWidth ?? (isFocused ? max(expandedTarget, 520) : 440)
-                    )
-                    .frame(height: innerHeight)
-                    .layoutPriority(isFocused ? 2 : 1)
+                    .frame(width: max(140, activeAddressWidth), height: innerHeight)
                     .padding(.horizontal, 1)
                 }
             }
@@ -434,7 +423,18 @@ private struct SafariTabCellView: View {
             withAnimation(SafariAnimation.hover) {
                 isHovering = hovering
             }
+            if !hovering {
+                isHoveringClose = false
+            }
             onHoverChanged(hovering)
+        }
+        .onChange(of: windowState.activeTabId) { _, _ in
+            isHovering = false
+            isHoveringClose = false
+        }
+        .onDisappear {
+            isHovering = false
+            isHoveringClose = false
         }
         .contextMenu {
             TabContextMenuItems(appState: appState, windowState: windowState, tab: tab)

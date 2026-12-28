@@ -192,7 +192,7 @@ public struct SafariFindBarView: View {
             .frame(height: SafariMetrics.Overlays.findBarHeight - 0.5)
 
             Rectangle()
-                .fill(SafariColors.divider.opacity(0.35))
+                .fill(SafariColors.divider.opacity(0.18))
                 .frame(height: 0.5)
         }
         .frame(height: SafariMetrics.Overlays.findBarHeight)

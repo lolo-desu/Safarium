@@ -184,6 +184,14 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
 
         pruneExpiredHistory()
 
+        // Optional 1:1 Safari library sync on launch (Favorites + Bookmarks + Reading List)
+        let importFlag = ProcessInfo.processInfo.environment["SAFARIUM_IMPORT_SAFARI_ON_LAUNCH"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if importFlag == "1" || importFlag == "true" || importFlag == "yes" {
+            _ = syncFromSafariLibrary(replaceExisting: true)
+        }
+
         self.settingsStore.objectWillChange
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
@@ -761,12 +769,56 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
     }
 
     @discardableResult
-    public func importSafariBookmarks() -> BookmarkImportResult {
-        let result = BookmarkImporter.importFromSafari()
-        if case let .success(_, folder) = result {
-            bookmarks.append(folder)
+    public func syncFromSafariLibrary(
+        at url: URL = BookmarkImporter.defaultSafariBookmarksURL,
+        replaceExisting: Bool = false
+    ) -> SafariLibraryImportResult {
+        let result = BookmarkImporter.importFullSafariLibrary(at: url)
+        guard case let .success(payload) = result else {
+            return result
+        }
+
+        if replaceExisting {
+            bookmarks = payload.bookmarks
+            readingList = payload.readingList
+            tabGroups = []
+        } else {
+            // Merge Safari Favorites into "个人收藏" without duplicates
+            if !payload.favorites.isEmpty {
+                if let favIdx = bookmarks.firstIndex(where: { $0.isFolder && $0.title == "个人收藏" }) {
+                    let existingURLs = Set(bookmarks[favIdx].children.map(\.urlString))
+                    let newFavs = payload.favorites.filter { !existingURLs.contains($0.urlString) }
+                    bookmarks[favIdx].children.append(contentsOf: newFavs)
+                } else {
+                    bookmarks.insert(BookmarkItem.folder(title: "个人收藏", children: payload.favorites), at: 0)
+                }
+            }
+            // Append non-Favorites folders under "从 Safari 导入"
+            let extraNodes = payload.bookmarks.filter { !($0.isFolder && $0.title == "个人收藏") }
+            if !extraNodes.isEmpty {
+                bookmarks.append(BookmarkItem.folder(title: "从 Safari 导入", children: extraNodes))
+            }
+            // Merge Reading List without duplicates
+            if !payload.readingList.isEmpty {
+                let existingRL = Set(readingList.map(\.urlString))
+                let newRL = payload.readingList.filter { !existingRL.contains($0.urlString) }
+                readingList.insert(contentsOf: newRL, at: 0)
+            }
         }
         return result
+    }
+
+    @discardableResult
+    public func importSafariBookmarks() -> BookmarkImportResult {
+        switch syncFromSafariLibrary(replaceExisting: false) {
+        case let .success(payload):
+            let folder = BookmarkItem.folder(title: "从 Safari 导入", children: payload.bookmarks)
+            return .success(importedCount: payload.totalImportedCount, folder: folder)
+        case let .empty(msg):
+            return .empty(message: msg)
+        case let .failure(msg):
+            return .failure(message: msg)
+        }
     }
 
     @discardableResult

@@ -108,6 +108,8 @@ public enum SafariMetrics {
         /// Compact Tab Bar shares the 52 pt toolbar (track height = 36 pt).
         public static let compactTrackHeight: CGFloat = 36
         public static let compactTrackCornerRadius: CGFloat = 18
+        /// Measured from `active/04-webpage-compact-tabs.png` (904pt track: 3×207pt inactive + 280pt active).
+        public static let compactActiveUnfocusedMinWidth: CGFloat = 280
 
         public static let tabGap: CGFloat = 1
         public static let tabMinWidth: CGFloat = 84
@@ -125,6 +127,9 @@ public enum SafariMetrics {
         public static let maxWidth: CGFloat = 340
         /// macOS 26 Tahoe sidebar floats inside the window with 7 pt inset on left/top/bottom.
         public static let outerInset: CGFloat = 7
+        /// Full horizontal occupation of floating sidebar (`7pt left + 242pt card + 7pt gap = 256pt`).
+        /// Start Page centers inside the remaining `(windowWidth - 256pt)` space (`cx = 753.0pt` @ 1250w).
+        public static let totalLeadingOccupation: CGFloat = 256
         public static let cornerRadius: CGFloat = 18
         public static let headerHeight: CGFloat = 52
         public static let rowHeight: CGFloat = 32
@@ -213,9 +218,15 @@ public enum SafariMetrics {
 
     // MARK: Settings Window
     public enum Settings {
-        public static let windowWidth: CGFloat = 720
+        public static let windowWidth: CGFloat = 836
         public static let nativeWindowWidth: CGFloat = 836
-        public static let minHeight: CGFloat = 440
+        public static let generalHeight: CGFloat = 509
+        public static let tabsHeight: CGFloat = 465
+        public static let searchHeight: CGFloat = 354
+        public static let privacyHeight: CGFloat = 340
+        public static let extensionsHeight: CGFloat = 600
+        public static let advancedHeight: CGFloat = 538
+        public static let minHeight: CGFloat = 340
         public static let titlebarHeight: CGFloat = 32
         public static let toolbarHeight: CGFloat = 58
         public static let tabButtonWidth: CGFloat = 66

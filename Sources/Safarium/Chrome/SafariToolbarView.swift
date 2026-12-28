@@ -58,10 +58,11 @@ public struct SafariToolbarView: View {
         (activeTab?.canGoForward ?? false) || (activeTab?.isStartPage == true && activeTab?.engineHandle != nil)
     }
 
-    /// Native macOS 26 Safari Compact mode renders a single `36×36pt` circular Back `<` capsule
-    /// when there is no forward history (`docs/safari-ref/active/04-webpage-compact-tabs.png`).
+    /// Native macOS 26 Safari Compact multi-tab mode renders a single `36×36pt` circular Back `<` capsule
+    /// when there is no forward history (`docs/safari-ref/active/04-webpage-compact-tabs.png`),
+    /// whereas single-tab Start Page (`active/01`, `02`) & Separate mode (`active/05`) show paired `[< | >]`.
     private var usesCompactSingleBackButton: Bool {
-        settings.tabBarLayout == .compact && !canGoForward
+        settings.tabBarLayout == .compact && windowState.visibleTabs.count > 1 && !canGoForward
     }
 
     private var isSingleStartPage: Bool {
@@ -101,10 +102,6 @@ public struct SafariToolbarView: View {
         for entry in settings.toolbarConfig.items {
             // When floating sidebar is open, sidebar & tabGroups live inside the sidebar's top header
             if windowState.isSidebarVisible && (entry.kind == .sidebar || entry.kind == .tabGroups) {
-                continue
-            }
-            // Match native macOS 26 Safari: hide unused Back/Forward pill on clean single-tab Start Page
-            if entry.kind == .backForward && isSingleStartPage {
                 continue
             }
             // Match native macOS 26 Safari: hide Extensions capsule when no extensions are installed
@@ -169,11 +166,8 @@ public struct SafariToolbarView: View {
     }
 
     private var idealAddressBarWidth: CGFloat {
-        if isSingleStartPage {
-            // Smoothly expands 309pt resting -> 480pt when focused, matching native Safari 26!
-            return windowState.isAddressBarFocused ? 480 : 309
-        }
-        return SafariMetrics.Toolbar.addressBarIdealWidth
+        // Exact native macOS 26 Safari active Start Page (`active/01`, `02`) & Separate (`active/05`) pill width = 512 pt
+        SafariMetrics.Toolbar.addressBarIdealWidth
     }
 
     public var body: some View {
@@ -219,14 +213,13 @@ public struct SafariToolbarView: View {
                 case .tabGroups: return sum + 22
                 case .extensions: return sum + 28
                 case .downloads: return sum + 36
-                case .share: return sum + 39
+                case .share: return sum + 34
                 case .newTab: return sum + 38
                 case .tabOverview: return sum + 35
                 default: return sum + SafariMetrics.Toolbar.compactActionItemWidth
                 }
             }
-            let hPad: CGFloat = entries.count > 1 ? 5 : 8
-            return itemsW + hPad
+            return itemsW + 8
         }
     }
 
@@ -476,8 +469,8 @@ public struct SafariToolbarView: View {
             && entries.contains(where: { $0.kind == .sidebar })
             && entries.contains(where: { $0.kind == .tabGroups })
         // Left [Sidebar|v] (`68pt`, x=92..160): leading=6, sidebar=36 (cx=24.0), tabGroups=22 (cx=53.0), trailing=4 -> pitch=29.0pt (4x verified 0.0-0.5pt)
-        // Right [Share|+|Overview] (`117pt`, x=1125..1242): leading=1, share=39, newTab=38, overview=35, trailing=4 -> 0.0pt locked across all 3 icons
-        let leadingPad: CGFloat = isSidebarGroup ? 6 : (entries.count > 1 ? 1 : 4)
+        // Right [Share|+|Overview] (`115pt`, x=1127..1242): leading=4, share=34 (+0.5x/-1.5y optical), newTab=38, overview=35, trailing=4 -> 0.0pt locked at 4x!
+        let leadingPad: CGFloat = isSidebarGroup ? 6 : 4
         let trailingPad: CGFloat = isSidebarGroup ? 4 : 4
 
         return HStack(spacing: 0) {
@@ -559,9 +552,10 @@ public struct SafariToolbarView: View {
             let canShare = !(activeTab?.isStartPage ?? true)
             ToolbarIconButton(
                 systemImage: SafariSymbols.share,
-                width: 39,
+                width: 34,
                 iconSize: 16.5,
                 iconWeight: .medium,
+                iconOffset: CGSize(width: 0.5, height: -1.5),
                 isEnabled: canShare,
                 help: "共享当前页面"
             ) {
@@ -686,6 +680,7 @@ private struct ToolbarIconButton: View {
     var width: CGFloat = SafariMetrics.Toolbar.compactActionItemWidth
     var iconSize: CGFloat = SafariMetrics.ToolbarIcons.actionSize
     var iconWeight: Font.Weight = .medium
+    var iconOffset: CGSize = .zero
     var isActive: Bool = false
     var isEnabled: Bool = true
     let help: String
@@ -708,6 +703,7 @@ private struct ToolbarIconButton: View {
                         ? (isActiveWindow ? Color.accentColor : SafariColors.toolbarIcon(isActiveWindow: false, isEnabled: true, colorScheme: colorScheme))
                         : SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: isEnabled, colorScheme: colorScheme)
                 )
+                .offset(iconOffset)
                 .frame(width: width, height: 28)
                 .background {
                     if (isHovering && isEnabled) || isActive {

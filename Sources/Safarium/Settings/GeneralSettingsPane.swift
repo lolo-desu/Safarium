@@ -1,14 +1,17 @@
 import AppKit
 import SwiftUI
 
-// MARK: - GeneralSettingsPane (通用 — Aligned with 11-settings-general.png)
+// MARK: - GeneralSettingsPane (通用 — Exact X/Y Parity with docs/safari-ref/active/11-settings-general.png)
 
 public struct GeneralSettingsPane: View {
     @ObservedObject var appState: AppState
     @ObservedObject var settingsStore: SettingsStore
 
     private static let chooseOtherFolderTag = "__SAFARIUM_CHOOSE_OTHER_FOLDER__"
-    private static let controlWidth: CGFloat = 218
+    // Measured directly from active/11-settings-general.png (836x509pt):
+    // label right edge x=367, gap=10 -> control x=377, width=202 (x=377..579)
+    private static let labelWidth: CGFloat = 367
+    private static let controlWidth: CGFloat = 202
 
     public init(appState: AppState, settingsStore: SettingsStore) {
         self.appState = appState
@@ -56,86 +59,85 @@ public struct GeneralSettingsPane: View {
     }
 
     public var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                // Window / Tab / Homepage Group
-                VStack(alignment: .leading, spacing: 10) {
-                    SafariSettingsRow("新建窗口时打开", alignment: .center) {
-                        NativeSafariPopUpButton(
-                            entries: NewWindowOpenBehavior.allCases.map { .item(id: $0, title: $0.displayName) },
-                            selectedID: settingsStore.settings.newWindowOpensWith
-                        ) { selected in
-                            settingsStore.settings.newWindowOpensWith = selected
-                        }
-                        .frame(width: Self.controlWidth, height: 24)
-                    }
-
-                    SafariSettingsRow("新建标签页时打开", alignment: .center) {
-                        NativeSafariPopUpButton(
-                            entries: NewWindowOpenBehavior.allCases.map { .item(id: $0, title: $0.displayName) },
-                            selectedID: settingsStore.settings.newTabOpensWith
-                        ) { selected in
-                            settingsStore.settings.newTabOpensWith = selected
-                        }
-                        .frame(width: Self.controlWidth, height: 24)
-                    }
-
-                    SafariSettingsRow("主页", alignment: .top) {
-                        TextField("", text: $settingsStore.settings.homepageURL)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: Self.controlWidth)
-
-                        Button("设定为当前页面") {
-                            appState.setCurrentPageAsHomepage()
-                        }
-                        .disabled(!canUseCurrentPageAsHomepage)
-                    }
-                }
-
-                // History Group
-                SafariSettingsRow("移除历史记录项", alignment: .center) {
+        VStack(alignment: .leading, spacing: 23) {
+            // Window / Tab / Homepage Group (row pitch 33pt = 24pt control + 9pt gap)
+            VStack(alignment: .leading, spacing: 9) {
+                SafariSettingsRow("新建窗口时打开", labelWidth: Self.labelWidth, alignment: .center) {
                     NativeSafariPopUpButton(
-                        entries: HistoryClearInterval.allCases.map { .item(id: $0, title: $0.displayName) },
-                        selectedID: settingsStore.settings.historyClearInterval
+                        entries: NewWindowOpenBehavior.allCases.map { .item(id: $0, title: $0.displayName) },
+                        selectedID: settingsStore.settings.newWindowOpensWith
                     ) { selected in
-                        settingsStore.settings.historyClearInterval = selected
+                        settingsStore.settings.newWindowOpensWith = selected
                     }
                     .frame(width: Self.controlWidth, height: 24)
                 }
 
-                // Downloads Group
-                VStack(alignment: .leading, spacing: 10) {
-                    SafariSettingsRow("文件下载位置", alignment: .center) {
-                        NativeSafariPopUpButton(
-                            entries: downloadsEntries,
-                            selectedID: currentDownloadsPath
-                        ) { selected in
-                            if selected == Self.chooseOtherFolderTag {
-                                chooseDownloadsDirectory()
-                            } else {
-                                settingsStore.settings.downloadsFolderPath = selected
-                            }
-                        }
-                        .frame(width: Self.controlWidth, height: 24)
-                        .help(currentDownloadsPath)
+                SafariSettingsRow("新建标签页时打开", labelWidth: Self.labelWidth, alignment: .center) {
+                    NativeSafariPopUpButton(
+                        entries: NewWindowOpenBehavior.allCases.map { .item(id: $0, title: $0.displayName) },
+                        selectedID: settingsStore.settings.newTabOpensWith
+                    ) { selected in
+                        settingsStore.settings.newTabOpensWith = selected
                     }
+                    .frame(width: Self.controlWidth, height: 24)
+                }
 
-                    SafariSettingsRow("", alignment: .top) {
-                        Toggle("下载后打开“安全”文件", isOn: $settingsStore.settings.openSafeFilesAfterDownloading)
-                            .toggleStyle(.checkbox)
+                SafariSettingsRow("主页", labelWidth: Self.labelWidth, alignment: .top) {
+                    TextField("", text: $settingsStore.settings.homepageURL)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: Self.controlWidth)
 
-                        Text("“安全”文件包括影片、图片、声音、文本文稿和归档。")
-                            .font(SafariTypography.settingsFootnote)
-                            .foregroundStyle(SafariColors.secondaryText)
-                            .padding(.leading, 20)
-                            .frame(maxWidth: 240, alignment: .leading)
+                    Button("设定为当前页面") {
+                        appState.setCurrentPageAsHomepage()
                     }
+                    .disabled(!canUseCurrentPageAsHomepage)
                 }
             }
-            .padding(.top, 22)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 28)
+
+            // History Group
+            SafariSettingsRow("移除历史记录项", labelWidth: Self.labelWidth, alignment: .center) {
+                NativeSafariPopUpButton(
+                    entries: HistoryClearInterval.allCases.map { .item(id: $0, title: $0.displayName) },
+                    selectedID: settingsStore.settings.historyClearInterval
+                ) { selected in
+                    settingsStore.settings.historyClearInterval = selected
+                }
+                .frame(width: Self.controlWidth, height: 24)
+            }
+
+            // Downloads Group
+            VStack(alignment: .leading, spacing: 14) {
+                SafariSettingsRow("文件下载位置", labelWidth: Self.labelWidth, alignment: .center) {
+                    NativeSafariPopUpButton(
+                        entries: downloadsEntries,
+                        selectedID: currentDownloadsPath
+                    ) { selected in
+                        if selected == Self.chooseOtherFolderTag {
+                            chooseDownloadsDirectory()
+                        } else {
+                            settingsStore.settings.downloadsFolderPath = selected
+                        }
+                    }
+                    .frame(width: Self.controlWidth, height: 24)
+                    .help(currentDownloadsPath)
+                }
+
+                SafariSettingsRow("", labelWidth: Self.labelWidth, alignment: .top) {
+                    Toggle("下载后打开“安全”文件", isOn: $settingsStore.settings.openSafeFilesAfterDownloading)
+                        .toggleStyle(.checkbox)
+
+                    Text("“安全”文件包括影片、图片、声音、文本文稿和归档。")
+                        .font(SafariTypography.settingsFootnote)
+                        .foregroundStyle(SafariColors.secondaryText)
+                        .padding(.leading, 20)
+                        .frame(maxWidth: 230, alignment: .leading)
+                }
+            }
+
+            Spacer(minLength: 0)
         }
+        .padding(.top, 21)
+        .padding(.trailing, 24)
     }
 
     private func chooseDownloadsDirectory() {

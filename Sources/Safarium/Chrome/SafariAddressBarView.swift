@@ -3,6 +3,56 @@ import SwiftUI
 
 // MARK: - Native NSTextField Wrapper for Safari Smart Search Field
 
+/// Non-draggable AppKit view that prevents `SafariWindowDragBackground` or `.onDrag` from stealing
+/// clicks inside the address/search capsule, and triggers immediate focus on `mouseDown`.
+final class AddressPillClickNSView: NSView {
+    var onMouseDownFocus: (() -> Void)?
+    var interceptsClicks: Bool = true
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard interceptsClicks else { return nil }
+        return super.hitTest(point)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if interceptsClicks, let onMouseDownFocus {
+            onMouseDownFocus()
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+}
+
+private struct AddressPillClickCatcher: NSViewRepresentable {
+    var interceptsClicks: Bool
+    var onFocus: () -> Void
+
+    func makeNSView(context: Context) -> AddressPillClickNSView {
+        let view = AddressPillClickNSView()
+        view.interceptsClicks = interceptsClicks
+        view.onMouseDownFocus = onFocus
+        return view
+    }
+
+    func updateNSView(_ nsView: AddressPillClickNSView, context: Context) {
+        nsView.interceptsClicks = interceptsClicks
+        nsView.onMouseDownFocus = onFocus
+    }
+}
+
+/// Pure drag-blocking shield behind the entire address pill so clicking any edge or padding
+/// of the pill never initiates a window drag via `SafariWindowDragBackground`.
+private struct AddressPillDragShield: NSViewRepresentable {
+    final class ShieldView: NSView {
+        override var mouseDownCanMoveWindow: Bool { false }
+    }
+
+    func makeNSView(context: Context) -> ShieldView { ShieldView() }
+    func updateNSView(_ nsView: ShieldView, context: Context) {}
+}
+
 /// NSTextField subclass that immediately claims first responder (and selects existing URL text)
 /// the instant SwiftUI attaches it to its NSWindow, so `Cmd+L` or a single click on the unfocused
 /// URL pill never drops the first keystroke, paste (`Cmd+V`), `Return`, or `Esc`.
@@ -260,6 +310,9 @@ public struct SafariAddressBarView: View {
                         }
                 }
             }
+            .onChange(of: windowState.activeTabId) { _, _ in
+                isHovering = false
+            }
             .onChange(of: windowState.isAddressBarFocused) { _, focused in
                 userNavigatedSuggestions = false
                 if focused {
@@ -295,6 +348,9 @@ public struct SafariAddressBarView: View {
         }
         .padding(.horizontal, windowState.isAddressBarFocused ? 10 : (isCompactMode ? 8 : 6))
         .frame(height: pillHeight)
+        .background {
+            AddressPillDragShield()
+        }
         .modifier(AddressPillGlassModifier(
             isCompactMode: isCompactMode,
             isStartPage: isStartPage,
@@ -323,10 +379,14 @@ public struct SafariAddressBarView: View {
             }
         }
         .onTapGesture {
-            if !windowState.isAddressBarFocused {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
-                    windowState.isAddressBarFocused = true
-                }
+            activateAddressBarFocus()
+        }
+    }
+
+    private func activateAddressBarFocus() {
+        if !windowState.isAddressBarFocused {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+                windowState.isAddressBarFocused = true
             }
         }
     }
@@ -462,7 +522,15 @@ public struct SafariAddressBarView: View {
 
                 Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .overlay {
+                // Native AppKit mouseDown catcher ensures clicking ANY pixel in the unfocused pill
+                // immediately expands & focuses on shot #1 without being swallowed by window drag or .onDrag!
+                AddressPillClickCatcher(interceptsClicks: !windowState.isAddressBarFocused) {
+                    activateAddressBarFocus()
+                }
+            }
             .transition(.opacity)
         }
     }

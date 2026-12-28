@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - SettingsWindowView (Authentic macOS 26 Tahoe Safari Preferences)
+// MARK: - SettingsWindowView (Authentic macOS 26 Tahoe Safari Preferences — Exact 836pt Geometry)
 
 public struct SettingsWindowView: View {
     @ObservedObject var appState: AppState
@@ -18,6 +18,24 @@ public struct SettingsWindowView: View {
         SafariColors.primaryText.opacity(controlActiveState == .inactive ? 0.28 : 0.64)
     }
 
+    private var targetWindowSize: NSSize {
+        Self.nativeWindowSize(for: appState.selectedSettingsPane)
+    }
+
+    /// Exact native macOS 26.7.5 Safari Settings dimensions measured from `docs/safari-ref/active/11..16`.
+    public static func nativeWindowSize(for pane: SettingsPaneKind) -> NSSize {
+        let width: CGFloat = SafariMetrics.Settings.windowWidth // 836 pt
+        let height: CGFloat = switch pane {
+        case .general: SafariMetrics.Settings.generalHeight
+        case .tabs: SafariMetrics.Settings.tabsHeight
+        case .search: SafariMetrics.Settings.searchHeight
+        case .privacy: SafariMetrics.Settings.privacyHeight
+        case .extensions: SafariMetrics.Settings.extensionsHeight
+        case .advanced: SafariMetrics.Settings.advancedHeight
+        }
+        return NSSize(width: width, height: height)
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             // Top 28pt centered titlebar strip (active rgb(108,108,108) / inactive rgb(197,197,197) matching active/11..16)
@@ -27,11 +45,12 @@ public struct SettingsWindowView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
 
-            // Centered native macOS 26 Liquid Glass SF Symbol tab strip (divider at y=88pt matching native 87-89pt)
+            // Centered native macOS 26 Liquid Glass SF Symbol tab strip:
+            // 28 - 1 + 55 + 5 = 87.0pt -> hairline Divider lands at exact native y = 87.0pt across all 6 panes
             settingsToolbarStrip
                 .padding(.horizontal, 16)
-                .padding(.top, -2)
-                .padding(.bottom, 7)
+                .padding(.top, -1)
+                .padding(.bottom, 5)
 
             Divider()
 
@@ -55,18 +74,20 @@ public struct SettingsWindowView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                // Genuine AppKit macOS 26 circular "?" help button in bottom-right
+                // Genuine AppKit macOS 26 circular "?" help button at exact native bottom-right inset (x=792..816)
                 NativeSafariHelpButton {
                     isHelpAlertPresented = true
                 }
                 .frame(width: 24, height: 24)
-                .padding(.trailing, 16)
-                .padding(.bottom, 14)
+                .padding(.trailing, 20)
+                .padding(.bottom, 16)
                 .help("Safarium 设置帮助")
             }
         }
-        .frame(minWidth: SafariMetrics.Settings.windowWidth, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+        .frame(width: SafariMetrics.Settings.nativeWindowWidth)
+        .frame(maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
+        .background(SettingsWindowFrameSynchronizer(targetSize: targetWindowSize))
         .ignoresSafeArea(.all)
         .alert("Safarium \(appState.selectedSettingsPane.displayName)设置", isPresented: $isHelpAlertPresented) {
             Button("好", role: .cancel) {}
@@ -108,6 +129,52 @@ public struct SettingsWindowView: View {
             return "管理已解压的 Chrome 扩展（Manifest V3 / V2），随时启用、停用或重新加载。"
         case .advanced:
             return "配置智能搜索栏完整网址显示、User-Agent、网页渲染及开发者菜单功能。"
+        }
+    }
+}
+
+// MARK: - Native Top-Pinned Per-Pane NSWindow Resizer (836pt x Exact Pane Height)
+
+private struct SettingsWindowFrameSynchronizer: NSViewRepresentable {
+    let targetSize: NSSize
+
+    func makeNSView(context: Context) -> FrameSyncView {
+        let view = FrameSyncView()
+        view.targetSize = targetSize
+        return view
+    }
+
+    func updateNSView(_ nsView: FrameSyncView, context: Context) {
+        nsView.targetSize = targetSize
+        nsView.syncWindowFrameIfNeeded(animated: true)
+    }
+
+    final class FrameSyncView: NSView {
+        var targetSize: NSSize = NSSize(width: 836, height: 509)
+        private var hasAppliedInitialFrame = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            syncWindowFrameIfNeeded(animated: false)
+            hasAppliedInitialFrame = true
+        }
+
+        func syncWindowFrameIfNeeded(animated: Bool) {
+            guard let win = window else { return }
+            let current = win.frame
+            if abs(current.width - targetSize.width) < 0.5 && abs(current.height - targetSize.height) < 0.5 {
+                return
+            }
+            // Pin top edge (maxY) just like native macOS Safari Preferences when switching panes
+            let newOriginY = current.maxY - targetSize.height
+            let newFrame = NSRect(
+                x: current.origin.x,
+                y: newOriginY,
+                width: targetSize.width,
+                height: targetSize.height
+            )
+            win.setFrame(newFrame, display: true, animate: animated && hasAppliedInitialFrame)
         }
     }
 }
@@ -308,29 +375,35 @@ private struct NativeSafariHelpButton: NSViewRepresentable {
     }
 }
 
-// MARK: - Shared Safari Settings Form Row Layout
+// MARK: - Shared Safari Settings Form Row Layout (Per-Pane Exact Native Column Width)
 
 struct SafariSettingsRow<Content: View>: View {
     let label: String
+    let labelWidth: CGFloat
+    let columnGap: CGFloat
     let alignment: VerticalAlignment
     @ViewBuilder let content: () -> Content
 
     init(
         _ label: String,
+        labelWidth: CGFloat = 356,
+        columnGap: CGFloat = 10,
         alignment: VerticalAlignment = .firstTextBaseline,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.label = label
+        self.labelWidth = labelWidth
+        self.columnGap = columnGap
         self.alignment = alignment
         self.content = content
     }
 
     var body: some View {
-        HStack(alignment: alignment, spacing: 10) {
+        HStack(alignment: alignment, spacing: columnGap) {
             Text(label.isEmpty ? "" : "\(label)：")
                 .font(SafariTypography.settingsLabel)
                 .foregroundStyle(SafariColors.primaryText)
-                .frame(width: 210, alignment: .trailing)
+                .frame(width: labelWidth, alignment: .trailing)
 
             VStack(alignment: .leading, spacing: 8) {
                 content()

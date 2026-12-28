@@ -76,14 +76,14 @@ public struct SafariSidebarView: View {
         }
     }
 
-    // MARK: - Top Header (Traffic Light Clearance + New Group + Hide Sidebar, 4x-locked at cy=25.5pt, cx=196.5/227.0pt)
+    // MARK: - Top Header (Traffic Light Clearance + New Group + Hide Sidebar, 0.0pt locked at cy=25.5pt, cx=191.5/227.0pt)
 
     private var sidebarHeader: some View {
         let headerIconColor = Color.primary.opacity(
             isActiveWindow ? (colorScheme == .dark ? 0.88 : 0.82) : 0.42
         )
 
-        return HStack(spacing: 0) {
+        return HStack(spacing: 5) {
             Spacer(minLength: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Sidebar.outerInset)
 
             Button {
@@ -114,7 +114,7 @@ public struct SafariSidebarView: View {
         }
         .padding(.trailing, 6.75)
         .frame(height: 37)
-        .padding(.bottom, 8)
+        .padding(.bottom, 7.5)
     }
 
     // MARK: - Subview Back Header (Native "< 返回" drill-down header for Bookmarks / Reading List / History)
@@ -174,74 +174,76 @@ public struct SafariSidebarView: View {
                     )
                 }
 
-                // Tab Groups section (header y=128..148, cy=138pt, x=26.5pt)
-                Text("标签页组")
-                    .font(SafariTypography.sidebarSectionHeader)
-                    .foregroundStyle(sectionHeaderColor)
-                    .frame(height: SafariMetrics.Sidebar.sectionHeaderHeight, alignment: .leading)
-                    .padding(.leading, 8.5)
-                    .padding(.top, 12)
-                    .padding(.bottom, 1)
+                // Tab Groups section — only shown once the user creates a tab group (matches native Safari 26)
+                if !appState.tabGroups.isEmpty {
+                    Text("标签页组")
+                        .font(SafariTypography.sidebarSectionHeader)
+                        .foregroundStyle(sectionHeaderColor)
+                        .frame(height: SafariMetrics.Sidebar.sectionHeaderHeight, alignment: .leading)
+                        .padding(.leading, 8.5)
+                        .padding(.top, 12.5)
+                        .padding(.bottom, 1)
 
-                ForEach(appState.tabGroups) { group in
-                    let groupTabs = windowState.tabs.filter { $0.groupId == group.id }
-                    let isExpanded = expandedGroupIds.contains(group.id)
+                    ForEach(appState.tabGroups) { group in
+                        let groupTabs = windowState.tabs.filter { $0.groupId == group.id }
+                        let isExpanded = expandedGroupIds.contains(group.id)
 
-                    SidebarGroupHeaderRow(
-                        icon: group.iconName,
-                        title: group.name,
-                        count: groupTabs.count,
-                        isSelected: windowState.selectedTabGroupId == group.id,
-                        isExpanded: isExpanded,
-                        onSelect: {
-                            appState.selectTabGroup(group.id, in: windowState)
-                            expandedGroupIds.insert(group.id)
-                        },
-                        onToggleExpand: {
-                            withAnimation(SafariAnimation.tabSwitch) {
-                                if isExpanded {
-                                    expandedGroupIds.remove(group.id)
-                                } else {
-                                    expandedGroupIds.insert(group.id)
+                        SidebarGroupHeaderRow(
+                            icon: group.iconName,
+                            title: group.name,
+                            count: groupTabs.count,
+                            isSelected: windowState.selectedTabGroupId == group.id,
+                            isExpanded: isExpanded,
+                            onSelect: {
+                                appState.selectTabGroup(group.id, in: windowState)
+                                expandedGroupIds.insert(group.id)
+                            },
+                            onToggleExpand: {
+                                withAnimation(SafariAnimation.tabSwitch) {
+                                    if isExpanded {
+                                        expandedGroupIds.remove(group.id)
+                                    } else {
+                                        expandedGroupIds.insert(group.id)
+                                    }
                                 }
                             }
+                        )
+                        .contextMenu {
+                            Button("切换到此组") {
+                                appState.selectTabGroup(group.id, in: windowState)
+                            }
+                            Button("在此组中新建标签页") {
+                                _ = appState.createTab(in: windowState, groupId: group.id, select: true)
+                                expandedGroupIds.insert(group.id)
+                            }
+                            Divider()
+                            Button("重命名…") { renamingGroup = group }
+                            Button("删除标签页组", role: .destructive) {
+                                appState.deleteTabGroup(id: group.id)
+                            }
                         }
-                    )
-                    .contextMenu {
-                        Button("切换到此组") {
-                            appState.selectTabGroup(group.id, in: windowState)
-                        }
-                        Button("在此组中新建标签页") {
-                            _ = appState.createTab(in: windowState, groupId: group.id, select: true)
-                            expandedGroupIds.insert(group.id)
-                        }
-                        Divider()
-                        Button("重命名…") { renamingGroup = group }
-                        Button("删除标签页组", role: .destructive) {
-                            appState.deleteTabGroup(id: group.id)
-                        }
-                    }
 
-                    if isExpanded {
-                        ForEach(groupTabs) { tab in
-                            SidebarTabChildRow(
-                                tab: tab,
-                                favicon: appState.favicon(for: tab.urlString),
-                                isActive: windowState.activeTabId == tab.id,
-                                onSelect: { appState.selectTab(tab.id, in: windowState) },
-                                onClose: { appState.closeTab(tab.id, in: windowState) }
-                            )
+                        if isExpanded {
+                            ForEach(groupTabs) { tab in
+                                SidebarTabChildRow(
+                                    tab: tab,
+                                    favicon: appState.favicon(for: tab.urlString),
+                                    isActive: windowState.activeTabId == tab.id,
+                                    onSelect: { appState.selectTab(tab.id, in: windowState) },
+                                    onClose: { appState.closeTab(tab.id, in: windowState) }
+                                )
+                            }
                         }
                     }
                 }
 
-                // "已保存" section (header y=224..244, cy=234pt, rows y=244/276/308)
+                // "已保存" section (matches `active/06-sidebar-clean.png`: header cy=137.75, rows cy=164/196/228)
                 Text("已保存")
                     .font(SafariTypography.sidebarSectionHeader)
                     .foregroundStyle(sectionHeaderColor)
                     .frame(height: SafariMetrics.Sidebar.sectionHeaderHeight, alignment: .leading)
                     .padding(.leading, 8.5)
-                    .padding(.top, 12)
+                    .padding(.top, 12.5)
                     .padding(.bottom, 1)
 
                 SidebarSelectableRow(
@@ -345,7 +347,10 @@ struct SidebarSelectableRow: View {
             HStack(spacing: 10) {
                 Image(systemName: icon)
                     .symbolRenderingMode(hierarchicalIcon ? .hierarchical : .monochrome)
-                    .font(.system(size: SafariMetrics.ToolbarIcons.sidebarRowSize, weight: .regular))
+                    .font(.system(
+                        size: icon == SafariSymbols.readingList ? 14.0 : SafariMetrics.ToolbarIcons.sidebarRowSize,
+                        weight: .regular
+                    ))
                     .foregroundStyle(iconColor)
                     .frame(width: 18, alignment: .center)
 
