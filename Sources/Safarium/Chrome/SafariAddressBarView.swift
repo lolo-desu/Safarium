@@ -3,6 +3,42 @@ import SwiftUI
 
 // MARK: - Native NSTextField Wrapper for Safari Smart Search Field
 
+/// NSTextField subclass that immediately claims first responder (and selects existing URL text)
+/// the instant SwiftUI attaches it to its NSWindow, so `Cmd+L` or a single click on the unfocused
+/// URL pill never drops the first keystroke, paste (`Cmd+V`), `Return`, or `Esc`.
+final class FocusAwareURLTextField: NSTextField {
+    var shouldFocusOnAttach: Bool = false
+
+    func claimFirstResponderAndSelectAll() {
+        guard let win = window else {
+            shouldFocusOnAttach = true
+            return
+        }
+        shouldFocusOnAttach = false
+        if win.firstResponder !== currentEditor() {
+            win.makeFirstResponder(self)
+        }
+        if !stringValue.isEmpty {
+            currentEditor()?.selectAll(nil)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, shouldFocusOnAttach else { return }
+        claimFirstResponderAndSelectAll()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let win = self.window else { return }
+            if win.firstResponder !== self.currentEditor() {
+                win.makeFirstResponder(self)
+                if !self.stringValue.isEmpty {
+                    self.currentEditor()?.selectAll(nil)
+                }
+            }
+        }
+    }
+}
+
 /// Native NSTextField wrapper for Safari's Smart Search / URL Field:
 /// automatically selects all text when focused via Cmd+L or click, syncs AXValue edits on Return,
 /// and handles Return, Escape, Up/Down suggestion navigation cleanly.
@@ -20,8 +56,8 @@ struct SafariURLTextField: NSViewRepresentable {
         Coordinator(self)
     }
 
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+    func makeNSView(context: Context) -> FocusAwareURLTextField {
+        let field = FocusAwareURLTextField()
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
@@ -35,10 +71,11 @@ struct SafariURLTextField: NSViewRepresentable {
         field.placeholderString = placeholder
         field.delegate = context.coordinator
         field.stringValue = text
+        field.shouldFocusOnAttach = isFocused
         return field
     }
 
-    func updateNSView(_ nsView: NSTextField, context: Context) {
+    func updateNSView(_ nsView: FocusAwareURLTextField, context: Context) {
         context.coordinator.parent = self
         if nsView.stringValue != text {
             nsView.stringValue = text
@@ -46,18 +83,21 @@ struct SafariURLTextField: NSViewRepresentable {
         nsView.placeholderString = placeholder
 
         if isFocused {
-            let isAlreadyFirstResponder = nsView.window?.firstResponder == nsView.currentEditor()
-            if !isAlreadyFirstResponder, let window = nsView.window {
-                DispatchQueue.main.async {
-                    guard self.isFocused, window.firstResponder != nsView.currentEditor() else { return }
-                    window.makeFirstResponder(nsView)
-                    if !nsView.stringValue.isEmpty {
-                        nsView.currentEditor()?.selectAll(nil)
+            if let window = nsView.window {
+                nsView.shouldFocusOnAttach = false
+                if window.firstResponder !== nsView.currentEditor() {
+                    nsView.claimFirstResponderAndSelectAll()
+                    DispatchQueue.main.async {
+                        guard self.isFocused, window.firstResponder !== nsView.currentEditor() else { return }
+                        nsView.claimFirstResponderAndSelectAll()
                     }
                 }
+            } else {
+                nsView.shouldFocusOnAttach = true
             }
-        } else if nsView.window?.firstResponder == nsView.currentEditor() {
-            DispatchQueue.main.async {
+        } else {
+            nsView.shouldFocusOnAttach = false
+            if nsView.window?.firstResponder === nsView.currentEditor() {
                 nsView.abortEditing()
                 nsView.window?.makeFirstResponder(nil)
             }
