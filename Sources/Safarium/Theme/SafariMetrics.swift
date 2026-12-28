@@ -435,6 +435,7 @@ public enum SafariGlassSurfaceStyle: Sendable {
 }
 
 public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
     let style: SafariGlassSurfaceStyle
     let shape: S
     let tint: Color?
@@ -477,15 +478,31 @@ public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
 
     @available(macOS 26.0, *)
     private var resolvedGlass: Glass {
+        let isDark = (colorScheme == .dark)
         var base: Glass = switch style {
         case .clear:
             .clear
         case .regular, .capsuleTrack, .activeCapsule, .sidebar, .popover:
             .regular
         }
+
         if let tint {
             base = base.tint(tint)
+        } else {
+            switch style {
+            case .activeCapsule:
+                base = base.tint(Color.white.opacity(isDark ? 0.14 : 0.55))
+            case .capsuleTrack:
+                base = base.tint(Color.black.opacity(isDark ? 0.22 : 0.065))
+            case .sidebar:
+                if isDark {
+                    base = base.tint(Color.white.opacity(0.05))
+                }
+            case .regular, .clear, .popover:
+                break
+            }
         }
+
         if interactive {
             base = base.interactive(true)
         }

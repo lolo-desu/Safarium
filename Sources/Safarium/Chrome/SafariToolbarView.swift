@@ -86,6 +86,10 @@ public struct SafariToolbarView: View {
             if entry.kind == .backForward && isSingleStartPage {
                 continue
             }
+            // Match native macOS 26 Safari: hide Extensions capsule when no extensions are installed
+            if entry.kind == .extensions && settings.extensions.isEmpty && !windowState.isCustomizeToolbarPresented {
+                continue
+            }
 
             switch entry.kind {
             case .flexibleSpace:
@@ -185,14 +189,14 @@ public struct SafariToolbarView: View {
                 case .sidebar: return sum + 36
                 case .tabGroups: return sum + 18
                 case .extensions: return sum + 28
-                case .downloads: return sum + 41
-                case .share: return sum + 40
-                case .newTab: return sum + 42
-                case .tabOverview: return sum + 39
+                case .downloads: return sum + 33
+                case .share: return sum + 36
+                case .newTab: return sum + 38
+                case .tabOverview: return sum + 35
                 default: return sum + SafariMetrics.Toolbar.compactActionItemWidth
                 }
             }
-            let hPad: CGFloat = entries.count > 1 ? 2 : 8
+            let hPad: CGFloat = entries.count > 1 ? 7 : 8
             return itemsW + hPad
         }
     }
@@ -419,8 +423,10 @@ public struct SafariToolbarView: View {
         let isSidebarGroup = entries.count == 2
             && entries.contains(where: { $0.kind == .sidebar })
             && entries.contains(where: { $0.kind == .tabGroups })
-        let leadingPad: CGFloat = isSidebarGroup ? 9 : (entries.count > 1 ? 2 : 4)
-        let trailingPad: CGFloat = isSidebarGroup ? 12 : (entries.count > 1 ? 0 : 4)
+        // Right action capsule: leading=3, trailing=4 + widths 33/36/38/35 = 149pt (x=1093..1242 @1250w)
+        // Locks icon centers to exact native Safari 26 distances from right edge: 137.5 / 103.0 / 66.0 / 29.5pt (0.0pt delta)
+        let leadingPad: CGFloat = isSidebarGroup ? 9 : (entries.count > 1 ? 3 : 4)
+        let trailingPad: CGFloat = isSidebarGroup ? 12 : (entries.count > 1 ? 4 : 4)
 
         return HStack(spacing: 0) {
             ForEach(entries) { entry in
@@ -484,7 +490,7 @@ public struct SafariToolbarView: View {
                         .font(.system(size: 16.5, weight: .light))
                         .foregroundStyle(appState.activeDownloadsProgress != nil ? Color.accentColor : Color.primary.opacity(0.62))
                 }
-                .frame(width: 41, height: SafariMetrics.Toolbar.capsuleHeight)
+                .frame(width: 33, height: SafariMetrics.Toolbar.capsuleHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -496,7 +502,7 @@ public struct SafariToolbarView: View {
         case .share:
             ToolbarIconButton(
                 systemImage: SafariSymbols.share,
-                width: 40,
+                width: 36,
                 iconSize: 16.5,
                 iconWeight: .light,
                 help: "共享当前页面"
@@ -507,7 +513,7 @@ public struct SafariToolbarView: View {
         case .newTab:
             ToolbarIconButton(
                 systemImage: SafariSymbols.newTab,
-                width: 42,
+                width: 38,
                 iconSize: 17.0,
                 iconWeight: .light,
                 help: "新建标签页 (⌘T)"
@@ -520,7 +526,7 @@ public struct SafariToolbarView: View {
         case .tabOverview:
             ToolbarIconButton(
                 systemImage: SafariSymbols.tabOverview,
-                width: 39,
+                width: 35,
                 iconSize: 16.5,
                 iconWeight: .light,
                 isActive: windowState.isTabOverviewVisible,

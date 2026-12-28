@@ -29,11 +29,13 @@ public struct SafariFindBarView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
+        let buttonShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+
+        return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Spacer(minLength: 8)
 
-                // Match mode dropdown pill (exact 74x22pt #E8E8EA capsule; .menuStyle(.button)+.plain preserves custom layout & trailing chevron)
+                // Match mode dropdown (exact 74x22pt r=6pt #E8E8EA button matching 08-find-in-page.png)
                 Menu {
                     Toggle("区分大小写", isOn: $windowState.findMatchCase)
                         .onChange(of: windowState.findMatchCase) { _, _ in
@@ -49,7 +51,7 @@ public struct SafariFindBarView: View {
                         .padding(.trailing, 24)
                         .frame(minWidth: 74, alignment: .leading)
                         .frame(height: 22)
-                        .contentShape(Capsule())
+                        .contentShape(buttonShape)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
@@ -64,12 +66,12 @@ public struct SafariFindBarView: View {
                         .padding(.trailing, 9)
                         .allowsHitTesting(false)
                 }
-                .background(Capsule().fill(pillFill))
-                .clipShape(Capsule())
+                .background(buttonShape.fill(pillFill))
+                .clipShape(buttonShape)
 
-                Spacer().frame(width: 16)
+                Spacer().frame(width: 26.5)
 
-                // Search pill field (exact 480x22pt pill matching 08-find-in-page.png)
+                // Search pill field (exact 502x22pt Capsule matching 08-find-in-page.png)
                 HStack(spacing: 6) {
                     Image(systemName: SafariSymbols.search)
                         .font(.system(size: 11))
@@ -108,9 +110,9 @@ public struct SafariFindBarView: View {
                 }
                 .padding(.horizontal, 9)
                 .frame(
-                    minWidth: 260,
-                    idealWidth: 480,
-                    maxWidth: 480
+                    minWidth: 240,
+                    idealWidth: 502,
+                    maxWidth: 502
                 )
                 .frame(height: 22)
                 .background {
@@ -125,23 +127,23 @@ public struct SafariFindBarView: View {
                         }
                 }
 
-                Spacer().frame(width: 10)
+                Spacer().frame(width: 7)
 
-                // Segmented Prev / Next (exact 46x22pt capsule matching 08-find-in-page.png)
+                // Segmented Prev / Next (exact 39x24pt r=6pt matching 08-find-in-page.png)
                 HStack(spacing: 0) {
                     Button {
                         appState.performFind(query: windowState.findQuery, forward: false, findNext: true, in: windowState)
                     } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 10.5, weight: .medium))
-                            .frame(width: 22.5, height: 22)
+                            .frame(width: 19, height: 24)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(windowState.findQuery.isEmpty)
 
                     Divider()
-                        .frame(height: 11)
+                        .frame(height: 12)
                         .opacity(0.55)
 
                     Button {
@@ -149,33 +151,36 @@ public struct SafariFindBarView: View {
                     } label: {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10.5, weight: .medium))
-                            .frame(width: 22.5, height: 22)
+                            .frame(width: 19, height: 24)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(windowState.findQuery.isEmpty)
                 }
-                .frame(width: 46, height: 22)
-                .background(Capsule().fill(pillFill))
+                .frame(width: 39, height: 24)
+                .background(buttonShape.fill(pillFill))
+                .clipShape(buttonShape)
 
                 Spacer().frame(width: 8)
 
-                // Done button (exact 48x22pt capsule matching 08-find-in-page.png)
+                // Done button (exact 46x24pt r=6pt matching 08-find-in-page.png)
                 Button {
                     appState.closeFindBar(in: windowState)
                 } label: {
                     Text("完成")
                         .font(.system(size: 12, weight: .regular))
-                        .padding(.horizontal, 12)
-                        .frame(minWidth: 48)
-                        .frame(height: 22)
-                        .contentShape(Capsule())
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 46)
+                        .frame(height: 24)
+                        .contentShape(buttonShape)
                 }
                 .buttonStyle(.plain)
-                .background(Capsule().fill(pillFill))
+                .background(buttonShape.fill(pillFill))
+                .clipShape(buttonShape)
 
                 Spacer(minLength: 8)
             }
+            .padding(.top, 7)
             .frame(height: SafariMetrics.Overlays.findBarHeight - 0.5)
 
             Rectangle()

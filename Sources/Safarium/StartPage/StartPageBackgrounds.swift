@@ -47,6 +47,105 @@ enum StartPageColorHelper {
         ("靛青", "#2932E1"),
         ("宝石红", "#FF2D55")
     ]
+
+    struct FaviconAppearance: Sendable {
+        let needsDarkBacking: Bool
+        let isFullBleed: Bool
+    }
+
+    @MainActor
+    private static var faviconAppearanceCache: [ObjectIdentifier: FaviconAppearance] = [:]
+
+    /// Inspects a loaded website favicon once (16×16 bitmap sample) to guarantee
+    /// crisp contrast in both Light & Dark modes:
+    /// - Dark or colorful logos (e.g. Light-mode black GitHub Octocat) -> `#FFFFFF` squircle card (native Safari `01` style)
+    /// - Bright white monochrome logos on transparent backing (e.g. Dark-mode white GitHub Octocat) -> `#24292F` dark card
+    @MainActor
+    static func faviconAppearance(for image: NSImage) -> FaviconAppearance {
+        let key = ObjectIdentifier(image)
+        if let cached = faviconAppearanceCache[key] {
+            return cached
+        }
+        if faviconAppearanceCache.count > 256 {
+            faviconAppearanceCache.removeAll(keepingCapacity: true)
+        }
+
+        let size = 16
+        let bytesPerRow = size * 4
+        var pixels = [UInt8](repeating: 0, count: size * bytesPerRow)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+
+        var result = FaviconAppearance(needsDarkBacking: false, isFullBleed: false)
+
+        if let ctx = CGContext(
+            data: &pixels,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) {
+            let rect = CGRect(x: 0, y: 0, width: size, height: size)
+            if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                ctx.interpolationQuality = .low
+                ctx.draw(cgImage, in: rect)
+            } else {
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+                image.draw(in: rect)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+
+            var weightedLum = 0.0
+            var totalAlpha = 0.0
+            var borderOpaqueCount = 0
+            var borderTotalCount = 0
+
+            for y in 0..<size {
+                for x in 0..<size {
+                    let i = (y * size + x) * 4
+                    let r = Double(pixels[i]) / 255.0
+                    let g = Double(pixels[i + 1]) / 255.0
+                    let b = Double(pixels[i + 2]) / 255.0
+                    let a = Double(pixels[i + 3]) / 255.0
+
+                    let isBorder = (x == 0 || y == 0 || x == size - 1 || y == size - 1)
+                    if isBorder {
+                        borderTotalCount += 1
+                        if a >= 0.85 { borderOpaqueCount += 1 }
+                    }
+
+                    if a > 0.12 {
+                        let ur = min(1.0, r / a)
+                        let ug = min(1.0, g / a)
+                        let ub = min(1.0, b / a)
+                        let lum = 0.299 * ur + 0.587 * ug + 0.114 * ub
+                        weightedLum += lum * a
+                        totalAlpha += a
+                    }
+                }
+            }
+
+            let isFullBleed = borderTotalCount > 0 && Double(borderOpaqueCount) / Double(borderTotalCount) >= 0.90
+            let avgLum = totalAlpha > 0.001 ? (weightedLum / totalAlpha) : 0.0
+            // Only use a dark backing for light/white monochrome logos on a transparent background
+            let needsDarkBacking = !isFullBleed && avgLum >= 0.76
+            result = FaviconAppearance(needsDarkBacking: needsDarkBacking, isFullBleed: isFullBleed)
+        }
+
+        faviconAppearanceCache[key] = result
+        return result
+    }
+
+    @MainActor
+    static func faviconBackingColor(for image: NSImage) -> Color {
+        let appearance = faviconAppearance(for: image)
+        return appearance.needsDarkBacking
+            ? Color(red: 36.0 / 255.0, green: 41.0 / 255.0, blue: 47.0 / 255.0)
+            : Color.white
+    }
 }
 
 // MARK: - Custom Image Cache

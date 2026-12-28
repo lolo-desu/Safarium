@@ -8,6 +8,7 @@ public struct GeneralSettingsPane: View {
     @ObservedObject var settingsStore: SettingsStore
 
     private static let chooseOtherFolderTag = "__SAFARIUM_CHOOSE_OTHER_FOLDER__"
+    private static let controlWidth: CGFloat = 218
 
     public init(appState: AppState, settingsStore: SettingsStore) {
         self.appState = appState
@@ -35,17 +36,23 @@ public struct GeneralSettingsPane: View {
         return url.lastPathComponent.isEmpty ? currentDownloadsPath : url.lastPathComponent
     }
 
-    private var downloadsPickerBinding: Binding<String> {
-        Binding<String>(
-            get: { currentDownloadsPath },
-            set: { newValue in
-                if newValue == Self.chooseOtherFolderTag {
-                    chooseDownloadsDirectory()
-                } else {
-                    settingsStore.settings.downloadsFolderPath = newValue
-                }
-            }
-        )
+    private func folderIcon(for path: String) -> NSImage {
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        let copy = (icon.copy() as? NSImage) ?? icon
+        copy.size = NSSize(width: 16, height: 16)
+        return copy
+    }
+
+    private var downloadsEntries: [SafariPopUpEntry<String>] {
+        var entries: [SafariPopUpEntry<String>] = []
+        if currentDownloadsPath != defaultDownloadsPath {
+            entries.append(.item(id: currentDownloadsPath, title: displayDownloadFolderName, icon: folderIcon(for: currentDownloadsPath)))
+            entries.append(.separator)
+        }
+        entries.append(.item(id: defaultDownloadsPath, title: "下载", icon: folderIcon(for: defaultDownloadsPath)))
+        entries.append(.separator)
+        entries.append(.item(id: Self.chooseOtherFolderTag, title: "其他…", icon: nil))
+        return entries
     }
 
     public var body: some View {
@@ -53,30 +60,30 @@ public struct GeneralSettingsPane: View {
             VStack(alignment: .leading, spacing: 18) {
                 // Window / Tab / Homepage Group
                 VStack(alignment: .leading, spacing: 10) {
-                    SafariSettingsRow("新建窗口时打开") {
-                        Picker("", selection: $settingsStore.settings.newWindowOpensWith) {
-                            ForEach(NewWindowOpenBehavior.allCases) { option in
-                                Text(option.displayName).tag(option)
-                            }
+                    SafariSettingsRow("新建窗口时打开", alignment: .center) {
+                        NativeSafariPopUpButton(
+                            entries: NewWindowOpenBehavior.allCases.map { .item(id: $0, title: $0.displayName) },
+                            selectedID: settingsStore.settings.newWindowOpensWith
+                        ) { selected in
+                            settingsStore.settings.newWindowOpensWith = selected
                         }
-                        .labelsHidden()
-                        .frame(width: 210, alignment: .leading)
+                        .frame(width: Self.controlWidth, height: 24)
                     }
 
-                    SafariSettingsRow("新建标签页时打开") {
-                        Picker("", selection: $settingsStore.settings.newTabOpensWith) {
-                            ForEach(NewWindowOpenBehavior.allCases) { option in
-                                Text(option.displayName).tag(option)
-                            }
+                    SafariSettingsRow("新建标签页时打开", alignment: .center) {
+                        NativeSafariPopUpButton(
+                            entries: NewWindowOpenBehavior.allCases.map { .item(id: $0, title: $0.displayName) },
+                            selectedID: settingsStore.settings.newTabOpensWith
+                        ) { selected in
+                            settingsStore.settings.newTabOpensWith = selected
                         }
-                        .labelsHidden()
-                        .frame(width: 210, alignment: .leading)
+                        .frame(width: Self.controlWidth, height: 24)
                     }
 
                     SafariSettingsRow("主页", alignment: .top) {
                         TextField("", text: $settingsStore.settings.homepageURL)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 210)
+                            .frame(width: Self.controlWidth)
 
                         Button("设定为当前页面") {
                             appState.setCurrentPageAsHomepage()
@@ -86,33 +93,30 @@ public struct GeneralSettingsPane: View {
                 }
 
                 // History Group
-                SafariSettingsRow("移除历史记录项") {
-                    Picker("", selection: $settingsStore.settings.historyClearInterval) {
-                        ForEach(HistoryClearInterval.allCases) { interval in
-                            Text(interval.displayName).tag(interval)
-                        }
+                SafariSettingsRow("移除历史记录项", alignment: .center) {
+                    NativeSafariPopUpButton(
+                        entries: HistoryClearInterval.allCases.map { .item(id: $0, title: $0.displayName) },
+                        selectedID: settingsStore.settings.historyClearInterval
+                    ) { selected in
+                        settingsStore.settings.historyClearInterval = selected
                     }
-                    .labelsHidden()
-                    .frame(width: 210, alignment: .leading)
+                    .frame(width: Self.controlWidth, height: 24)
                 }
 
                 // Downloads Group
                 VStack(alignment: .leading, spacing: 10) {
-                    SafariSettingsRow("文件下载位置") {
-                        Picker("", selection: downloadsPickerBinding) {
-                            if currentDownloadsPath != defaultDownloadsPath {
-                                Label(displayDownloadFolderName, systemImage: "folder.fill")
-                                    .tag(currentDownloadsPath)
-                                Divider()
+                    SafariSettingsRow("文件下载位置", alignment: .center) {
+                        NativeSafariPopUpButton(
+                            entries: downloadsEntries,
+                            selectedID: currentDownloadsPath
+                        ) { selected in
+                            if selected == Self.chooseOtherFolderTag {
+                                chooseDownloadsDirectory()
+                            } else {
+                                settingsStore.settings.downloadsFolderPath = selected
                             }
-                            Label("下载", systemImage: "folder.fill")
-                                .tag(defaultDownloadsPath)
-                            Divider()
-                            Text("其他…")
-                                .tag(Self.chooseOtherFolderTag)
                         }
-                        .labelsHidden()
-                        .frame(width: 210, alignment: .leading)
+                        .frame(width: Self.controlWidth, height: 24)
                         .help(currentDownloadsPath)
                     }
 

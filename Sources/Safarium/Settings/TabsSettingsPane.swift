@@ -95,6 +95,8 @@ private struct TabLayoutPreviewCard: View {
     let isSelected: Bool
     let action: () -> Void
 
+    @Environment(\.controlActiveState) private var controlActiveState
+
     var body: some View {
         Button(action: action) {
             VStack(spacing: 5) {
@@ -184,7 +186,10 @@ private struct TabLayoutPreviewCard: View {
                 .overlay {
                     if isSelected {
                         RoundedRectangle(cornerRadius: SafariMetrics.Settings.tabLayoutCardCornerRadius + 4.5, style: .continuous)
-                            .strokeBorder(Color.accentColor, lineWidth: 2.5)
+                            .strokeBorder(
+                                controlActiveState == .inactive ? SafariColors.primaryText.opacity(0.28) : Color.accentColor,
+                                lineWidth: 2.5
+                            )
                     }
                 }
 

@@ -430,7 +430,7 @@ public struct StartPageView: View {
     private func privacyMetricSubCard(caption: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(caption)
-                .font(.system(size: 11.5, weight: .regular))
+                .font(SafariTypography.privacyMetricCaption)
                 .foregroundStyle(SafariColors.secondaryText)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -592,20 +592,43 @@ private struct FavoriteTileView: View {
         VStack(spacing: 8) {
             Button(action: onOpen) {
                 ZStack {
-                    RoundedRectangle(
-                        cornerRadius: SafariMetrics.StartPage.favoriteIconCornerRadius,
-                        style: .continuous
-                    )
-                    .fill(tileBaseColor)
-
                     if let favicon {
-                        Image(nsImage: favicon)
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 44, height: 44)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        let appearance = StartPageColorHelper.faviconAppearance(for: favicon)
+                        RoundedRectangle(
+                            cornerRadius: SafariMetrics.StartPage.favoriteIconCornerRadius,
+                            style: .continuous
+                        )
+                        .fill(StartPageColorHelper.faviconBackingColor(for: favicon))
+
+                        if appearance.isFullBleed {
+                            Image(nsImage: favicon)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fill)
+                                .frame(
+                                    width: SafariMetrics.StartPage.favoriteIconSize,
+                                    height: SafariMetrics.StartPage.favoriteIconSize
+                                )
+                                .clipShape(
+                                    RoundedRectangle(
+                                        cornerRadius: SafariMetrics.StartPage.favoriteIconCornerRadius,
+                                        style: .continuous
+                                    )
+                                )
+                        } else {
+                            Image(nsImage: favicon)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 44, height: 44)
+                        }
                     } else {
+                        RoundedRectangle(
+                            cornerRadius: SafariMetrics.StartPage.favoriteIconCornerRadius,
+                            style: .continuous
+                        )
+                        .fill(tileBaseColor)
+
                         Text(bookmark.monogram)
                             .font(.system(size: 34, weight: .regular))
                             .foregroundStyle(.white)
@@ -834,24 +857,24 @@ struct SiteIconBadge: View {
         return "S"
     }
 
-    private var adaptiveFaviconBacking: Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(srgbRed: 44.0 / 255.0, green: 44.0 / 255.0, blue: 46.0 / 255.0, alpha: 1.0)
-                : NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.94)
-        })
-    }
-
     var body: some View {
         ZStack {
             if let favicon {
+                let appearance = StartPageColorHelper.faviconAppearance(for: favicon)
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(adaptiveFaviconBacking)
-                Image(nsImage: favicon)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .padding(size * 0.14)
+                    .fill(StartPageColorHelper.faviconBackingColor(for: favicon))
+                if appearance.isFullBleed {
+                    Image(nsImage: favicon)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    Image(nsImage: favicon)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .padding(size * 0.14)
+                }
             } else {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(StartPageColorHelper.deterministicColor(for: domain))

@@ -544,6 +544,35 @@ class DeleteCookiesDoneCallback : public CefDeleteCookiesCallback {
   IMPLEMENT_REFCOUNTING(DeleteCookiesDoneCallback);
 };
 
+class SafariumDevToolsClient : public CefClient, public CefLifeSpanHandler {
+ public:
+  explicit SafariumDevToolsClient(NSRect targetAppKitRect)
+      : target_rect_(targetAppKitRect) {}
+
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+
+  void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
+      CEF_REQUIRE_UI_THREAD();
+      NSRect rect = target_rect_;
+      dispatch_async(dispatch_get_main_queue(), ^{
+          if (!browser || !browser->GetHost()) return;
+          NSView *view = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
+          NSWindow *win = view.window;
+          if (win && rect.size.width > 0 && rect.size.height > 0) {
+              [win setFrame:rect display:YES];
+              const char *launchDisplay = getenv("SAFARIUM_LAUNCH_DISPLAY");
+              if (launchDisplay && strcmp(launchDisplay, "secondary") == 0) {
+                  [win orderFront:nil];
+              }
+          }
+      });
+  }
+
+ private:
+  NSRect target_rect_;
+  IMPLEMENT_REFCOUNTING(SafariumDevToolsClient);
+};
+
 }  // namespace
 
 // MARK: - SafariumCefApp
@@ -768,6 +797,24 @@ class SafariumCefClient : public CefClient,
 
   bool DoClose(CefRefPtr<CefBrowser> browser) override {
       CEF_REQUIRE_UI_THREAD();
+      CEFBridgeEngine *eng = engine_;
+      NSView *cefView = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
+      if (cefView && cefView.superview) {
+          // Detach cefView from SafariBrowserWindow BEFORE returning false so CEF
+          // NEVER sends performClose: to SafariBrowserWindow (preserving all other tabs).
+          [cefView removeFromSuperview];
+      }
+      if (eng) {
+          auto rec = [eng tabRecordForBrowserId:browser->GetIdentifier()];
+          if (rec) {
+              if (rec->hostView) {
+                  rec->hostView.cefChildView = nil;
+                  if (rec->hostView.superview) {
+                      [rec->hostView removeFromSuperview];
+                  }
+              }
+          }
+      }
       return false;
   }
 
@@ -1263,8 +1310,8 @@ class SafariumCefClient : public CefClient,
           !(event.modifiers & (EVENTFLAG_COMMAND_DOWN | EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN))) {
           CEFBridgeEngine *eng = engine_;
           auto rec = eng ? [eng tabRecordForBrowserId:browser->GetIdentifier()] : nullptr;
-          if (eng && rec) {
-              if (rec->devToolsWindow && rec->devToolsWindow.isVisible) {
+          if (eng && rec && rec->browser) {
+              if (rec->browser->GetHost()->HasDevTools()) {
                   [eng closeDevToolsForTabWithId:[NSString stringWithUTF8String:rec->tabId.c_str()]];
               } else {
                   [eng openDevToolsWindowForRecord:rec inspectX:0 inspectY:0 hasInspectPoint:NO];
@@ -1742,7 +1789,21 @@ class SafariumCefClient : public CefClient,
         [rec->devToolsWindow close];
         rec->devToolsWindow = nil;
     }
+
+    // Immediately detach hostView and cefView from SafariBrowserWindow BEFORE
+    // CloseBrowser(true) so CEF cannot send performClose: to SafariBrowserWindow.
+    if (rec->hostView) {
+        rec->hostView.cefChildView = nil;
+        if (rec->hostView.superview) {
+            [rec->hostView removeFromSuperview];
+        }
+    }
+
     if (rec->browser) {
+        NSView *cefView = (__bridge NSView *)rec->browser->GetHost()->GetWindowHandle();
+        if (cefView && cefView.superview) {
+            [cefView removeFromSuperview];
+        }
         rec->browser->GetHost()->CloseBrowser(true);
     } else {
         _tabsById.erase(it);
@@ -1947,50 +2008,45 @@ class SafariumCefClient : public CefClient,
                     hasInspectPoint:(BOOL)hasPoint {
     if (!rec || !rec->browser) return;
 
-    if (!rec->devToolsWindow) {
-        NSRect winRect = NSMakeRect(120, 120, 960, 680);
-        // Keep DevTools on the same screen as the tab's parent window (or secondary display when requested)
-        NSScreen *targetScreen = rec->hostView.window.screen;
-        const char *launchDisplay = getenv("SAFARIUM_LAUNCH_DISPLAY");
-        if (!targetScreen && launchDisplay && strcmp(launchDisplay, "secondary") == 0) {
-            for (NSScreen *scr in [NSScreen screens]) {
-                if (scr.frame.origin.x >= 2048.0) {
-                    targetScreen = scr;
-                    break;
-                }
+    // CEF 156 requires Chrome style for DevTools (Alloy style / SetAsChild parent_view
+    // triggers FATAL "Alloy style is not supported for this browser").
+    // Let CEF create the native Chrome-style DevTools window and position it on the
+    // same screen as the tab (or secondary display when SAFARIUM_LAUNCH_DISPLAY=secondary).
+    NSRect appKitRect = NSMakeRect(120, 120, 960, 680);
+    NSScreen *targetScreen = rec->hostView.window.screen;
+    const char *launchDisplay = getenv("SAFARIUM_LAUNCH_DISPLAY");
+    if ((!targetScreen || (launchDisplay && strcmp(launchDisplay, "secondary") == 0)) &&
+        launchDisplay && strcmp(launchDisplay, "secondary") == 0) {
+        for (NSScreen *scr in [NSScreen screens]) {
+            if (scr.frame.origin.x >= 2048.0) {
+                targetScreen = scr;
+                break;
             }
         }
-        if (targetScreen) {
-            NSRect vf = targetScreen.visibleFrame;
-            winRect = NSMakeRect(vf.origin.x + 60, vf.origin.y + 60,
-                                 std::min<CGFloat>(960, vf.size.width - 120),
-                                 std::min<CGFloat>(680, vf.size.height - 120));
-        }
-        NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                                  NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
-        NSWindow *win = [[NSWindow alloc] initWithContentRect:winRect
-                                                    styleMask:style
-                                                      backing:NSBackingStoreBuffered
-                                                        defer:NO];
-        // Explicitly setFrame after init so AppKit does not clamp onto primary display
-        [win setFrame:winRect display:NO];
-        win.title = @"Safarium Web Inspector";
-        win.releasedWhenClosed = NO;
-        rec->devToolsWindow = win;
+    }
+    if (targetScreen) {
+        NSRect vf = targetScreen.visibleFrame;
+        CGFloat w = std::min<CGFloat>(960, vf.size.width - 80);
+        CGFloat h = std::min<CGFloat>(680, vf.size.height - 80);
+        appKitRect = NSMakeRect(vf.origin.x + 40, vf.origin.y + 40, w, h);
     }
 
-    [rec->devToolsWindow orderFront:nil];
-    NSView *contentView = rec->devToolsWindow.contentView;
-    NSRect bounds = contentView.bounds;
+    // Convert AppKit bottom-left coordinates to CEF top-left coordinates using primary screen height
+    CGFloat primaryHeight = [NSScreen screens].firstObject.frame.size.height;
+    int cefX = static_cast<int>(appKitRect.origin.x);
+    int cefY = static_cast<int>(primaryHeight - (appKitRect.origin.y + appKitRect.size.height));
+    int cefW = static_cast<int>(appKitRect.size.width);
+    int cefH = static_cast<int>(appKitRect.size.height);
 
     CefWindowInfo devWinInfo;
-    devWinInfo.SetAsChild((__bridge CefWindowHandle)contentView,
-                          CefRect(0, 0, static_cast<int>(bounds.size.width), static_cast<int>(bounds.size.height)));
-    devWinInfo.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+    devWinInfo.runtime_style = CEF_RUNTIME_STYLE_CHROME;
+    devWinInfo.bounds = CefRect(cefX, cefY, cefW, cefH);
+    CefString(&devWinInfo.window_name).FromString("Safarium Web Inspector");
 
     CefBrowserSettings devSettings;
     CefPoint inspectPt = hasPoint ? CefPoint(static_cast<int>(x), static_cast<int>(y)) : CefPoint();
-    rec->browser->GetHost()->ShowDevTools(devWinInfo, nullptr, devSettings, inspectPt);
+    CefRefPtr<CefClient> devClient(new SafariumDevToolsClient(appKitRect));
+    rec->browser->GetHost()->ShowDevTools(devWinInfo, devClient, devSettings, inspectPt);
 }
 
 - (void)openDevToolsForTabWithId:(NSString *)tabId

@@ -15,17 +15,19 @@ public struct SettingsWindowView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Top 28pt centered titlebar strip + 55pt toolbar tab strip + 4pt bottom pad = 87pt (exact match to Safari 26)
+            // Top 28pt centered titlebar strip (title Y=8..20pt, 0pt locked to native Safari 26)
             Text(appState.selectedSettingsPane.displayName)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(SafariColors.primaryText)
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
 
-            // Centered native macOS 26 Liquid Glass SF Symbol tab strip
+            // Centered native macOS 26 Liquid Glass SF Symbol tab strip:
+            // pulled -3pt up (card Y=26.5..78.5pt) + 10pt bottom padding -> Divider at exact Y=90.0pt
             settingsToolbarStrip
                 .padding(.horizontal, 16)
-                .padding(.bottom, 4)
+                .padding(.top, -3)
+                .padding(.bottom, 10)
 
             Divider()
 
@@ -106,14 +108,19 @@ public struct SettingsWindowView: View {
     }
 }
 
-// MARK: - Native macOS 26 Liquid Glass Selected Tab Button
+// MARK: - Native macOS 26 Liquid Glass Selected Tab Button (Active + Inactive Dual-State Parity)
 
 private struct SettingsToolbarTabButton: View {
     let pane: SettingsPaneKind
     let isSelected: Bool
     let action: () -> Void
 
+    @Environment(\.controlActiveState) private var controlActiveState
     @State private var isHovered = false
+
+    private var isWindowActive: Bool {
+        controlActiveState != .inactive
+    }
 
     private var iconName: String {
         switch pane {
@@ -124,6 +131,20 @@ private struct SettingsToolbarTabButton: View {
         case .extensions: return SafariSymbols.settingsExtensions
         case .advanced: return SafariSymbols.settingsAdvanced
         }
+    }
+
+    private var iconForeground: Color {
+        if isSelected {
+            return isWindowActive ? Color.accentColor : SafariColors.primaryText.opacity(0.66)
+        }
+        return SafariColors.primaryText.opacity(isWindowActive ? 0.58 : 0.42)
+    }
+
+    private var labelForeground: Color {
+        if isSelected {
+            return isWindowActive ? Color.accentColor : SafariColors.primaryText.opacity(0.72)
+        }
+        return SafariColors.primaryText.opacity(isWindowActive ? 0.64 : 0.44)
     }
 
     private var cardShape: RoundedRectangle {
@@ -144,12 +165,12 @@ private struct SettingsToolbarTabButton: View {
         VStack(spacing: 3) {
             Image(systemName: iconName)
                 .font(.system(size: 20, weight: .regular))
-                .foregroundStyle(isSelected ? Color.accentColor : SafariColors.primaryText.opacity(0.55))
+                .foregroundStyle(iconForeground)
                 .frame(height: 24)
 
             Text(pane.displayName)
                 .font(SafariTypography.settingsTabLabel)
-                .foregroundStyle(isSelected ? Color.accentColor : SafariColors.primaryText.opacity(0.62))
+                .foregroundStyle(labelForeground)
                 .lineLimit(1)
         }
         .frame(width: 62, height: 52)
@@ -169,6 +190,88 @@ private struct SelectedTabGlassModifier: ViewModifier {
             content.background(SafariColors.capsuleHoverBackground, in: shape)
         } else {
             content
+        }
+    }
+}
+
+// MARK: - Native AppKit Fixed-Width NSPopUpButton (Matches 11-settings-general.png Uniform Columns)
+
+enum SafariPopUpEntry<ID: Hashable> {
+    case item(id: ID, title: String, icon: NSImage? = nil)
+    case separator
+}
+
+struct NativeSafariPopUpButton<ID: Hashable>: NSViewRepresentable {
+    let entries: [SafariPopUpEntry<ID>]
+    let selectedID: ID
+    let onSelect: (ID) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onSelect: onSelect)
+    }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.controlSize = .regular
+        button.font = .systemFont(ofSize: 13)
+        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.selectionChanged(_:))
+        rebuildMenu(on: button, coordinator: context.coordinator)
+        return button
+    }
+
+    func updateNSView(_ nsView: NSPopUpButton, context: Context) {
+        context.coordinator.onSelect = onSelect
+        rebuildMenu(on: nsView, coordinator: context.coordinator)
+    }
+
+    private func rebuildMenu(on button: NSPopUpButton, coordinator: Coordinator) {
+        let menu = NSMenu()
+        var idsByIndex: [Int: ID] = [:]
+        var selectedIndex = -1
+
+        for entry in entries {
+            switch entry {
+            case .separator:
+                menu.addItem(.separator())
+            case .item(let id, let title, let icon):
+                let idx = menu.items.count
+                let menuItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                if let icon {
+                    icon.size = NSSize(width: 16, height: 16)
+                    menuItem.image = icon
+                }
+                menu.addItem(menuItem)
+                idsByIndex[idx] = id
+                if id == selectedID {
+                    selectedIndex = idx
+                }
+            }
+        }
+
+        coordinator.idsByIndex = idsByIndex
+        button.menu = menu
+        if selectedIndex >= 0 {
+            button.selectItem(at: selectedIndex)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var onSelect: (ID) -> Void
+        var idsByIndex: [Int: ID] = [:]
+
+        init(onSelect: @escaping (ID) -> Void) {
+            self.onSelect = onSelect
+        }
+
+        @objc func selectionChanged(_ sender: NSPopUpButton) {
+            let idx = sender.indexOfSelectedItem
+            if let id = idsByIndex[idx] {
+                onSelect(id)
+            }
         }
     }
 }
@@ -193,6 +296,7 @@ private struct NativeSafariHelpButton: NSViewRepresentable {
         context.coordinator.action = action
     }
 
+    @MainActor
     final class Coordinator: NSObject {
         var action: () -> Void
         init(action: @escaping () -> Void) { self.action = action }

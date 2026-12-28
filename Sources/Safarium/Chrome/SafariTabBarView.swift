@@ -60,7 +60,7 @@ public struct SafariSeparateTabBarView: View {
         .safariGlass(
             .capsuleTrack,
             in: Capsule(),
-            tint: windowState.isPrivate ? SafariColors.privateModeChromeTint : Color.primary.opacity(0.055),
+            tint: windowState.isPrivate ? SafariColors.privateModeChromeTint : nil,
             interactive: false
         )
         .padding(.horizontal, SafariMetrics.TabBar.separateHorizontalInset)
@@ -194,7 +194,7 @@ public struct SafariCompactTabStripView: View {
             .safariGlass(
                 .capsuleTrack,
                 in: Capsule(),
-                tint: windowState.isPrivate ? SafariColors.privateModeChromeTint : Color.primary.opacity(0.055),
+                tint: windowState.isPrivate ? SafariColors.privateModeChromeTint : nil,
                 interactive: false
             )
         }

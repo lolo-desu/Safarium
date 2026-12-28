@@ -215,6 +215,7 @@ public struct SafariAddressBarView: View {
         .frame(height: pillHeight)
         .modifier(AddressPillGlassModifier(
             isCompactMode: isCompactMode,
+            isStartPage: isStartPage,
             isFocused: windowState.isAddressBarFocused,
             isPrivate: windowState.isPrivate
         ))
@@ -513,18 +514,19 @@ public struct SafariAddressBarView: View {
 /// Pure macOS 26 Tahoe native Liquid Glass surface for the Address Pill.
 private struct AddressPillGlassModifier: ViewModifier {
     let isCompactMode: Bool
+    let isStartPage: Bool
     let isFocused: Bool
     let isPrivate: Bool
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if isCompactMode {
+        if isCompactMode || isStartPage {
             content
                 .safariGlass(
                     .activeCapsule,
                     in: Capsule(),
                     tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
-                    interactive: false
+                    interactive: !isCompactMode && !isFocused
                 )
         } else {
             content

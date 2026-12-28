@@ -22,13 +22,13 @@ public struct AdvancedSettingsPane: View {
 
                 // Chromium Engine Essential Controls (native Safari Preferences style)
                 SafariSettingsRow("User-Agent", alignment: .top) {
-                    Picker("", selection: $settingsStore.settings.userAgentPreset) {
-                        ForEach(UserAgentPreset.allCases) { preset in
-                            Text(preset.displayName).tag(preset)
-                        }
+                    NativeSafariPopUpButton(
+                        entries: UserAgentPreset.allCases.map { .item(id: $0, title: $0.displayName) },
+                        selectedID: settingsStore.settings.userAgentPreset
+                    ) { selected in
+                        settingsStore.settings.userAgentPreset = selected
                     }
-                    .labelsHidden()
-                    .frame(width: 220, alignment: .leading)
+                    .frame(width: 218, height: 24)
 
                     if settingsStore.settings.userAgentPreset == .custom {
                         TextField("输入自定义 User-Agent", text: $settingsStore.settings.customUserAgent)

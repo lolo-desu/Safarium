@@ -12,14 +12,14 @@ public struct SearchSettingsPane: View {
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
-                SafariSettingsRow("搜索引擎") {
-                    Picker("", selection: $settingsStore.settings.searchEngine) {
-                        ForEach(SearchEngineKind.allCases) { engine in
-                            Text(engine.displayName).tag(engine)
-                        }
+                SafariSettingsRow("搜索引擎", alignment: .center) {
+                    NativeSafariPopUpButton(
+                        entries: SearchEngineKind.allCases.map { .item(id: $0, title: $0.displayName) },
+                        selectedID: settingsStore.settings.searchEngine
+                    ) { selected in
+                        settingsStore.settings.searchEngine = selected
                     }
-                    .labelsHidden()
-                    .frame(width: 170, alignment: .leading)
+                    .frame(width: 170, height: 24)
                 }
 
                 SafariSettingsRow("智能搜索栏", alignment: .top) {
