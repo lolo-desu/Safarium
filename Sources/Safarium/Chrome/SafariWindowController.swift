@@ -1,0 +1,436 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Display Placement Helper (Supports SAFARIUM_LAUNCH_DISPLAY=secondary)
+
+public enum SafariumWindowPlacement {
+    public static var prefersSecondaryDisplay: Bool {
+        ProcessInfo.processInfo.environment["SAFARIUM_LAUNCH_DISPLAY"]?.lowercased() == "secondary"
+    }
+
+    public static func targetScreen() -> NSScreen? {
+        if prefersSecondaryDisplay {
+            // Secondary display in dual-monitor setup (x >= 2048 or any non-primary screen)
+            if let rightScreen = NSScreen.screens.first(where: { $0.frame.origin.x >= 2048 }) {
+                return rightScreen
+            }
+            if let nonMain = NSScreen.screens.first(where: { $0 != NSScreen.main && $0.frame.origin != .zero }) {
+                return nonMain
+            }
+            if NSScreen.screens.count > 1 {
+                return NSScreen.screens[1]
+            }
+        }
+        return NSScreen.main ?? NSScreen.screens.first
+    }
+
+    public static func centeredFrame(size: NSSize, cascadeIndex: Int = 0) -> NSRect {
+        guard let screen = targetScreen() else {
+            return NSRect(x: 120, y: 120, width: size.width, height: size.height)
+        }
+        let visible = screen.visibleFrame
+        let clampedW = min(size.width, max(SafariMetrics.Window.minWidth, visible.width - 28))
+        let clampedH = min(size.height, max(SafariMetrics.Window.minHeight, visible.height - 28))
+        let offset = CGFloat(cascadeIndex % 6) * 24.0
+        let x = visible.origin.x + floor((visible.width - clampedW) / 2.0) + offset
+        let y = visible.origin.y + floor((visible.height - clampedH) / 2.0) - offset
+        return NSRect(x: x, y: max(visible.origin.y + 8, y), width: clampedW, height: clampedH)
+    }
+}
+
+// MARK: - Custom NSWindow with Pixel-Exact macOS 26 Tahoe Traffic Lights
+
+public final class SafariBrowserWindow: NSWindow {
+    public override var canBecomeKey: Bool { true }
+    public override var canBecomeMain: Bool { true }
+
+    public func positionTahoeTrafficLights() {
+        let buttons: [(NSWindow.ButtonType, CGFloat)] = [
+            (.closeButton, SafariMetrics.Window.trafficLightOriginX),
+            (.miniaturizeButton, SafariMetrics.Window.trafficLightOriginX + SafariMetrics.Window.trafficLightSpacing),
+            (.zoomButton, SafariMetrics.Window.trafficLightOriginX + SafariMetrics.Window.trafficLightSpacing * 2)
+        ]
+
+        let targetCenterYFromTop = SafariMetrics.Window.trafficLightCenterY
+        let winHeight = frame.height
+
+        for (type, originX) in buttons {
+            guard let btn = standardWindowButton(type), let superview = btn.superview else { continue }
+            superview.clipsToBounds = false
+            superview.superview?.clipsToBounds = false
+
+            let btnSize = btn.frame.size
+            // Align button's visual center cleanly with cy = 26.0 pt and x = 18/41/64
+            let targetCenterX = originX + SafariMetrics.Window.trafficLightHitSize / 2.0
+            let winRect = NSRect(
+                x: targetCenterX - btnSize.width / 2.0,
+                y: (winHeight - targetCenterYFromTop) - btnSize.height / 2.0,
+                width: btnSize.width,
+                height: btnSize.height
+            )
+            let localRect = superview.convert(winRect, from: nil)
+            if abs(btn.frame.origin.x - localRect.origin.x) > 0.5 || abs(btn.frame.origin.y - localRect.origin.y) > 0.5 {
+                btn.setFrameOrigin(localRect.origin)
+            }
+        }
+    }
+
+    public override func layoutIfNeeded() {
+        super.layoutIfNeeded()
+        positionTahoeTrafficLights()
+    }
+
+    public override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(frameRect, display: flag)
+        positionTahoeTrafficLights()
+    }
+
+    public override func becomeKey() {
+        super.becomeKey()
+        positionTahoeTrafficLights()
+    }
+
+    public override func resignKey() {
+        super.resignKey()
+        positionTahoeTrafficLights()
+    }
+}
+
+// MARK: - SafariWindowController
+
+@MainActor
+public final class SafariWindowController: NSWindowController, NSWindowDelegate {
+    public let appState: AppState
+    public let windowState: BrowserWindowState
+    private let browserWindow: SafariBrowserWindow
+
+    public init(appState: AppState, windowState: BrowserWindowState, cascadeIndex: Int = 0) {
+        self.appState = appState
+        self.windowState = windowState
+
+        let defaultSize = NSSize(
+            width: SafariumWindowPlacement.prefersSecondaryDisplay ? 1250 : SafariMetrics.Window.defaultWidth,
+            height: SafariumWindowPlacement.prefersSecondaryDisplay ? 760 : SafariMetrics.Window.defaultHeight
+        )
+        let frame = SafariumWindowPlacement.centeredFrame(size: defaultSize, cascadeIndex: cascadeIndex)
+
+        let window = SafariBrowserWindow(
+            contentRect: frame,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        // Explicitly apply global frame after init so AppKit does not clamp secondary-display windows onto primary screen
+        window.setFrame(frame, display: false)
+        window.minSize = NSSize(width: SafariMetrics.Window.minWidth, height: SafariMetrics.Window.minHeight)
+        window.title = windowState.isPrivate ? "Safarium — 无痕浏览" : "Safarium"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.isMovableByWindowBackground = false
+        window.isReleasedWhenClosed = false
+        window.backgroundColor = .windowBackgroundColor
+        window.collectionBehavior = [.fullScreenPrimary, .managed]
+
+        let rootView = SafariRootWindowView(appState: appState, windowState: windowState)
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.translatesAutoresizingMaskIntoConstraints = true
+        hostingView.autoresizingMask = [.width, .height]
+        window.contentView = hostingView
+
+        self.browserWindow = window
+        super.init(window: window)
+        window.delegate = self
+
+        DispatchQueue.main.async { [weak window] in
+            window?.positionTahoeTrafficLights()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public func presentWindow() {
+        if SafariumWindowPlacement.prefersSecondaryDisplay,
+           let target = SafariumWindowPlacement.targetScreen(),
+           !target.frame.intersects(browserWindow.frame)
+        {
+            let targetFrame = SafariumWindowPlacement.centeredFrame(size: browserWindow.frame.size)
+            browserWindow.setFrame(targetFrame, display: true)
+        }
+        browserWindow.positionTahoeTrafficLights()
+        if SafariumWindowPlacement.prefersSecondaryDisplay {
+            // Do NOT steal focus from user's primary display apps during automated secondary-display testing
+            browserWindow.orderFront(nil)
+        } else {
+            browserWindow.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.browserWindow.positionTahoeTrafficLights()
+        }
+    }
+
+    // MARK: - NSWindowDelegate
+
+    public func windowDidBecomeKey(_ notification: Notification) {
+        appState.activeWindowId = windowState.id
+        browserWindow.positionTahoeTrafficLights()
+    }
+
+    public func windowDidResignKey(_ notification: Notification) {
+        browserWindow.positionTahoeTrafficLights()
+    }
+
+    public func windowDidUpdate(_ notification: Notification) {
+        browserWindow.positionTahoeTrafficLights()
+    }
+
+    public func windowDidResize(_ notification: Notification) {
+        browserWindow.positionTahoeTrafficLights()
+    }
+
+    public func windowDidEndLiveResize(_ notification: Notification) {
+        browserWindow.positionTahoeTrafficLights()
+    }
+
+    public func windowDidExitFullScreen(_ notification: Notification) {
+        browserWindow.positionTahoeTrafficLights()
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        appState.unregisterWindow(windowState)
+    }
+}
+
+// MARK: - SettingsWindowController (Cmd+,)
+
+@MainActor
+public final class SettingsWindowController: NSWindowController {
+    private let appState: AppState
+
+    public init(appState: AppState) {
+        self.appState = appState
+        let size = NSSize(width: 740, height: 460)
+        let frame = SafariumWindowPlacement.centeredFrame(size: size)
+
+        let window = NSWindow(
+            contentRect: frame,
+            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.setFrame(frame, display: false)
+        window.title = "设置"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.isReleasedWhenClosed = false
+        window.isMovableByWindowBackground = true
+
+        let view = SettingsWindowView(appState: appState, settingsStore: appState.settingsStore)
+        window.contentView = NSHostingView(rootView: view)
+
+        super.init(window: window)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public func show(pane: SettingsPaneKind? = nil) {
+        if let pane {
+            appState.selectedSettingsPane = pane
+        }
+        if SafariumWindowPlacement.prefersSecondaryDisplay,
+           let win = window,
+           let target = SafariumWindowPlacement.targetScreen(),
+           !target.frame.intersects(win.frame)
+        {
+            let targetFrame = SafariumWindowPlacement.centeredFrame(size: win.frame.size)
+            win.setFrame(targetFrame, display: true)
+        }
+        if SafariumWindowPlacement.prefersSecondaryDisplay {
+            window?.orderFront(nil)
+        } else {
+            window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+}
+
+// MARK: - Root SwiftUI Window Composition
+
+public struct SafariRootWindowView: View {
+    @ObservedObject public var appState: AppState
+    @ObservedObject public var windowState: BrowserWindowState
+
+    public init(appState: AppState, windowState: BrowserWindowState) {
+        self.appState = appState
+        self.windowState = windowState
+    }
+
+    private var settings: BrowserSettings {
+        appState.settingsStore.settings
+    }
+
+    private var activeTab: TabItem? {
+        windowState.activeTab
+    }
+
+    private var showSeparateTabBar: Bool {
+        guard settings.tabBarLayout == .separate else { return false }
+        return settings.alwaysShowTabBar || windowState.visibleTabs.count > 1
+    }
+
+    private var topChromeHeight: CGFloat {
+        var h = SafariMetrics.Toolbar.height
+        if showSeparateTabBar {
+            h += SafariMetrics.TabBar.separateTotalHeight
+        }
+        if windowState.isFindBarVisible {
+            h += SafariMetrics.Overlays.findBarHeight
+        }
+        return h
+    }
+
+    public var body: some View {
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) {
+                // Floating macOS 26 Tahoe Liquid Glass Sidebar (SafariSidebarView renders its own 7pt inset & r=18 glass card)
+                if windowState.isSidebarVisible {
+                    SafariSidebarView(appState: appState, windowState: windowState)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                        .zIndex(5)
+                }
+
+                // Main Content + Top Liquid Glass Chrome
+                ZStack(alignment: .top) {
+                    mainViewport
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    // Tab Overview Overlay (Shift+Cmd+\) — extends full-bleed behind 52pt toolbar so no scrollbar peeks at y=0..52
+                    if windowState.isTabOverviewVisible {
+                        TabOverviewView(appState: appState, windowState: windowState)
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                            .zIndex(3.5)
+                    }
+
+                    // Top Liquid Glass Chrome (Toolbar + optional Separate Tab Bar + optional Find Bar)
+                    VStack(spacing: 0) {
+                        SafariToolbarView(appState: appState, windowState: windowState)
+
+                        if showSeparateTabBar && !windowState.isTabOverviewVisible {
+                            SafariSeparateTabBarView(appState: appState, windowState: windowState)
+                        }
+
+                        if windowState.isFindBarVisible && !windowState.isTabOverviewVisible {
+                            SafariFindBarView(appState: appState, windowState: windowState)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
+                    }
+                    .background {
+                        topChromeBackdrop
+                    }
+                    .zIndex(4)
+
+                    // Customize Toolbar Modular Sheet (flush at y=52pt, 26pt L/R inset, matching 10-customize-toolbar-sheet.png)
+                    if windowState.isCustomizeToolbarPresented {
+                        ZStack(alignment: .top) {
+                            Color.black.opacity(0.18)
+                                .ignoresSafeArea()
+                                .onTapGesture {
+                                    withAnimation(SafariAnimation.popover) {
+                                        windowState.isCustomizeToolbarPresented = false
+                                    }
+                                }
+
+                            CustomizeToolbarSheet(appState: appState, windowState: windowState)
+                                .padding(.top, SafariMetrics.Toolbar.height)
+                                .padding(.horizontal, 26)
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .zIndex(8)
+                    }
+
+                    // Bottom-left Hover URL Status Pill
+                    if let hoverURL = windowState.hoverURL, !hoverURL.isEmpty, !windowState.isTabOverviewVisible {
+                        VStack {
+                            Spacer()
+                            HStack {
+                                HoverURLStatusPill(urlString: hoverURL)
+                                Spacer()
+                            }
+                        }
+                        .zIndex(7)
+                    }
+
+                    // Transient Toast Pill
+                    if let toast = windowState.statusToastMessage {
+                        SafariToastPill(message: toast)
+                            .padding(.top, topChromeHeight + 12)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .zIndex(9)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(SafariColors.startPageBackground)
+        .ignoresSafeArea(.all)
+        .animation(SafariAnimation.sidebarToggle, value: windowState.isSidebarVisible)
+        .animation(SafariAnimation.tabSwitch, value: showSeparateTabBar)
+        .animation(SafariAnimation.popover, value: windowState.isFindBarVisible)
+        .sheet(item: $windowState.pendingJSDialog) { request in
+            JSDialogSheetView(request: request) {
+                windowState.pendingJSDialog = nil
+            }
+        }
+        .sheet(item: $windowState.pendingHTTPAuth) { request in
+            HTTPAuthSheetView(request: request) {
+                windowState.pendingHTTPAuth = nil
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var mainViewport: some View {
+        if let tab = activeTab, tab.isStartPage {
+            // Start Page extends full-bleed behind the translucent Liquid Glass toolbar
+            // (StartPageView already applies its own top scroll inset for the 52pt / 90pt chrome).
+            StartPageView(appState: appState, windowState: windowState)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: topChromeHeight)
+                CEFWebViewContainer(
+                    tabHandle: activeTab?.engineHandle,
+                    engine: appState.engine
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var topChromeBackdrop: some View {
+        let isOnStartPage = (activeTab?.isStartPage ?? true) || windowState.isTabOverviewVisible
+        if isOnStartPage {
+            // 100% seamless transparent chrome over Start Page & Tab Overview
+            Color.clear
+                .allowsHitTesting(false)
+        } else {
+            ZStack {
+                Color(nsColor: .textBackgroundColor)
+                    .opacity(0.96)
+                if windowState.isPrivate {
+                    SafariColors.privateModeChromeTint
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}

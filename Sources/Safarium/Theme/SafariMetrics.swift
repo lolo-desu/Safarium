@@ -1,0 +1,649 @@
+import AppKit
+import SwiftUI
+
+// MARK: - SafariMetrics (macOS 26 Tahoe Pixel-Exact Geometry)
+
+/// Shared layout geometry constants measured directly from native macOS 26.7.5 (Tahoe) Safari.
+public enum SafariMetrics {
+
+    // MARK: Window & Traffic Lights
+    public enum Window {
+        public static let defaultWidth: CGFloat = 1280
+        public static let defaultHeight: CGFloat = 840
+        public static let minWidth: CGFloat = 640
+        public static let minHeight: CGFloat = 440
+        public static let cornerRadius: CGFloat = 23
+
+        /// Native macOS 26 Safari traffic light positions (measured from top-left of window).
+        public static let trafficLightOriginX: CGFloat = 18
+        public static let trafficLightOriginY: CGFloat = 18
+        public static let trafficLightHitSize: CGFloat = 16
+        public static let trafficLightSpacing: CGFloat = 23
+        public static let trafficLightCenterY: CGFloat = 26
+        /// Total leading width reserved for traffic lights before first toolbar capsule.
+        public static let trafficLightReservedWidth: CGFloat = 92
+    }
+
+    // MARK: Top Toolbar (52 pt Liquid Glass)
+    public enum Toolbar {
+        public static let height: CGFloat = 52
+        public static let centerY: CGFloat = 26
+
+        /// Floating Liquid Glass capsules inside the 52 pt toolbar.
+        public static let capsuleHeight: CGFloat = 36
+        public static let capsuleCornerRadius: CGFloat = 18
+        public static let capsuleVerticalInset: CGFloat = 8
+        public static let horizontalEdgePadding: CGFloat = 8
+        public static let groupSpacing: CGFloat = 8
+        public static let itemSpacing: CGFloat = 2
+
+        public static let iconButtonWidth: CGFloat = 36
+        public static let iconButtonHeight: CGFloat = 36
+        public static let compactActionItemWidth: CGFloat = 37
+        public static let navPillWidth: CGFloat = 73 // 36 + 1 divider + 36
+        public static let sidebarGroupWidth: CGFloat = 68
+
+        /// Unified Address / Search Pill
+        public static let addressBarMinWidth: CGFloat = 280
+        public static let addressBarIdealWidth: CGFloat = 512
+        public static let addressBarMaxWidth: CGFloat = 620
+        public static let addressBarHeight: CGFloat = 36
+        public static let addressBarCornerRadius: CGFloat = 18
+        public static let addressBarHorizontalPadding: CGFloat = 10
+        public static let addressBarInlineButtonWidth: CGFloat = 26
+        public static let loadingBarHeight: CGFloat = 2.5
+        public static let focusRingWidth: CGFloat = 2.5
+    }
+
+    // MARK: Tab Bar (Separate & Compact)
+    public enum TabBar {
+        /// Separate Tab Bar adds 38 pt below the 52 pt toolbar (total chrome = 90 pt).
+        public static let separateTotalHeight: CGFloat = 38
+        public static let separateTrackHeight: CGFloat = 32
+        public static let separateTrackCornerRadius: CGFloat = 16
+        public static let separateHorizontalInset: CGFloat = 8
+        public static let separateBottomPadding: CGFloat = 6
+
+        /// Compact Tab Bar shares the 52 pt toolbar (track height = 36 pt).
+        public static let compactTrackHeight: CGFloat = 36
+        public static let compactTrackCornerRadius: CGFloat = 18
+
+        public static let tabGap: CGFloat = 1
+        public static let tabMinWidth: CGFloat = 84
+        public static let tabMaxWidth: CGFloat = 420
+        public static let pinnedTabWidth: CGFloat = 38
+        public static let faviconSize: CGFloat = 16
+        public static let faviconCornerRadius: CGFloat = 4
+        public static let closeButtonSize: CGFloat = 16
+    }
+
+    // MARK: Floating Liquid Glass Sidebar
+    public enum Sidebar {
+        public static let defaultWidth: CGFloat = 242
+        public static let minWidth: CGFloat = 200
+        public static let maxWidth: CGFloat = 340
+        /// macOS 26 Tahoe sidebar floats inside the window with 7 pt inset on left/top/bottom.
+        public static let outerInset: CGFloat = 7
+        public static let cornerRadius: CGFloat = 18
+        public static let headerHeight: CGFloat = 52
+        public static let rowHeight: CGFloat = 32
+        public static let rowCornerRadius: CGFloat = 8
+        public static let rowHorizontalPadding: CGFloat = 8
+        public static let sectionHeaderHeight: CGFloat = 19
+        public static let sectionTopSpacing: CGFloat = 13
+        public static let iconSize: CGFloat = 15
+    }
+
+    // MARK: Start Page
+    public enum StartPage {
+        public static let maxContentWidth: CGFloat = 728
+        public static let horizontalPadding: CGFloat = 36
+        public static let topPadding: CGFloat = 64
+        public static let bottomPadding: CGFloat = 72
+        public static let sectionSpacing: CGFloat = 36
+        public static let sectionHeaderHeight: CGFloat = 28
+        public static let sectionHeaderBottomSpacing: CGFloat = 14
+
+        /// Favorites 8-column squircle tile grid
+        public static let favoriteTileWidth: CGFloat = 72
+        public static let favoriteIconSize: CGFloat = 72
+        public static let favoriteTileTotalHeight: CGFloat = 119
+        public static let favoriteIconCornerRadius: CGFloat = 16
+        public static let favoriteColumnSpacing: CGFloat = 21.5
+        public static let favoriteRowSpacing: CGFloat = 12
+        public static let favoriteMaxColumns: Int = 8
+
+        /// Privacy Report Card
+        public static let privacyCardCornerRadius: CGFloat = 18
+        public static let privacyCardPadding: CGFloat = 20
+        public static let privacySubCardCornerRadius: CGFloat = 12
+        public static let privacySubCardPadding: CGFloat = 14
+
+        /// Edit pill & Customize popover
+        public static let editButtonWidth: CGFloat = 56
+        public static let editButtonHeight: CGFloat = 24
+        public static let editButtonCornerRadius: CGFloat = 12
+        public static let editButtonInset: CGFloat = 19
+        public static let customizePopoverWidth: CGFloat = 268
+        public static let customizePopoverMinHeight: CGFloat = 358
+        public static let customizePopoverCornerRadius: CGFloat = 18
+    }
+
+    // MARK: Tab Overview Grid
+    public enum TabOverview {
+        public static let searchFieldWidth: CGFloat = 182
+        public static let searchFieldHeight: CGFloat = 26
+        public static let searchFieldCornerRadius: CGFloat = 13
+        public static let searchFieldTopInset: CGFloat = 6
+        public static let searchFieldRightInset: CGFloat = 9
+
+        public static let gridHorizontalPadding: CGFloat = 50
+        public static let gridTopPadding: CGFloat = 54
+        public static let cardWidth: CGFloat = 273
+        public static let cardHeight: CGFloat = 180
+        public static let cardHeaderHeight: CGFloat = 24
+        public static let cardCornerRadius: CGFloat = 12
+        public static let gridSpacing: CGFloat = 19
+        public static let closeButtonSize: CGFloat = 20
+    }
+
+    // MARK: Overlays, Popovers & Sheets
+    public enum Overlays {
+        public static let findBarHeight: CGFloat = 36
+        public static let findFieldWidth: CGFloat = 420
+        public static let findFieldHeight: CGFloat = 24
+        public static let findFieldCornerRadius: CGFloat = 12
+
+        public static let downloadsPopoverWidth: CGFloat = 454
+        public static let downloadsPopoverCornerRadius: CGFloat = 20
+        public static let downloadsRowHeight: CGFloat = 64
+
+        public static let siteInfoPopoverWidth: CGFloat = 320
+        public static let siteInfoPopoverCornerRadius: CGFloat = 18
+
+        public static let statusPillHeight: CGFloat = 22
+        public static let statusPillCornerRadius: CGFloat = 6
+        public static let statusPillInset: CGFloat = 8
+
+        public static let customizeSheetMaxWidth: CGFloat = 960
+        public static let customizeSheetHeight: CGFloat = 472
+        public static let customizeSheetCornerRadius: CGFloat = 22
+    }
+
+    // MARK: Settings Window
+    public enum Settings {
+        public static let windowWidth: CGFloat = 720
+        public static let nativeWindowWidth: CGFloat = 836
+        public static let minHeight: CGFloat = 440
+        public static let titlebarHeight: CGFloat = 32
+        public static let toolbarHeight: CGFloat = 58
+        public static let tabButtonWidth: CGFloat = 66
+        public static let tabButtonHeight: CGFloat = 52
+        public static let tabButtonCornerRadius: CGFloat = 12
+
+        /// Tabs pane visual preview cards (Separate vs Compact)
+        public static let tabLayoutCardWidth: CGFloat = 78
+        public static let tabLayoutCardHeight: CGFloat = 56
+        public static let tabLayoutCardCornerRadius: CGFloat = 8
+        public static let tabLayoutCardSpacing: CGFloat = 14
+
+        public static let formLabelWidth: CGFloat = 196
+        public static let formRowSpacing: CGFloat = 12
+        public static let contentPadding: CGFloat = 24
+    }
+
+    // MARK: macOS 26 Overlay Scrollbar
+    public enum Scrollbar {
+        public static let trackWidth: CGFloat = 11
+        public static let thumbWidth: CGFloat = 7
+        public static let thumbHoverWidth: CGFloat = 9
+        public static let rightInset: CGFloat = 3
+        public static let cornerRadius: CGFloat = 4.5
+
+        /// Native macOS 26 Tahoe overlay scrollbar stylesheet for Chromium/CEF injection.
+        public static let injectedCSS: String = """
+        ::-webkit-scrollbar {
+            width: 11px;
+            height: 11px;
+            background: transparent;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background-color: rgba(128, 128, 128, 0.52);
+            border-radius: 999px;
+            border: 2.5px solid transparent;
+            background-clip: content-box;
+            min-height: 36px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background-color: rgba(128, 128, 128, 0.78);
+            border: 1.5px solid transparent;
+            background-clip: content-box;
+        }
+        ::-webkit-scrollbar-corner {
+            background: transparent;
+        }
+        @media (prefers-color-scheme: dark) {
+            ::-webkit-scrollbar-thumb {
+                background-color: rgba(255, 255, 255, 0.34);
+            }
+            ::-webkit-scrollbar-thumb:hover {
+                background-color: rgba(255, 255, 255, 0.54);
+            }
+        }
+        """
+    }
+}
+
+// MARK: - SafariColors (Adaptive Light / Dark Palette)
+
+public enum SafariColors {
+
+    private static func dynamic(light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let match = appearance.bestMatch(from: [.darkAqua, .aqua])
+            return match == .darkAqua ? dark : light
+        })
+    }
+
+    public static let startPageBackground = dynamic(
+        light: NSColor(srgbRed: 0.933, green: 0.933, blue: 0.933, alpha: 1.0), // #EEEEEE
+        dark: NSColor(srgbRed: 0.180, green: 0.180, blue: 0.188, alpha: 1.0)   // #2E2E30
+    )
+
+    public static let toolbarTint = dynamic(
+        light: NSColor(srgbRed: 0.984, green: 0.984, blue: 0.992, alpha: 0.78),
+        dark: NSColor(srgbRed: 0.173, green: 0.173, blue: 0.180, alpha: 0.78)
+    )
+
+    public static let capsuleTrackBackground = dynamic(
+        light: NSColor(srgbRed: 0.910, green: 0.910, blue: 0.918, alpha: 0.86),
+        dark: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.10)
+    )
+
+    public static let activeCapsuleBackground = dynamic(
+        light: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.94),
+        dark: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.17)
+    )
+
+    public static let capsuleHoverBackground = dynamic(
+        light: NSColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.05),
+        dark: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.08)
+    )
+
+    public static let capsuleRimHighlight = dynamic(
+        light: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.85),
+        dark: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.22)
+    )
+
+    public static let capsuleBorder = dynamic(
+        light: NSColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.08),
+        dark: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.14)
+    )
+
+    public static let sidebarBackground = dynamic(
+        light: NSColor(srgbRed: 0.953, green: 0.953, blue: 0.957, alpha: 0.84),
+        dark: NSColor(srgbRed: 0.165, green: 0.165, blue: 0.173, alpha: 0.84)
+    )
+
+    public static let sidebarSelectedRow = dynamic(
+        light: NSColor(srgbRed: 0.0, green: 0.478, blue: 1.0, alpha: 0.12),
+        dark: NSColor(srgbRed: 0.039, green: 0.518, blue: 1.0, alpha: 0.22)
+    )
+
+    public static let privacyCardBackground = dynamic(
+        light: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.74),
+        dark: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.12)
+    )
+
+    public static let privacySubCardBackground = dynamic(
+        light: NSColor(srgbRed: 0.961, green: 0.961, blue: 0.965, alpha: 0.92),
+        dark: NSColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.72)
+    )
+
+    public static let settingsSelectedTabBackground = dynamic(
+        light: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.96),
+        dark: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.14)
+    )
+
+    public static let loadingBarBlue = Color.accentColor
+    public static let focusRing = Color.accentColor
+    public static let privacyShieldGreen = Color(red: 0.20, green: 0.78, blue: 0.35)
+    public static let privateModeChromeTint = dynamic(
+        light: NSColor(srgbRed: 0.24, green: 0.22, blue: 0.30, alpha: 0.18),
+        dark: NSColor(srgbRed: 0.14, green: 0.12, blue: 0.22, alpha: 0.42)
+    )
+
+    public static let primaryText = Color.primary
+    public static let secondaryText = Color.secondary
+    public static let tertiaryText = Color(nsColor: .tertiaryLabelColor)
+    public static let divider = Color(nsColor: .separatorColor)
+}
+
+// MARK: - SafariTypography
+
+public enum SafariTypography {
+    public static let urlBar = Font.system(size: 13, weight: .regular)
+    public static let urlBarEditing = Font.system(size: 13, weight: .regular)
+    public static let tabTitle = Font.system(size: 12, weight: .regular)
+    public static let tabTitleActive = Font.system(size: 12, weight: .medium)
+
+    public static let startPageSectionTitle = Font.system(size: 20, weight: .bold)
+    public static let startPageAction = Font.system(size: 13, weight: .regular)
+    public static let favoriteLabel = Font.system(size: 11, weight: .regular)
+    public static let favoriteMonogram = Font.system(size: 32, weight: .medium, design: .rounded)
+
+    public static let privacyBody = Font.system(size: 14, weight: .regular)
+    public static let privacyMetricCaption = Font.system(size: 11, weight: .regular)
+    public static let privacyMetricValue = Font.system(size: 22, weight: .semibold, design: .rounded)
+    public static let privacyHighlight = Font.system(size: 15, weight: .semibold)
+
+    public static let sidebarSectionHeader = Font.system(size: 11, weight: .semibold)
+    public static let sidebarRow = Font.system(size: 13, weight: .regular)
+    public static let sidebarRowSelected = Font.system(size: 13, weight: .medium)
+
+    public static let settingsWindowTitle = Font.system(size: 13, weight: .semibold)
+    public static let settingsTabLabel = Font.system(size: 11, weight: .regular)
+    public static let settingsLabel = Font.system(size: 13, weight: .regular)
+    public static let settingsFootnote = Font.system(size: 11, weight: .regular)
+
+    public static let popoverTitle = Font.system(size: 13, weight: .semibold)
+    public static let popoverBody = Font.system(size: 12, weight: .regular)
+    public static let statusPill = Font.system(size: 11, weight: .regular)
+    public static let badge = Font.system(size: 10, weight: .semibold)
+}
+
+// MARK: - SafariSymbols (Verified SF Symbol Names)
+
+public enum SafariSymbols {
+    // Toolbar
+    public static let sidebar = "sidebar.left"
+    public static let tabGroupChevron = "chevron.down"
+    public static let newTabGroup = "plus.square.on.square"
+    public static let back = "chevron.left"
+    public static let forward = "chevron.right"
+    public static let pageSettings = "slider.horizontal.3"
+    public static let pageMenu = "rectangle.topthird.inset.filled"
+    public static let secureLock = "lock.fill"
+    public static let insecureWarning = "exclamationmark.triangle.fill"
+    public static let search = "magnifyingglass"
+    public static let reload = "arrow.clockwise"
+    public static let stop = "xmark"
+    public static let downloads = "arrow.down.circle"
+    public static let share = "square.and.arrow.up"
+    public static let newTab = "plus"
+    public static let tabOverview = "square.on.square"
+    public static let extensions = "puzzlepiece.extension"
+    public static let home = "house"
+    public static let startPage = "square.grid.3x3"
+    public static let print = "printer"
+    public static let devTools = "wrench.and.screwdriver"
+    public static let audioPlaying = "speaker.wave.2.fill"
+    public static let audioMuted = "speaker.slash.fill"
+    public static let pinned = "pin.fill"
+
+    // Sidebar & Start Page
+    public static let favorites = "star"
+    public static let bookmarks = "book"
+    public static let bookmarkFolder = "folder"
+    public static let readingList = "eyeglasses"
+    public static let history = "clock"
+    public static let privacyShield = "shield.lefthalf.filled"
+    public static let recentlyClosed = "square.on.square"
+    public static let backgroundImage = "photo"
+    public static let globe = "globe"
+
+    // Settings Panes
+    public static let settingsGeneral = "gearshape"
+    public static let settingsTabs = "square.on.square"
+    public static let settingsSearch = "magnifyingglass"
+    public static let settingsPrivacy = "hand.raised"
+    public static let settingsAppearance = "paintbrush"
+    public static let settingsExtensions = "puzzlepiece.extension"
+    public static let settingsAdvanced = "gearshape.2"
+}
+
+// MARK: - SafariAnimation
+
+public enum SafariAnimation {
+    public static let sidebarToggle = Animation.spring(response: 0.28, dampingFraction: 0.88)
+    public static let tabSwitch = Animation.spring(response: 0.22, dampingFraction: 0.90)
+    public static let tabOverview = Animation.spring(response: 0.30, dampingFraction: 0.86)
+    public static let hover = Animation.easeOut(duration: 0.12)
+    public static let loadingBar = Animation.easeOut(duration: 0.20)
+    public static let popover = Animation.spring(response: 0.24, dampingFraction: 0.85)
+}
+
+// MARK: - Native macOS 26 Liquid Glass Helpers
+
+/// Semantic Liquid Glass surface roles matching native macOS 26 Tahoe Safari.
+public enum SafariGlassSurfaceStyle: Sendable {
+    /// Standard floating toolbar button capsule or pill.
+    case regular
+    /// High-clarity translucent glass over rich content or wallpapers.
+    case clear
+    /// Recessed shared tab bar track capsule.
+    case capsuleTrack
+    /// Elevated active tab / active URL bar capsule.
+    case activeCapsule
+    /// Floating rounded Liquid Glass sidebar card.
+    case sidebar
+    /// Floating popover / Start Page card surface.
+    case popover
+}
+
+public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
+    let style: SafariGlassSurfaceStyle
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+    let intensity: Double
+
+    public init(
+        style: SafariGlassSurfaceStyle = .regular,
+        shape: S,
+        tint: Color? = nil,
+        interactive: Bool = false,
+        intensity: Double = 1.0
+    ) {
+        self.style = style
+        self.shape = shape
+        self.tint = tint
+        self.interactive = interactive
+        self.intensity = intensity
+    }
+
+    @ViewBuilder
+    public func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            switch style {
+            case .regular, .clear:
+                content
+                    .glassEffect(resolvedGlass, in: shape)
+            case .capsuleTrack:
+                content
+                    .background {
+                        shape.fill(SafariColors.capsuleTrackBackground.opacity(0.85 * intensity))
+                    }
+                    .overlay {
+                        if let tint {
+                            shape.fill(tint.opacity(0.22 * intensity))
+                                .allowsHitTesting(false)
+                        }
+                    }
+            case .activeCapsule:
+                content
+                    .background {
+                        shape
+                            .fill(SafariColors.activeCapsuleBackground.opacity(intensity))
+                            .shadow(color: .black.opacity(0.07), radius: 2.5, x: 0, y: 1)
+                    }
+                    .glassEffect(resolvedGlass, in: shape)
+            case .sidebar:
+                content
+                    .glassEffect(resolvedGlass, in: shape)
+                    .shadow(color: .black.opacity(0.10), radius: 12, x: 0, y: 4)
+            case .popover:
+                content
+                    .glassEffect(resolvedGlass, in: shape)
+                    .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 6)
+            }
+        } else {
+            content
+                .background {
+                    shape
+                        .fill(.ultraThinMaterial)
+                        .overlay {
+                            if let tint {
+                                shape.fill(tint.opacity(0.18 * intensity))
+                            }
+                        }
+                }
+                .overlay {
+                    shape
+                        .strokeBorder(SafariColors.capsuleBorder, lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                }
+        }
+    }
+
+    @available(macOS 26.0, *)
+    private var resolvedGlass: Glass {
+        var base: Glass = switch style {
+        case .clear: .clear
+        case .regular, .capsuleTrack, .activeCapsule, .sidebar, .popover: .regular
+        }
+        if let tint {
+            base = base.tint(tint.opacity(0.20 * intensity))
+        } else if style == .sidebar {
+            base = base.tint(SafariColors.sidebarBackground.opacity(0.14 * intensity))
+        }
+        if interactive {
+            base = base.interactive(true)
+        }
+        return base
+    }
+}
+
+public extension View {
+    /// Applies authentic macOS 26 Tahoe Liquid Glass (`.glassEffect`) with automatic shape & rim definition.
+    func safariGlass<S: InsettableShape>(
+        _ style: SafariGlassSurfaceStyle = .regular,
+        in shape: S = Capsule(),
+        tint: Color? = nil,
+        interactive: Bool = false,
+        intensity: Double = 1.0
+    ) -> some View {
+        modifier(SafariGlassModifier(
+            style: style,
+            shape: shape,
+            tint: tint,
+            interactive: interactive,
+            intensity: intensity
+        ))
+    }
+
+    /// Convenience for macOS 26 rounded-rectangle Liquid Glass cards (Sidebar, Privacy Report, Popovers).
+    func safariGlassCard(
+        cornerRadius: CGFloat = SafariMetrics.Sidebar.cornerRadius,
+        style: SafariGlassSurfaceStyle = .popover,
+        tint: Color? = nil,
+        intensity: Double = 1.0
+    ) -> some View {
+        safariGlass(
+            style,
+            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+            tint: tint,
+            interactive: false,
+            intensity: intensity
+        )
+    }
+}
+
+/// Wrapper over macOS 26 `GlassEffectContainer` so adjacent toolbar capsules batch & merge natively.
+public struct SafariGlassContainer<Content: View>: View {
+    private let spacing: CGFloat
+    private let content: () -> Content
+
+    public init(spacing: CGFloat = SafariMetrics.Toolbar.groupSpacing, @ViewBuilder content: @escaping () -> Content) {
+        self.spacing = spacing
+        self.content = content
+    }
+
+    public var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+    }
+}
+
+// MARK: - AppKit NSGlassEffectView & NSVisualEffectView Bridges
+
+/// AppKit `NSGlassEffectView` bridge for layering real Tahoe Liquid Glass over hardware-backed CEF NSViews.
+@available(macOS 26.0, *)
+public struct SafariNSGlassBackdrop: NSViewRepresentable {
+    public var style: NSGlassEffectView.Style
+    public var cornerRadius: CGFloat
+    public var tintColor: NSColor?
+
+    public init(
+        style: NSGlassEffectView.Style = .regular,
+        cornerRadius: CGFloat = SafariMetrics.Toolbar.capsuleCornerRadius,
+        tintColor: NSColor? = nil
+    ) {
+        self.style = style
+        self.cornerRadius = cornerRadius
+        self.tintColor = tintColor
+    }
+
+    public func makeNSView(context: Context) -> NSGlassEffectView {
+        let view = NSGlassEffectView()
+        view.style = style
+        view.cornerRadius = cornerRadius
+        view.tintColor = tintColor
+        return view
+    }
+
+    public func updateNSView(_ nsView: NSGlassEffectView, context: Context) {
+        nsView.style = style
+        nsView.cornerRadius = cornerRadius
+        nsView.tintColor = tintColor
+    }
+}
+
+/// AppKit `NSVisualEffectView` bridge for traditional vibrancy surfaces (under-window, titlebar, sheets).
+public struct SafariVisualEffectBackdrop: NSViewRepresentable {
+    public var material: NSVisualEffectView.Material
+    public var blendingMode: NSVisualEffectView.BlendingMode
+    public var state: NSVisualEffectView.State
+
+    public init(
+        material: NSVisualEffectView.Material = .underWindowBackground,
+        blendingMode: NSVisualEffectView.BlendingMode = .behindWindow,
+        state: NSVisualEffectView.State = .followsWindowActiveState
+    ) {
+        self.material = material
+        self.blendingMode = blendingMode
+        self.state = state
+    }
+
+    public func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = state
+        return view
+    }
+
+    public func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+        nsView.state = state
+    }
+}

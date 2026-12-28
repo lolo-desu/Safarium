@@ -1,0 +1,478 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Hex Color Helper
+
+enum StartPageColorHelper {
+    static func color(fromHex hex: String?) -> Color? {
+        guard let raw = hex?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let cleaned = raw.hasPrefix("#") ? String(raw.dropFirst()) : raw
+        guard cleaned.count == 6, let value = UInt64(cleaned, radix: 16) else {
+            return nil
+        }
+        let r = Double((value >> 16) & 0xFF) / 255.0
+        let g = Double((value >> 8) & 0xFF) / 255.0
+        let b = Double(value & 0xFF) / 255.0
+        return Color(red: r, green: g, blue: b)
+    }
+
+    static func deterministicColor(for seed: String) -> Color {
+        let palette: [Color] = [
+            Color(red: 0.04, green: 0.48, blue: 1.00),
+            Color(red: 0.35, green: 0.34, blue: 0.84),
+            Color(red: 0.19, green: 0.69, blue: 0.78),
+            Color(red: 0.20, green: 0.74, blue: 0.44),
+            Color(red: 0.96, green: 0.49, blue: 0.18),
+            Color(red: 0.92, green: 0.27, blue: 0.38),
+            Color(red: 0.56, green: 0.32, blue: 0.86),
+            Color(red: 0.26, green: 0.46, blue: 0.74)
+        ]
+        var hash: UInt64 = 5381
+        for byte in seed.utf8 {
+            hash = ((hash << 5) &+ hash) &+ UInt64(byte)
+        }
+        return palette[Int(hash % UInt64(palette.count))]
+    }
+
+    static let presetSwatches: [(name: String, hex: String)] = [
+        ("系统蓝", "#007AFF"),
+        ("深空灰", "#3A3A3C"),
+        ("樱花粉", "#FB7299"),
+        ("珊瑚橙", "#FF5E3A"),
+        ("翡翠绿", "#28CD41"),
+        ("紫罗兰", "#7D5FFF"),
+        ("靛青", "#2932E1"),
+        ("宝石红", "#FF2D55")
+    ]
+}
+
+// MARK: - Custom Image Cache
+
+@MainActor
+final class StartPageImageCache {
+    static let shared = StartPageImageCache()
+    private var cache: [String: NSImage] = [:]
+
+    func image(atPath path: String?) -> NSImage? {
+        guard let path, !path.isEmpty else { return nil }
+        if let cached = cache[path] {
+            return cached
+        }
+        guard FileManager.default.fileExists(atPath: path),
+              let loaded = NSImage(contentsOfFile: path)
+        else {
+            return nil
+        }
+        cache[path] = loaded
+        return loaded
+    }
+
+    func invalidate(path: String) {
+        cache.removeValue(forKey: path)
+    }
+}
+
+// MARK: - Full-Bleed Start Page Background View
+
+public struct StartPageBackgroundView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    public let config: StartPageConfig
+
+    public init(config: StartPageConfig) {
+        self.config = config
+    }
+
+    public var body: some View {
+        Group {
+            if !config.showBackgroundImage || config.backgroundPreset == .minimalSystem {
+                // Exact native macOS 26 Safari Start Page surface (#EAEAEA light / #313031 dark)
+                Color(nsColor: NSColor(name: nil) { appearance in
+                    appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                        ? NSColor(srgbRed: 49.0 / 255.0, green: 48.0 / 255.0, blue: 49.0 / 255.0, alpha: 1.0)
+                        : NSColor(srgbRed: 234.0 / 255.0, green: 234.0 / 255.0, blue: 234.0 / 255.0, alpha: 1.0)
+                })
+            } else if config.backgroundPreset == .customImage,
+                      let nsImage = StartPageImageCache.shared.image(atPath: config.customBackgroundImagePath)
+            {
+                GeometryReader { proxy in
+                    ZStack {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+
+                        // Subtle legibility veil keeping foreground typography crisp
+                        LinearGradient(
+                            colors: colorScheme == .dark
+                                ? [Color.black.opacity(0.32), Color.black.opacity(0.20), Color.black.opacity(0.38)]
+                                : [Color.white.opacity(0.18), Color.white.opacity(0.08), Color.black.opacity(0.14)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                }
+            } else {
+                StartPageProceduralWallpaper(
+                    preset: config.backgroundPreset == .customImage ? .tahoeGlass : config.backgroundPreset,
+                    colorScheme: colorScheme
+                )
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+// MARK: - Procedural macOS 26 Tahoe & Sequoia Wallpapers
+
+public struct StartPageProceduralWallpaper: View {
+    public let preset: StartPageBackgroundPreset
+    public let colorScheme: ColorScheme
+
+    public init(preset: StartPageBackgroundPreset, colorScheme: ColorScheme) {
+        self.preset = preset
+        self.colorScheme = colorScheme
+    }
+
+    public var body: some View {
+        GeometryReader { proxy in
+            let w = max(proxy.size.width, 1)
+            let h = max(proxy.size.height, 1)
+
+            ZStack {
+                baseGradient
+
+                // Sculpted atmospheric glass ribbons / radial light pools
+                switch preset {
+                case .tahoeGlass, .customImage:
+                    tahoeGlassOrbs(w: w, h: h)
+                case .sequoiaDawn:
+                    sequoiaDawnOrbs(w: w, h: h)
+                case .pacificDusk:
+                    pacificDuskOrbs(w: w, h: h)
+                case .auroraMist:
+                    auroraMistOrbs(w: w, h: h)
+                case .midnightMesh:
+                    midnightMeshOrbs(w: w, h: h)
+                case .sandDunes:
+                    sandDunesOrbs(w: w, h: h)
+                case .minimalSystem:
+                    EmptyView()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var baseGradient: some View {
+        let isDark = colorScheme == .dark
+        switch preset {
+        case .tahoeGlass, .customImage:
+            LinearGradient(
+                colors: isDark
+                    ? [Color(red: 0.06, green: 0.11, blue: 0.21), Color(red: 0.08, green: 0.15, blue: 0.24), Color(red: 0.11, green: 0.12, blue: 0.18)]
+                    : [Color(red: 0.85, green: 0.91, blue: 0.98), Color(red: 0.89, green: 0.94, blue: 0.97), Color(red: 0.93, green: 0.94, blue: 0.96)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .sequoiaDawn:
+            LinearGradient(
+                colors: isDark
+                    ? [Color(red: 0.18, green: 0.11, blue: 0.15), Color(red: 0.24, green: 0.15, blue: 0.14), Color(red: 0.09, green: 0.13, blue: 0.13)]
+                    : [Color(red: 0.98, green: 0.88, blue: 0.82), Color(red: 0.96, green: 0.82, blue: 0.78), Color(red: 0.84, green: 0.89, blue: 0.87)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .pacificDusk:
+            LinearGradient(
+                colors: isDark
+                    ? [Color(red: 0.07, green: 0.09, blue: 0.22), Color(red: 0.17, green: 0.10, blue: 0.26), Color(red: 0.14, green: 0.08, blue: 0.18)]
+                    : [Color(red: 0.78, green: 0.84, blue: 0.96), Color(red: 0.88, green: 0.82, blue: 0.94), Color(red: 0.95, green: 0.85, blue: 0.88)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        case .auroraMist:
+            LinearGradient(
+                colors: isDark
+                    ? [Color(red: 0.04, green: 0.12, blue: 0.16), Color(red: 0.06, green: 0.18, blue: 0.19), Color(red: 0.09, green: 0.10, blue: 0.19)]
+                    : [Color(red: 0.82, green: 0.95, blue: 0.93), Color(red: 0.84, green: 0.92, blue: 0.96), Color(red: 0.89, green: 0.88, blue: 0.97)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .midnightMesh:
+            LinearGradient(
+                colors: isDark
+                    ? [Color(red: 0.07, green: 0.08, blue: 0.12), Color(red: 0.10, green: 0.11, blue: 0.16), Color(red: 0.07, green: 0.07, blue: 0.09)]
+                    : [Color(red: 0.86, green: 0.88, blue: 0.93), Color(red: 0.90, green: 0.91, blue: 0.95), Color(red: 0.88, green: 0.89, blue: 0.92)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .sandDunes:
+            LinearGradient(
+                colors: isDark
+                    ? [Color(red: 0.19, green: 0.15, blue: 0.12), Color(red: 0.24, green: 0.18, blue: 0.14), Color(red: 0.13, green: 0.11, blue: 0.10)]
+                    : [Color(red: 0.97, green: 0.93, blue: 0.87), Color(red: 0.94, green: 0.88, blue: 0.80), Color(red: 0.91, green: 0.85, blue: 0.79)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .minimalSystem:
+            SafariColors.startPageBackground
+        }
+    }
+
+    @ViewBuilder
+    private func tahoeGlassOrbs(w: CGFloat, h: CGFloat) -> some View {
+        let isDark = colorScheme == .dark
+        ZStack {
+            RadialGradient(
+                colors: [
+                    Color(red: 0.18, green: 0.65, blue: 0.98).opacity(isDark ? 0.34 : 0.32),
+                    .clear
+                ],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.52
+            )
+            .offset(x: -w * 0.24, y: -h * 0.22)
+
+            RadialGradient(
+                colors: [
+                    Color(red: 0.32, green: 0.85, blue: 0.86).opacity(isDark ? 0.24 : 0.28),
+                    .clear
+                ],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.45
+            )
+            .offset(x: w * 0.28, y: -h * 0.10)
+
+            RadialGradient(
+                colors: [
+                    Color(red: 0.45, green: 0.44, blue: 0.96).opacity(isDark ? 0.22 : 0.18),
+                    .clear
+                ],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.48
+            )
+            .offset(x: w * 0.12, y: h * 0.32)
+
+            // Liquid specular diagonal sheen
+            LinearGradient(
+                colors: [.clear, Color.white.opacity(isDark ? 0.05 : 0.28), .clear],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .rotationEffect(.degrees(-14))
+            .scaleEffect(1.3)
+        }
+    }
+
+    @ViewBuilder
+    private func sequoiaDawnOrbs(w: CGFloat, h: CGFloat) -> some View {
+        let isDark = colorScheme == .dark
+        ZStack {
+            RadialGradient(
+                colors: [Color(red: 0.98, green: 0.56, blue: 0.32).opacity(isDark ? 0.30 : 0.35), .clear],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.48
+            )
+            .offset(x: -w * 0.18, y: -h * 0.20)
+
+            RadialGradient(
+                colors: [Color(red: 0.90, green: 0.36, blue: 0.52).opacity(isDark ? 0.24 : 0.22), .clear],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.46
+            )
+            .offset(x: w * 0.26, y: h * 0.06)
+
+            RadialGradient(
+                colors: [Color(red: 0.16, green: 0.52, blue: 0.44).opacity(isDark ? 0.28 : 0.18), .clear],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.45
+            )
+            .offset(x: -w * 0.10, y: h * 0.34)
+        }
+    }
+
+    @ViewBuilder
+    private func pacificDuskOrbs(w: CGFloat, h: CGFloat) -> some View {
+        let isDark = colorScheme == .dark
+        ZStack {
+            RadialGradient(
+                colors: [Color(red: 0.48, green: 0.36, blue: 0.98).opacity(isDark ? 0.34 : 0.26), .clear],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.50
+            )
+            .offset(x: -w * 0.22, y: -h * 0.18)
+
+            RadialGradient(
+                colors: [Color(red: 0.95, green: 0.42, blue: 0.62).opacity(isDark ? 0.28 : 0.24), .clear],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.45
+            )
+            .offset(x: w * 0.24, y: h * 0.18)
+        }
+    }
+
+    @ViewBuilder
+    private func auroraMistOrbs(w: CGFloat, h: CGFloat) -> some View {
+        let isDark = colorScheme == .dark
+        ZStack {
+            RadialGradient(
+                colors: [Color(red: 0.16, green: 0.86, blue: 0.64).opacity(isDark ? 0.28 : 0.26), .clear],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.48
+            )
+            .offset(x: -w * 0.20, y: -h * 0.16)
+
+            RadialGradient(
+                colors: [Color(red: 0.22, green: 0.68, blue: 0.95).opacity(isDark ? 0.26 : 0.24), .clear],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.46
+            )
+            .offset(x: w * 0.22, y: -h * 0.08)
+
+            RadialGradient(
+                colors: [Color(red: 0.54, green: 0.42, blue: 0.94).opacity(isDark ? 0.22 : 0.18), .clear],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.44
+            )
+            .offset(x: w * 0.06, y: h * 0.30)
+        }
+    }
+
+    @ViewBuilder
+    private func midnightMeshOrbs(w: CGFloat, h: CGFloat) -> some View {
+        let isDark = colorScheme == .dark
+        ZStack {
+            RadialGradient(
+                colors: [Color(red: 0.26, green: 0.42, blue: 0.88).opacity(isDark ? 0.26 : 0.22), .clear],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.50
+            )
+            .offset(x: -w * 0.25, y: -h * 0.20)
+
+            RadialGradient(
+                colors: [Color(red: 0.48, green: 0.32, blue: 0.72).opacity(isDark ? 0.20 : 0.16), .clear],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.46
+            )
+            .offset(x: w * 0.25, y: h * 0.24)
+        }
+    }
+
+    @ViewBuilder
+    private func sandDunesOrbs(w: CGFloat, h: CGFloat) -> some View {
+        let isDark = colorScheme == .dark
+        ZStack {
+            RadialGradient(
+                colors: [Color(red: 0.92, green: 0.68, blue: 0.42).opacity(isDark ? 0.28 : 0.34), .clear],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.50
+            )
+            .offset(x: -w * 0.18, y: -h * 0.18)
+
+            RadialGradient(
+                colors: [Color(red: 0.82, green: 0.48, blue: 0.36).opacity(isDark ? 0.22 : 0.22), .clear],
+                center: .center,
+                startRadius: 10,
+                endRadius: max(w, h) * 0.46
+            )
+            .offset(x: w * 0.24, y: h * 0.22)
+        }
+    }
+}
+
+// MARK: - Wallpaper Thumbnail Swatch
+
+struct StartPageWallpaperSwatch: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let preset: StartPageBackgroundPreset
+    let customImagePath: String?
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                if preset == .customImage,
+                   let img = StartPageImageCache.shared.image(atPath: customImagePath)
+                {
+                    Image(nsImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else if preset == .customImage {
+                    ZStack {
+                        Color.secondary.opacity(0.14)
+                        Image(systemName: "plus")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                } else if preset == .minimalSystem {
+                    ZStack {
+                        SafariColors.startPageBackground
+                        Image(systemName: "circle.lefthalf.filled")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    StartPageProceduralWallpaper(preset: preset, colorScheme: colorScheme)
+                }
+            }
+            .frame(width: 52, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? Color.accentColor : SafariColors.capsuleBorder,
+                        lineWidth: isSelected ? 2.2 : 0.75
+                    )
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white, Color.accentColor)
+                        .padding(2)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .help(preset.displayName)
+    }
+}
+
+// MARK: - Local Image File Picker
+
+@MainActor
+enum StartPageBackgroundPicker {
+    static func chooseCustomImage(completion: @escaping (String) -> Void) {
+        let panel = NSOpenPanel()
+        panel.title = "选择起始页背景图像"
+        panel.prompt = "选择"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.image, .png, .jpeg, .heic, .webP]
+
+        if panel.runModal() == .OK, let url = panel.url {
+            StartPageImageCache.shared.invalidate(path: url.path)
+            completion(url.path)
+        }
+    }
+}

@@ -1,0 +1,1112 @@
+import AppKit
+import Combine
+import Foundation
+
+// MARK: - Per-Window Observable State
+
+/// Holds all tab, sidebar, toolbar overlay, and dialog state for a single Safarium browser window.
+@MainActor
+public final class BrowserWindowState: ObservableObject, Identifiable {
+    public let id: UUID
+    public let isPrivate: Bool
+    public unowned let appState: AppState
+
+    @Published public var tabs: [TabItem] = []
+    @Published public var activeTabId: UUID?
+    @Published public var selectedTabGroupId: UUID? = nil
+
+    // Chrome UI state
+    @Published public var isSidebarVisible: Bool = false
+    @Published public var sidebarSection: SidebarSection = .tabGroups
+    @Published public var isTabOverviewVisible: Bool = false
+    @Published public var isCustomizeToolbarPresented: Bool = false
+    @Published public var isAddressBarFocused: Bool = false
+    @Published public var addressBarDraftText: String = ""
+
+    // Overlays & popovers
+    @Published public var isFindBarVisible: Bool = false
+    @Published public var findQuery: String = ""
+    @Published public var findMatchCase: Bool = false
+    @Published public var findResult: BrowserFindResult?
+    @Published public var hoverURL: String?
+    @Published public var isDownloadsPopoverPresented: Bool = false
+    @Published public var isSiteInfoPopoverPresented: Bool = false
+    @Published public var isExtensionsPopoverPresented: Bool = false
+    @Published public var isTabGroupsPopoverPresented: Bool = false
+
+    // Native modal dialogs wired from CEF
+    @Published public var pendingJSDialog: BrowserJSDialogRequest?
+    @Published public var pendingHTTPAuth: BrowserHTTPAuthRequest?
+
+    // Transient UI toast
+    @Published public var statusToastMessage: String?
+
+    public init(id: UUID = UUID(), isPrivate: Bool = false, appState: AppState) {
+        self.id = id
+        self.isPrivate = isPrivate
+        self.appState = appState
+    }
+
+    public var visibleTabs: [TabItem] {
+        tabs.filter { $0.groupId == selectedTabGroupId }
+    }
+
+    public var pinnedVisibleTabs: [TabItem] {
+        visibleTabs.filter(\.isPinned)
+    }
+
+    public var unpinnedVisibleTabs: [TabItem] {
+        visibleTabs.filter { !$0.isPinned }
+    }
+
+    public var activeTab: TabItem? {
+        guard let activeTabId else { return visibleTabs.first ?? tabs.first }
+        return tabs.first(where: { $0.id == activeTabId }) ?? visibleTabs.first ?? tabs.first
+    }
+
+    public func tabIndex(for id: UUID) -> Int? {
+        tabs.firstIndex(where: { $0.id == id })
+    }
+
+    public func showToast(_ message: String) {
+        statusToastMessage = message
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.4))
+            if self?.statusToastMessage == message {
+                self?.statusToastMessage = nil
+            }
+        }
+    }
+}
+
+// MARK: - Global Shared AppState
+
+/// Single source of truth for Safarium's persistent data, browser engine coordination,
+/// and multi-window tab operations.
+@MainActor
+public final class AppState: ObservableObject, BrowserEngineDelegate {
+    public static let bookmarksFilename = "bookmarks.json"
+    public static let readingListFilename = "reading_list.json"
+    public static let historyFilename = "history.json"
+    public static let tabGroupsFilename = "tab_groups.json"
+    public static let privacyStatsFilename = "privacy_stats.json"
+    public static let closedTabsFilename = "closed_tabs.json"
+
+    public let engine: any BrowserEngineProtocol
+    public let settingsStore: SettingsStore
+    public let persistence: PersistenceManager
+
+    // Persistent Collections
+    @Published public var bookmarks: [BookmarkItem] = [] {
+        didSet { persistence.save(bookmarks, to: Self.bookmarksFilename) }
+    }
+    @Published public var readingList: [ReadingListItem] = [] {
+        didSet { persistence.save(readingList, to: Self.readingListFilename) }
+    }
+    @Published public var history: [HistoryEntry] = [] {
+        didSet { persistence.save(history, to: Self.historyFilename) }
+    }
+    @Published public var tabGroups: [TabGroup] = [] {
+        didSet { persistence.save(tabGroups, to: Self.tabGroupsFilename) }
+    }
+    @Published public var recentlyClosedTabs: [ClosedTabRecord] = [] {
+        didSet { persistence.save(recentlyClosedTabs, to: Self.closedTabsFilename) }
+    }
+    @Published public var privacyStats: PrivacyStats = PrivacyStats() {
+        didSet { persistence.save(privacyStats, to: Self.privacyStatsFilename) }
+    }
+
+    // Runtime Collections
+    @Published public var downloads: [DownloadItem] = []
+    @Published public var faviconImages: [String: NSImage] = [:]
+    @Published public var engineCapabilities: BrowserEngineCapabilities = BrowserEngineCapabilities()
+    @Published public var windows: [BrowserWindowState] = []
+    @Published public var activeWindowId: UUID?
+    @Published public var selectedSettingsPane: SettingsPaneKind = .general
+
+    public var activeWindow: BrowserWindowState? {
+        if let activeWindowId, let found = windows.first(where: { $0.id == activeWindowId }) {
+            return found
+        }
+        return windows.first
+    }
+
+    // Callbacks wired by SafariumApp / WindowCoordinator
+    public var onOpenNewWindow: ((_ isPrivate: Bool, _ initialURL: String?) -> BrowserWindowState)?
+    public var onOpenSettingsWindow: ((_ pane: SettingsPaneKind) -> Void)?
+    public var onWindowShouldClose: ((_ windowId: UUID) -> Void)?
+
+    private var handleToLocation: [BrowserTabHandle: (windowId: UUID, tabId: UUID)] = [:]
+    private var cancellables: Set<AnyCancellable> = []
+
+    public init(
+        engine: any BrowserEngineProtocol,
+        settingsStore: SettingsStore? = nil,
+        persistence: PersistenceManager = .shared
+    ) {
+        self.engine = engine
+        self.settingsStore = settingsStore ?? SettingsStore(persistence: persistence)
+        self.persistence = persistence
+
+        self.bookmarks = persistence.load([BookmarkItem].self, from: Self.bookmarksFilename)
+            ?? PersistenceManager.defaultBookmarks()
+        self.readingList = persistence.load([ReadingListItem].self, from: Self.readingListFilename)
+            ?? PersistenceManager.defaultReadingList()
+        self.history = persistence.load([HistoryEntry].self, from: Self.historyFilename) ?? []
+        self.tabGroups = persistence.load([TabGroup].self, from: Self.tabGroupsFilename)
+            ?? PersistenceManager.defaultTabGroups()
+        self.recentlyClosedTabs = persistence.load([ClosedTabRecord].self, from: Self.closedTabsFilename) ?? []
+        self.privacyStats = persistence.load(PrivacyStats.self, from: Self.privacyStatsFilename) ?? PrivacyStats()
+
+        self.engine.delegate = self
+        self.engineCapabilities = engine.capabilities
+        self.settingsStore.bind(engine: engine)
+
+        pruneExpiredHistory()
+
+        self.settingsStore.objectWillChange
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
+    }
+
+    // MARK: - Window Lifecycle
+
+    public func registerWindow(isPrivate: Bool = false, initialURL: String? = nil) -> BrowserWindowState {
+        let win = BrowserWindowState(isPrivate: isPrivate, appState: self)
+        windows.append(win)
+        activeWindowId = win.id
+
+        let resolvedInitialURL: String
+        if let initialURL {
+            resolvedInitialURL = initialURL
+        } else {
+            switch settingsStore.settings.newWindowOpensWith {
+            case .startPage: resolvedInitialURL = SafariumURL.startPage
+            case .homepage: resolvedInitialURL = settingsStore.settings.homepageURL
+            case .emptyPage: resolvedInitialURL = SafariumURL.blankPage
+            }
+        }
+        _ = createTab(in: win, urlString: resolvedInitialURL, select: true)
+        return win
+    }
+
+    public func unregisterWindow(_ windowState: BrowserWindowState) {
+        for tab in windowState.tabs {
+            if let handle = tab.engineHandle {
+                handleToLocation.removeValue(forKey: handle)
+                engine.destroyTab(handle)
+            }
+        }
+        windows.removeAll { $0.id == windowState.id }
+        if activeWindowId == windowState.id {
+            activeWindowId = windows.last?.id
+        }
+    }
+
+    public var primaryWindow: BrowserWindowState? {
+        activeWindow ?? windows.first
+    }
+
+    public func openCustomizeToolbar() {
+        primaryWindow?.isCustomizeToolbarPresented = true
+    }
+
+    public func openSettings(pane: SettingsPaneKind = .general) {
+        selectedSettingsPane = pane
+        onOpenSettingsWindow?(pane)
+    }
+
+    public func setCurrentPageAsHomepage() {
+        guard let url = primaryWindow?.activeTab?.urlString, !SafariumURL.isStartPage(url) else { return }
+        settingsStore.settings.homepageURL = url
+    }
+
+    // MARK: - Tab Operations
+
+    @discardableResult
+    public func createTab(
+        in window: BrowserWindowState? = nil,
+        urlString: String? = nil,
+        groupId: UUID? = nil,
+        select: Bool = true,
+        afterTabId: UUID? = nil
+    ) -> TabItem? {
+        guard let targetWindow = window ?? primaryWindow else { return nil }
+
+        let targetURL: String
+        if let urlString {
+            targetURL = urlString
+        } else {
+            switch settingsStore.settings.newTabOpensWith {
+            case .startPage: targetURL = SafariumURL.startPage
+            case .homepage: targetURL = settingsStore.settings.homepageURL
+            case .emptyPage: targetURL = SafariumURL.blankPage
+            }
+        }
+
+        let resolvedGroupId = groupId ?? targetWindow.selectedTabGroupId
+        var tab = TabItem(
+            urlString: targetURL,
+            title: SafariumURL.isStartPage(targetURL) ? "起始页" : SafariumURL.displayDomain(for: targetURL),
+            isPrivate: targetWindow.isPrivate,
+            groupId: resolvedGroupId
+        )
+
+        if !tab.isStartPage {
+            let created = engine.createTab(initialURL: targetURL, isPrivate: targetWindow.isPrivate)
+            tab.engineHandle = created.handle
+            tab.isLoading = true
+            tab.loadingProgress = 0.12
+            handleToLocation[created.handle] = (targetWindow.id, tab.id)
+        }
+
+        if let afterTabId, let idx = targetWindow.tabs.firstIndex(where: { $0.id == afterTabId }) {
+            targetWindow.tabs.insert(tab, at: idx + 1)
+        } else {
+            targetWindow.tabs.append(tab)
+        }
+
+        if select {
+            selectTab(tab.id, in: targetWindow)
+        }
+        return tab
+    }
+
+    public func selectTab(_ tabId: UUID, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow else { return }
+        guard let idx = targetWindow.tabs.firstIndex(where: { $0.id == tabId }) else { return }
+
+        // Hide previous engine tab
+        if let prevId = targetWindow.activeTabId,
+           prevId != tabId,
+           let prevTab = targetWindow.tabs.first(where: { $0.id == prevId }),
+           let prevHandle = prevTab.engineHandle
+        {
+            engine.hideTab(prevHandle)
+        }
+
+        targetWindow.tabs[idx].lastAccessedAt = Date()
+        targetWindow.selectedTabGroupId = targetWindow.tabs[idx].groupId
+        targetWindow.activeTabId = tabId
+        targetWindow.isTabOverviewVisible = false
+        targetWindow.hoverURL = nil
+
+        let selected = targetWindow.tabs[idx]
+        if let handle = selected.engineHandle, !selected.isStartPage {
+            engine.showTab(handle)
+        }
+    }
+
+    public func navigateActiveTab(to rawInput: String, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow else { return }
+        guard let tabId = targetWindow.activeTabId else {
+            let normalized = SafariumURL.normalizedURLOrSearch(rawInput, searchEngine: settingsStore.settings.searchEngine)
+            _ = createTab(in: targetWindow, urlString: normalized, select: true)
+            return
+        }
+        navigate(tabId: tabId, to: rawInput, in: targetWindow)
+    }
+
+    public func navigate(tabId: UUID, to rawInput: String, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow else { return }
+        guard let idx = targetWindow.tabs.firstIndex(where: { $0.id == tabId }) else { return }
+
+        let normalized = SafariumURL.normalizedURLOrSearch(rawInput, searchEngine: settingsStore.settings.searchEngine)
+        let wasStartPage = targetWindow.tabs[idx].isStartPage
+
+        if SafariumURL.isStartPage(normalized) {
+            if let handle = targetWindow.tabs[idx].engineHandle {
+                engine.hideTab(handle)
+            }
+            targetWindow.tabs[idx].urlString = SafariumURL.startPage
+            targetWindow.tabs[idx].title = "起始页"
+            targetWindow.tabs[idx].isLoading = false
+            targetWindow.tabs[idx].loadingProgress = 0
+            targetWindow.tabs[idx].isHTTPS = false
+            targetWindow.tabs[idx].certificate = nil
+            targetWindow.isAddressBarFocused = false
+            return
+        }
+
+        if wasStartPage {
+            targetWindow.tabs[idx].hasStartPageBackEntry = true
+        }
+        targetWindow.tabs[idx].urlString = normalized
+        targetWindow.tabs[idx].isLoading = true
+        targetWindow.tabs[idx].loadingProgress = 0.1
+        targetWindow.isAddressBarFocused = false
+
+        if let handle = targetWindow.tabs[idx].engineHandle {
+            engine.showTab(handle)
+            engine.navigate(handle, to: normalized)
+        } else {
+            let created = engine.createTab(initialURL: normalized, isPrivate: targetWindow.isPrivate)
+            targetWindow.tabs[idx].engineHandle = created.handle
+            handleToLocation[created.handle] = (targetWindow.id, tabId)
+            engine.showTab(created.handle)
+        }
+    }
+
+    public func closeTab(_ tabId: UUID, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow else { return }
+        guard let idx = targetWindow.tabs.firstIndex(where: { $0.id == tabId }) else { return }
+
+        let closingTab = targetWindow.tabs[idx]
+
+        // Record in recently closed if not private & not start page
+        if !closingTab.isPrivate, !closingTab.isStartPage {
+            let record = ClosedTabRecord(
+                urlString: closingTab.urlString,
+                title: closingTab.displayTitle,
+                faviconURL: closingTab.faviconURL,
+                closedAt: Date(),
+                groupId: closingTab.groupId
+            )
+            recentlyClosedTabs.insert(record, at: 0)
+            if recentlyClosedTabs.count > 30 {
+                recentlyClosedTabs = Array(recentlyClosedTabs.prefix(30))
+            }
+        }
+
+        if let handle = closingTab.engineHandle {
+            handleToLocation.removeValue(forKey: handle)
+            engine.destroyTab(handle)
+        }
+
+        let sameGroupBefore = targetWindow.visibleTabs
+        let groupPos = sameGroupBefore.firstIndex(where: { $0.id == tabId }) ?? 0
+
+        targetWindow.tabs.remove(at: idx)
+
+        let remainingInGroup = targetWindow.visibleTabs
+        if remainingInGroup.isEmpty {
+            if targetWindow.tabs.isEmpty {
+                // Keep window alive with a fresh Start Page tab unless multiple windows exist
+                if windows.count > 1 {
+                    onWindowShouldClose?(targetWindow.id)
+                } else {
+                    _ = createTab(in: targetWindow, urlString: SafariumURL.startPage, select: true)
+                }
+            } else {
+                // Fall back to another group or ungrouped tabs
+                targetWindow.selectedTabGroupId = targetWindow.tabs.last?.groupId
+                if let fallback = targetWindow.visibleTabs.last {
+                    selectTab(fallback.id, in: targetWindow)
+                }
+            }
+        } else if targetWindow.activeTabId == tabId {
+            let nextIndex = min(groupPos, remainingInGroup.count - 1)
+            selectTab(remainingInGroup[nextIndex].id, in: targetWindow)
+        }
+    }
+
+    public func closeOtherTabs(except tabId: UUID, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow else { return }
+        let toClose = targetWindow.visibleTabs.filter { $0.id != tabId && !$0.isPinned }.map(\.id)
+        for id in toClose {
+            closeTab(id, in: targetWindow)
+        }
+    }
+
+    public func duplicateTab(_ tabId: UUID, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow,
+              let tab = targetWindow.tabs.first(where: { $0.id == tabId })
+        else { return }
+        _ = createTab(in: targetWindow, urlString: tab.urlString, groupId: tab.groupId, select: true, afterTabId: tabId)
+    }
+
+    public func togglePinTab(_ tabId: UUID, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow,
+              let idx = targetWindow.tabs.firstIndex(where: { $0.id == tabId })
+        else { return }
+        targetWindow.tabs[idx].isPinned.toggle()
+        // Keep pinned tabs grouped at the front of the tab array
+        let tab = targetWindow.tabs.remove(at: idx)
+        if tab.isPinned {
+            let insertAt = targetWindow.tabs.lastIndex(where: \.isPinned).map { $0 + 1 } ?? 0
+            targetWindow.tabs.insert(tab, at: insertAt)
+        } else {
+            let insertAt = targetWindow.tabs.lastIndex(where: \.isPinned).map { $0 + 1 } ?? 0
+            targetWindow.tabs.insert(tab, at: insertAt)
+        }
+    }
+
+    public func toggleMuteTab(_ tabId: UUID, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow,
+              let idx = targetWindow.tabs.firstIndex(where: { $0.id == tabId })
+        else { return }
+        let newMuted = !targetWindow.tabs[idx].isMuted
+        targetWindow.tabs[idx].isMuted = newMuted
+        if let handle = targetWindow.tabs[idx].engineHandle {
+            engine.setMuted(newMuted, for: handle)
+        }
+    }
+
+    public func moveTab(_ tabId: UUID, toGroup groupId: UUID?, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow,
+              let idx = targetWindow.tabs.firstIndex(where: { $0.id == tabId })
+        else { return }
+        targetWindow.tabs[idx].groupId = groupId
+        if targetWindow.activeTabId == tabId {
+            targetWindow.selectedTabGroupId = groupId
+        }
+    }
+
+    public func reorderTab(_ sourceId: UUID, before targetId: UUID, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow,
+              sourceId != targetId,
+              let fromIdx = targetWindow.tabs.firstIndex(where: { $0.id == sourceId }),
+              let toIdx = targetWindow.tabs.firstIndex(where: { $0.id == targetId })
+        else { return }
+        let moving = targetWindow.tabs.remove(at: fromIdx)
+        let adjustedTarget = fromIdx < toIdx ? toIdx - 1 : toIdx
+        targetWindow.tabs.insert(moving, at: max(0, min(targetWindow.tabs.count, adjustedTarget)))
+    }
+
+    public func reopenLastClosedTab(in window: BrowserWindowState? = nil) {
+        guard let first = recentlyClosedTabs.first else { return }
+        reopenClosedTab(first, in: window)
+    }
+
+    public func reopenClosedTab(_ record: ClosedTabRecord, in window: BrowserWindowState? = nil) {
+        recentlyClosedTabs.removeAll { $0.id == record.id }
+        _ = createTab(in: window, urlString: record.urlString, groupId: record.groupId, select: true)
+    }
+
+    public func cycleTab(delta: Int, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow else { return }
+        let list = targetWindow.visibleTabs
+        guard list.count > 1,
+              let activeId = targetWindow.activeTabId,
+              let currentIdx = list.firstIndex(where: { $0.id == activeId })
+        else { return }
+        let nextIdx = (currentIdx + delta + list.count) % list.count
+        selectTab(list[nextIdx].id, in: targetWindow)
+    }
+
+    public func selectTabByNumber(_ number: Int, in window: BrowserWindowState? = nil) {
+        guard settingsStore.settings.enableCmdNumberTabSwitching,
+              let targetWindow = window ?? primaryWindow
+        else { return }
+        let list = targetWindow.visibleTabs
+        guard !list.isEmpty else { return }
+        if number == 9 {
+            if let last = list.last { selectTab(last.id, in: targetWindow) }
+        } else if number >= 1, number <= list.count {
+            selectTab(list[number - 1].id, in: targetWindow)
+        }
+    }
+
+    // MARK: - Navigation & Page Actions
+
+    public func goBack(in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow,
+              let tab = targetWindow.activeTab
+        else { return }
+
+        if let handle = tab.engineHandle, tab.canGoBack {
+            engine.goBack(handle)
+        } else if !tab.isStartPage, tab.hasStartPageBackEntry {
+            navigate(tabId: tab.id, to: SafariumURL.startPage, in: targetWindow)
+        }
+    }
+
+    public func goForward(in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow,
+              let tab = targetWindow.activeTab,
+              let handle = tab.engineHandle
+        else { return }
+
+        if tab.isStartPage {
+            // Re-show the underlying engine tab
+            if let state = engine.currentState(for: handle), !state.urlString.isEmpty {
+                if let idx = targetWindow.tabIndex(for: tab.id) {
+                    targetWindow.tabs[idx].urlString = state.urlString
+                    targetWindow.tabs[idx].title = state.title
+                    targetWindow.tabs[idx].isHTTPS = state.isHTTPS
+                }
+                engine.showTab(handle)
+            }
+        } else if tab.canGoForward {
+            engine.goForward(handle)
+        }
+    }
+
+    public func reloadOrStop(in window: BrowserWindowState? = nil, ignoreCache: Bool = false) {
+        guard let targetWindow = window ?? primaryWindow,
+              let tab = targetWindow.activeTab,
+              let handle = tab.engineHandle,
+              !tab.isStartPage
+        else { return }
+
+        if tab.isLoading {
+            engine.stopLoading(handle)
+        } else {
+            engine.reload(handle, ignoreCache: ignoreCache)
+        }
+    }
+
+    public func zoomIn(in window: BrowserWindowState? = nil) {
+        guard let tab = (window ?? primaryWindow)?.activeTab, let handle = tab.engineHandle else { return }
+        engine.zoomIn(handle)
+    }
+
+    public func zoomOut(in window: BrowserWindowState? = nil) {
+        guard let tab = (window ?? primaryWindow)?.activeTab, let handle = tab.engineHandle else { return }
+        engine.zoomOut(handle)
+    }
+
+    public func resetZoom(in window: BrowserWindowState? = nil) {
+        guard let tab = (window ?? primaryWindow)?.activeTab, let handle = tab.engineHandle else { return }
+        engine.resetZoom(handle)
+    }
+
+    public func openDevTools(in window: BrowserWindowState? = nil) {
+        guard let tab = (window ?? primaryWindow)?.activeTab, let handle = tab.engineHandle, !tab.isStartPage else { return }
+        engine.openDevTools(for: handle)
+    }
+
+    public func printActivePage(in window: BrowserWindowState? = nil) {
+        guard let tab = (window ?? primaryWindow)?.activeTab, let handle = tab.engineHandle, !tab.isStartPage else { return }
+        engine.printPage(handle)
+    }
+
+    public func viewSource(in window: BrowserWindowState? = nil) {
+        guard let tab = (window ?? primaryWindow)?.activeTab, let handle = tab.engineHandle, !tab.isStartPage else { return }
+        engine.viewSource(handle)
+    }
+
+    public func navigationHistoryEntriesForActiveTab(in window: BrowserWindowState? = nil) -> [BrowserHistoryEntry] {
+        guard let tab = (window ?? primaryWindow)?.activeTab, let handle = tab.engineHandle else { return [] }
+        return engine.navigationHistoryEntries(for: handle)
+    }
+
+    // MARK: - Find-in-Page
+
+    public func performFind(query: String, forward: Bool = true, findNext: Bool = false, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow,
+              let tab = targetWindow.activeTab,
+              let handle = tab.engineHandle,
+              !tab.isStartPage
+        else { return }
+
+        targetWindow.findQuery = query
+        if query.isEmpty {
+            engine.stopFinding(handle, clearSelection: true)
+            targetWindow.findResult = nil
+        } else {
+            engine.find(handle, text: query, forward: forward, matchCase: targetWindow.findMatchCase, findNext: findNext)
+        }
+    }
+
+    public func closeFindBar(in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow else { return }
+        targetWindow.isFindBarVisible = false
+        targetWindow.findResult = nil
+        if let handle = targetWindow.activeTab?.engineHandle {
+            engine.stopFinding(handle, clearSelection: true)
+        }
+    }
+
+    // MARK: - Tab Groups
+
+    @discardableResult
+    public func createTabGroup(name: String, iconName: String = "square.on.square") -> TabGroup {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let group = TabGroup(name: trimmed.isEmpty ? "新建标签页组" : trimmed, iconName: iconName)
+        tabGroups.append(group)
+        return group
+    }
+
+    public func renameTabGroup(id: UUID, to newName: String) {
+        guard let idx = tabGroups.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            tabGroups[idx].name = trimmed
+        }
+    }
+
+    public func deleteTabGroup(id: UUID) {
+        tabGroups.removeAll { $0.id == id }
+        for win in windows {
+            for idx in win.tabs.indices where win.tabs[idx].groupId == id {
+                win.tabs[idx].groupId = nil
+            }
+            if win.selectedTabGroupId == id {
+                win.selectedTabGroupId = nil
+                if let first = win.visibleTabs.first {
+                    selectTab(first.id, in: win)
+                }
+            }
+        }
+    }
+
+    public func selectTabGroup(_ groupId: UUID?, in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow else { return }
+        targetWindow.selectedTabGroupId = groupId
+        if let first = targetWindow.visibleTabs.first {
+            selectTab(first.id, in: targetWindow)
+        } else {
+            _ = createTab(in: targetWindow, urlString: SafariumURL.startPage, groupId: groupId, select: true)
+        }
+    }
+
+    public func tabsCount(inGroup groupId: UUID?, window: BrowserWindowState? = nil) -> Int {
+        guard let targetWindow = window ?? primaryWindow else { return 0 }
+        return targetWindow.tabs.filter { $0.groupId == groupId }.count
+    }
+
+    // MARK: - Bookmarks & Favorites
+
+    public var favoriteBookmarks: [BookmarkItem] {
+        var collected: [BookmarkItem] = []
+        func walk(_ items: [BookmarkItem], insideFavoritesFolder: Bool) {
+            for item in items {
+                if item.isFolder {
+                    walk(item.children, insideFavoritesFolder: insideFavoritesFolder || item.title == "个人收藏")
+                } else if item.isFavorite || insideFavoritesFolder {
+                    collected.append(item)
+                }
+            }
+        }
+        walk(bookmarks, insideFavoritesFolder: false)
+        return collected
+    }
+
+    public func addFavorite(title: String, urlString: String, iconColorHex: String? = nil) {
+        let normalized = SafariumURL.normalizedURLOrSearch(urlString, searchEngine: settingsStore.settings.searchEngine)
+        let item = BookmarkItem.favorite(title: title, urlString: normalized, iconColorHex: iconColorHex)
+        if let favIdx = bookmarks.firstIndex(where: { $0.isFolder && $0.title == "个人收藏" }) {
+            bookmarks[favIdx].children.append(item)
+        } else {
+            bookmarks.insert(BookmarkItem.folder(title: "个人收藏", children: [item]), at: 0)
+        }
+    }
+
+    public func addBookmark(title: String, urlString: String, toFolderId folderId: UUID? = nil, isFavorite: Bool = false) {
+        let normalized = SafariumURL.normalizedURLOrSearch(urlString, searchEngine: settingsStore.settings.searchEngine)
+        let item = BookmarkItem(title: title, urlString: normalized, isFavorite: isFavorite)
+        if let folderId {
+            if insertBookmark(item, intoFolderId: folderId, list: &bookmarks) {
+                return
+            }
+        }
+        if isFavorite {
+            addFavorite(title: title, urlString: normalized)
+        } else {
+            bookmarks.append(item)
+        }
+    }
+
+    public func addBookmarkFolder(title: String, parentFolderId: UUID? = nil) {
+        let folder = BookmarkItem.folder(title: title)
+        if let parentFolderId, insertBookmark(folder, intoFolderId: parentFolderId, list: &bookmarks) {
+            return
+        }
+        bookmarks.append(folder)
+    }
+
+    public func updateBookmark(id: UUID, title: String, urlString: String) {
+        _ = mutateBookmark(id: id, list: &bookmarks) { item in
+            item.title = title
+            if !item.isFolder {
+                item.urlString = urlString
+            }
+        }
+    }
+
+    public func deleteBookmark(id: UUID) {
+        removeBookmark(id: id, list: &bookmarks)
+    }
+
+    public func bookmarkCurrentPage(in window: BrowserWindowState? = nil, isFavorite: Bool = true) {
+        guard let targetWindow = window ?? primaryWindow,
+              let tab = targetWindow.activeTab,
+              !tab.isStartPage
+        else { return }
+        addBookmark(title: tab.displayTitle, urlString: tab.urlString, isFavorite: isFavorite)
+        targetWindow.showToast("已添加到\(isFavorite ? "个人收藏" : "书签")")
+    }
+
+    @discardableResult
+    public func importSafariBookmarks() -> BookmarkImportResult {
+        let result = BookmarkImporter.importFromSafari()
+        if case let .success(_, folder) = result {
+            bookmarks.append(folder)
+        }
+        return result
+    }
+
+    @discardableResult
+    public func importChromeBookmarks() -> BookmarkImportResult {
+        let result = BookmarkImporter.importFromChrome()
+        if case let .success(_, folder) = result {
+            bookmarks.append(folder)
+        }
+        return result
+    }
+
+    private func insertBookmark(_ item: BookmarkItem, intoFolderId folderId: UUID, list: inout [BookmarkItem]) -> Bool {
+        for idx in list.indices {
+            if list[idx].id == folderId && list[idx].isFolder {
+                list[idx].children.append(item)
+                return true
+            }
+            if list[idx].isFolder, insertBookmark(item, intoFolderId: folderId, list: &list[idx].children) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func mutateBookmark(id: UUID, list: inout [BookmarkItem], transform: (inout BookmarkItem) -> Void) -> Bool {
+        for idx in list.indices {
+            if list[idx].id == id {
+                transform(&list[idx])
+                return true
+            }
+            if list[idx].isFolder, mutateBookmark(id: id, list: &list[idx].children, transform: transform) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func removeBookmark(id: UUID, list: inout [BookmarkItem]) {
+        list.removeAll { $0.id == id }
+        for idx in list.indices where list[idx].isFolder {
+            removeBookmark(id: id, list: &list[idx].children)
+        }
+    }
+
+    // MARK: - Reading List
+
+    public func addToReadingList(title: String, urlString: String, summary: String = "") {
+        guard !SafariumURL.isStartPage(urlString) else { return }
+        if readingList.contains(where: { $0.urlString == urlString }) { return }
+        let item = ReadingListItem(title: title, urlString: urlString, summary: summary)
+        readingList.insert(item, at: 0)
+    }
+
+    public func addCurrentPageToReadingList(in window: BrowserWindowState? = nil) {
+        guard let targetWindow = window ?? primaryWindow,
+              let tab = targetWindow.activeTab,
+              !tab.isStartPage
+        else { return }
+        addToReadingList(title: tab.displayTitle, urlString: tab.urlString)
+        targetWindow.showToast("已添加到阅读列表")
+    }
+
+    public func toggleReadingListRead(id: UUID) {
+        guard let idx = readingList.firstIndex(where: { $0.id == id }) else { return }
+        readingList[idx].isRead.toggle()
+    }
+
+    public func removeReadingListItem(id: UUID) {
+        readingList.removeAll { $0.id == id }
+    }
+
+    // MARK: - History & Frequently Visited
+
+    public func recordHistoryVisit(urlString: String, title: String, faviconURL: String? = nil) {
+        guard !SafariumURL.isStartPage(urlString), urlString != SafariumURL.blankPage else { return }
+        let domain = SafariumURL.displayDomain(for: urlString)
+        if let idx = history.firstIndex(where: { $0.urlString == urlString }) {
+            var entry = history.remove(at: idx)
+            entry.title = title.isEmpty ? entry.title : title
+            entry.visitedAt = Date()
+            entry.visitCount += 1
+            if let faviconURL { entry.faviconURL = faviconURL }
+            history.insert(entry, at: 0)
+        } else {
+            let entry = HistoryEntry(
+                title: title.isEmpty ? domain : title,
+                urlString: urlString,
+                domain: domain,
+                faviconURL: faviconURL,
+                visitedAt: Date(),
+                visitCount: 1
+            )
+            history.insert(entry, at: 0)
+            if history.count > 2000 {
+                history = Array(history.prefix(2000))
+            }
+        }
+    }
+
+    public var frequentlyVisitedSites: [HistoryEntry] {
+        let sorted = history.sorted { lhs, rhs in
+            if lhs.visitCount != rhs.visitCount { return lhs.visitCount > rhs.visitCount }
+            return lhs.visitedAt > rhs.visitedAt
+        }
+        return Array(sorted.prefix(8))
+    }
+
+    public func deleteHistoryEntry(id: UUID) {
+        history.removeAll { $0.id == id }
+    }
+
+    public func clearHistory() {
+        history.removeAll()
+    }
+
+    public func pruneExpiredHistory() {
+        guard let maxAge = settingsStore.settings.historyClearInterval.timeInterval else { return }
+        let cutoff = Date().addingTimeInterval(-maxAge)
+        history.removeAll { $0.visitedAt < cutoff }
+    }
+
+    public func clearBrowsingData(cache: Bool = true, cookies: Bool = true, clearHistoryToo: Bool = false, completion: (@MainActor @Sendable () -> Void)? = nil) {
+        if clearHistoryToo {
+            history.removeAll()
+        }
+        engine.clearBrowsingData(cache: cache, cookies: cookies, completion: completion)
+    }
+
+    // MARK: - Downloads
+
+    public var activeDownloadsProgress: Double? {
+        let active = downloads.filter { $0.state == .inProgress }
+        guard !active.isEmpty else { return nil }
+        let avg = active.map(\.progress).reduce(0, +) / Double(active.count)
+        return avg
+    }
+
+    public func cancelDownload(id: Int) {
+        engine.cancelDownload(id: id)
+        if let idx = downloads.firstIndex(where: { $0.id == id }) {
+            downloads[idx].state = .canceled
+        }
+    }
+
+    public func clearCompletedDownloads() {
+        downloads.removeAll { $0.state != .inProgress }
+    }
+
+    public func revealDownloadInFinder(_ item: DownloadItem) {
+        let url = URL(fileURLWithPath: item.fullPath)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    public func openDownload(_ item: DownloadItem) {
+        let url = URL(fileURLWithPath: item.fullPath)
+        NSWorkspace.shared.open(url)
+    }
+
+    // MARK: - Address Bar Autocomplete
+
+    public func suggestions(for query: String) -> [AddressBarSuggestion] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let lower = trimmed.lowercased()
+        var results: [AddressBarSuggestion] = []
+
+        // Search bookmarks
+        var flatBookmarks: [BookmarkItem] = []
+        func flatten(_ list: [BookmarkItem]) {
+            for item in list {
+                if item.isFolder { flatten(item.children) } else { flatBookmarks.append(item) }
+            }
+        }
+        flatten(bookmarks)
+
+        for bm in flatBookmarks where bm.title.lowercased().contains(lower) || bm.urlString.lowercased().contains(lower) {
+            results.append(AddressBarSuggestion(
+                kind: .bookmark,
+                title: bm.title,
+                subtitle: bm.displayDomain,
+                urlString: bm.urlString,
+                systemImage: bm.isFavorite ? "star.fill" : "book"
+            ))
+            if results.count >= 4 { break }
+        }
+
+        // Search history
+        for entry in history where entry.title.lowercased().contains(lower) || entry.urlString.lowercased().contains(lower) {
+            if results.contains(where: { $0.urlString == entry.urlString }) { continue }
+            results.append(AddressBarSuggestion(
+                kind: .history,
+                title: entry.title,
+                subtitle: entry.domain,
+                urlString: entry.urlString,
+                systemImage: "clock"
+            ))
+            if results.count >= 7 { break }
+        }
+
+        // Direct search suggestion
+        let engineKind = settingsStore.settings.searchEngine
+        results.append(AddressBarSuggestion(
+            kind: .search,
+            title: "使用 \(engineKind.displayName) 搜索 “\(trimmed)”",
+            subtitle: engineKind.displayName,
+            urlString: engineKind.searchURL(for: trimmed),
+            systemImage: "magnifyingglass"
+        ))
+
+        return results
+    }
+
+    public func favicon(for urlString: String) -> NSImage? {
+        let host = SafariumURL.displayDomain(for: urlString)
+        return faviconImages[host] ?? faviconImages[urlString]
+    }
+
+    // MARK: - BrowserEngineDelegate
+
+    public func engine(_ engine: any BrowserEngineProtocol, didUpdateNavigationState state: BrowserNavigationState, for tab: BrowserTabHandle) {
+        guard let loc = handleToLocation[tab],
+              let win = windows.first(where: { $0.id == loc.windowId }),
+              let idx = win.tabs.firstIndex(where: { $0.id == loc.tabId })
+        else { return }
+
+        if win.tabs[idx].isStartPage && state.urlString.isEmpty {
+            return
+        }
+
+        let previousURL = win.tabs[idx].urlString
+        let previousTitle = win.tabs[idx].title
+
+        if !state.urlString.isEmpty {
+            win.tabs[idx].urlString = state.urlString
+        }
+        if !state.title.isEmpty {
+            win.tabs[idx].title = state.title
+        }
+        win.tabs[idx].isLoading = state.isLoading
+        win.tabs[idx].loadingProgress = state.loadingProgress
+        win.tabs[idx].canGoBack = state.canGoBack
+        win.tabs[idx].canGoForward = state.canGoForward
+        win.tabs[idx].isHTTPS = state.isHTTPS
+        win.tabs[idx].certificate = state.certificate
+        if let fav = state.faviconURL, !fav.isEmpty {
+            win.tabs[idx].faviconURL = fav
+        }
+        win.tabs[idx].isAudioPlaying = state.isAudioPlaying
+        win.tabs[idx].isMuted = state.isMuted
+        win.tabs[idx].zoomFactor = state.zoomFactor
+
+        // Record history when navigation finishes or URL/title stabilizes
+        if !win.isPrivate,
+           !state.urlString.isEmpty,
+           !SafariumURL.isStartPage(state.urlString),
+           (!state.isLoading || state.urlString != previousURL || (!state.title.isEmpty && state.title != previousTitle))
+        {
+            recordHistoryVisit(urlString: state.urlString, title: state.title, faviconURL: state.faviconURL)
+        }
+    }
+
+    public func engine(_ engine: any BrowserEngineProtocol, didUpdateFavicon image: NSImage?, url: String?, for tab: BrowserTabHandle) {
+        guard let loc = handleToLocation[tab],
+              let win = windows.first(where: { $0.id == loc.windowId }),
+              let idx = win.tabs.firstIndex(where: { $0.id == loc.tabId })
+        else { return }
+
+        if let url {
+            win.tabs[idx].faviconURL = url
+        }
+        if let image {
+            let tabURL = win.tabs[idx].urlString
+            let host = SafariumURL.displayDomain(for: tabURL)
+            if !host.isEmpty {
+                faviconImages[host] = image
+            }
+            faviconImages[tabURL] = image
+        }
+    }
+
+    public func engine(_ engine: any BrowserEngineProtocol, didHoverURL urlString: String?, for tab: BrowserTabHandle) {
+        guard let loc = handleToLocation[tab],
+              let win = windows.first(where: { $0.id == loc.windowId }),
+              win.activeTabId == loc.tabId
+        else { return }
+        let trimmed = urlString?.trimmingCharacters(in: .whitespacesAndNewlines)
+        win.hoverURL = (trimmed?.isEmpty == false) ? trimmed : nil
+    }
+
+    public func engine(_ engine: any BrowserEngineProtocol, didRequestNewTabWithURL urlString: String, disposition: BrowserPopupDisposition, from sourceTab: BrowserTabHandle?) {
+        let sourceWin: BrowserWindowState?
+        let sourceTabId: UUID?
+        if let sourceTab, let loc = handleToLocation[sourceTab] {
+            sourceWin = windows.first(where: { $0.id == loc.windowId })
+            sourceTabId = loc.tabId
+        } else {
+            sourceWin = primaryWindow
+            sourceTabId = primaryWindow?.activeTabId
+        }
+
+        switch disposition {
+        case .currentTab:
+            if let win = sourceWin, let tid = sourceTabId {
+                navigate(tabId: tid, to: urlString, in: win)
+            }
+        case .newForegroundTab:
+            _ = createTab(in: sourceWin, urlString: urlString, select: settingsStore.settings.switchToNewTabImmediately, afterTabId: sourceTabId)
+        case .newBackgroundTab:
+            _ = createTab(in: sourceWin, urlString: urlString, select: false, afterTabId: sourceTabId)
+        case .newWindow:
+            if let openWindow = onOpenNewWindow {
+                _ = openWindow(sourceWin?.isPrivate ?? false, urlString)
+            } else {
+                _ = createTab(in: sourceWin, urlString: urlString, select: true, afterTabId: sourceTabId)
+            }
+        }
+    }
+
+    public func engine(_ engine: any BrowserEngineProtocol, didUpdateDownload event: BrowserDownloadEvent) {
+        if let idx = downloads.firstIndex(where: { $0.id == event.id }) {
+            let started = downloads[idx].startedAt
+            downloads[idx] = DownloadItem(from: event, startedAt: started)
+        } else {
+            downloads.insert(DownloadItem(from: event), at: 0)
+            primaryWindow?.isDownloadsPopoverPresented = true
+        }
+    }
+
+    public func engine(_ engine: any BrowserEngineProtocol, didRequestJSDialog request: BrowserJSDialogRequest) {
+        let win = handleToLocation[request.tabHandle].flatMap { loc in
+            windows.first(where: { $0.id == loc.windowId })
+        } ?? primaryWindow
+        guard let win else {
+            request.completion(false, nil)
+            return
+        }
+        win.pendingJSDialog = request
+    }
+
+    public func engine(_ engine: any BrowserEngineProtocol, didRequestHTTPAuth request: BrowserHTTPAuthRequest) {
+        let win = handleToLocation[request.tabHandle].flatMap { loc in
+            windows.first(where: { $0.id == loc.windowId })
+        } ?? primaryWindow
+        guard let win else {
+            request.completion(nil, nil)
+            return
+        }
+        win.pendingHTTPAuth = request
+    }
+
+    public func engine(_ engine: any BrowserEngineProtocol, didUpdateFindResult result: BrowserFindResult) {
+        guard let loc = handleToLocation[result.tabHandle],
+              let win = windows.first(where: { $0.id == loc.windowId }),
+              win.activeTabId == loc.tabId
+        else { return }
+        win.findResult = result
+    }
+
+    public func engine(_ engine: any BrowserEngineProtocol, didBlockTracker event: BrowserTrackerBlockEvent) {
+        privacyStats.recordBlock(host: event.blockedHost, pageHost: event.pageHost, at: event.timestamp)
+    }
+
+    public func engine(_ engine: any BrowserEngineProtocol, didCloseTab tab: BrowserTabHandle) {
+        guard let loc = handleToLocation[tab],
+              let win = windows.first(where: { $0.id == loc.windowId })
+        else { return }
+        closeTab(loc.tabId, in: win)
+    }
+
+    public func engine(_ engine: any BrowserEngineProtocol, didFinishInitialSetup capabilities: BrowserEngineCapabilities) {
+        engineCapabilities = capabilities
+    }
+}

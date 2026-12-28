@@ -1,0 +1,19 @@
+# Build artifacts
+build/
+.build/
+*.o
+*.a
+*.dylib
+*.dmg
+*.app/
+
+# Third-party large CEF binaries
+ThirdParty/cef/
+
+# macOS / Xcode metadata
+.DS_Store
+*.swp
+*.swo
+*~
+DerivedData/
+xcuserdata/
