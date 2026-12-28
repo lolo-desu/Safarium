@@ -792,8 +792,8 @@ public enum SearchEngineKind: String, Codable, CaseIterable, Identifiable, Senda
 
     public var displayName: String {
         switch self {
-        case .google: return "Google"
-        case .bing: return "Bing"
+        case .google: return "谷歌"
+        case .bing: return "必应"
         case .duckDuckGo: return "DuckDuckGo"
         case .baidu: return "百度"
         case .perplexity: return "Perplexity"
@@ -871,11 +871,11 @@ public enum HistoryClearInterval: String, Codable, CaseIterable, Identifiable, S
 
     public var displayName: String {
         switch self {
-        case .afterOneDay: return "一天后"
-        case .afterOneWeek: return "一周后"
-        case .afterTwoWeeks: return "两周后"
-        case .afterOneMonth: return "一个月后"
-        case .afterOneYear: return "一年后"
+        case .afterOneDay: return "一天以后"
+        case .afterOneWeek: return "一周以后"
+        case .afterTwoWeeks: return "两周以后"
+        case .afterOneMonth: return "一个月以后"
+        case .afterOneYear: return "一年以后"
         case .manually: return "手动"
         }
     }
@@ -949,8 +949,13 @@ public enum SidebarSection: String, Codable, CaseIterable, Identifiable, Sendabl
 public enum SettingsPaneKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case general
     case tabs
+    case autoFill
+    case passwords
     case search
+    case security
     case privacy
+    case websites
+    case profiles
     case extensions
     case advanced
 
@@ -960,8 +965,13 @@ public enum SettingsPaneKind: String, Codable, CaseIterable, Identifiable, Senda
         switch self {
         case .general: return "通用"
         case .tabs: return "标签页"
+        case .autoFill: return "自动填充"
+        case .passwords: return "密码"
         case .search: return "搜索"
+        case .security: return "安全性"
         case .privacy: return "隐私"
+        case .websites: return "网站"
+        case .profiles: return "用户场景"
         case .extensions: return "扩展"
         case .advanced: return "高级"
         }
@@ -971,42 +981,84 @@ public enum SettingsPaneKind: String, Codable, CaseIterable, Identifiable, Senda
         switch self {
         case .general: return "gearshape"
         case .tabs: return "square.on.square"
+        case .autoFill: return "rectangle.and.pencil.and.ellipsis"
+        case .passwords: return "key"
         case .search: return "magnifyingglass"
+        case .security: return "lock"
         case .privacy: return "hand.raised"
+        case .websites: return "globe"
+        case .profiles: return "person"
         case .extensions: return "puzzlepiece.extension"
         case .advanced: return "gearshape.2"
+        }
+    }
+
+    /// Exact native macOS 26 Safari Settings window height (pt) for `836pt`-wide window.
+    public var nativeWindowHeight: CGFloat {
+        switch self {
+        case .general: return 509
+        case .tabs: return 465
+        case .autoFill: return 310
+        case .passwords: return 340
+        case .search: return 354
+        case .security: return 290
+        case .privacy: return 340
+        case .websites: return 500
+        case .profiles: return 360
+        case .extensions: return 600
+        case .advanced: return 538
         }
     }
 }
 
 public struct BrowserSettings: Codable, Equatable, Sendable {
     // General
+    public var startupOpensWith: String
     public var homepageURL: String
     public var newWindowOpensWith: NewWindowOpenBehavior
     public var newTabOpensWith: NewWindowOpenBehavior
     public var downloadsFolderPath: String
     public var historyClearInterval: HistoryClearInterval
+    public var favoritesFolderName: String
+    public var removeDownloadsInterval: String
     public var openSafeFilesAfterDownloading: Bool
 
     // Tabs
+    public var openPagesInTabsMode: String
+    public var autoCloseTabsMode: String
     public var tabBarLayout: TabBarLayoutStyle
+    public var showColorInToolbar: Bool
+    public var alwaysShowWebsiteTitlesInTabs: Bool
     public var cmdClickOpensInNewTab: Bool
     public var switchToNewTabImmediately: Bool
     public var enableCmdNumberTabSwitching: Bool
     public var showWebsiteIconsInTabs: Bool
     public var alwaysShowTabBar: Bool
 
+    // AutoFill & Security
+    public var autoFillContacts: Bool
+    public var autoFillUsernamesAndPasswords: Bool
+    public var autoFillCreditCards: Bool
+    public var autoFillOtherForms: Bool
+    public var enableJavaScript: Bool
+
     // Search
     public var searchEngine: SearchEngineKind
+    public var useSearchEngineInPrivate: Bool
+    public var privateSearchEngine: SearchEngineKind
     public var includeSearchEngineSuggestions: Bool
+    public var includeSafariSuggestions: Bool
+    public var enableQuickWebsiteSearch: Bool
     public var enableSmartSearchField: Bool
     public var preloadTopHitInBackground: Bool
+    public var showStartPageInSearchField: Bool
 
     // Privacy
     public var blockTrackersAndAds: Bool
     public var httpsOnlyMode: Bool
     public var fraudulentWebsiteWarning: Bool
     public var hideIPFromTrackers: Bool
+    public var requirePasswordForLockedPrivateTabs: Bool
 
     // Appearance & Modular
     public var colorScheme: BrowserColorScheme
@@ -1018,6 +1070,15 @@ public struct BrowserSettings: Codable, Equatable, Sendable {
     public var extensions: [BrowserExtensionInfo]
 
     // Advanced
+    public var minimumFontSizeEnabled: Bool
+    public var minimumFontSize: Int
+    public var pressTabHighlightsWebpageItems: Bool
+    public var advancedTrackingProtectionMode: String
+    public var allowApplePayCheck: Bool
+    public var allowPrivacyPreservingAdMeasurement: Bool
+    public var blockAllCookies: Bool
+    public var saveReadingListOffline: Bool
+    public var defaultTextEncoding: String
     public var showDevelopMenu: Bool
     public var userAgentPreset: UserAgentPreset
     public var customUserAgent: String
@@ -1025,67 +1086,183 @@ public struct BrowserSettings: Codable, Equatable, Sendable {
     public var enableHardwareGPU: Bool
 
     public init(
+        startupOpensWith: String = "新窗口",
         homepageURL: String = "https://www.apple.com",
         newWindowOpensWith: NewWindowOpenBehavior = .startPage,
         newTabOpensWith: NewWindowOpenBehavior = .startPage,
         downloadsFolderPath: String = BrowserEngineConfiguration.defaultDownloadsDirectory.path,
         historyClearInterval: HistoryClearInterval = .afterOneYear,
+        favoritesFolderName: String = "个人收藏",
+        removeDownloadsInterval: String = "一天以后",
         openSafeFilesAfterDownloading: Bool = false,
+        openPagesInTabsMode: String = "自动",
+        autoCloseTabsMode: String = "手动",
         tabBarLayout: TabBarLayoutStyle = .compact,
+        showColorInToolbar: Bool = true,
+        alwaysShowWebsiteTitlesInTabs: Bool = false,
         cmdClickOpensInNewTab: Bool = true,
         switchToNewTabImmediately: Bool = true,
         enableCmdNumberTabSwitching: Bool = true,
         showWebsiteIconsInTabs: Bool = true,
         alwaysShowTabBar: Bool = false,
+        autoFillContacts: Bool = true,
+        autoFillUsernamesAndPasswords: Bool = true,
+        autoFillCreditCards: Bool = true,
+        autoFillOtherForms: Bool = true,
+        enableJavaScript: Bool = true,
         searchEngine: SearchEngineKind = .google,
+        useSearchEngineInPrivate: Bool = true,
+        privateSearchEngine: SearchEngineKind = .baidu,
         includeSearchEngineSuggestions: Bool = true,
+        includeSafariSuggestions: Bool = true,
+        enableQuickWebsiteSearch: Bool = true,
         enableSmartSearchField: Bool = true,
         preloadTopHitInBackground: Bool = true,
+        showStartPageInSearchField: Bool = true,
         blockTrackersAndAds: Bool = true,
         httpsOnlyMode: Bool = false,
         fraudulentWebsiteWarning: Bool = true,
         hideIPFromTrackers: Bool = true,
+        requirePasswordForLockedPrivateTabs: Bool = false,
         colorScheme: BrowserColorScheme = .system,
         showFullWebsiteAddress: Bool = false,
         useMacOSOverlayScrollbars: Bool = true,
         toolbarConfig: ToolbarConfig = .safariDefault,
         extensions: [BrowserExtensionInfo] = [],
+        minimumFontSizeEnabled: Bool = false,
+        minimumFontSize: Int = 9,
+        pressTabHighlightsWebpageItems: Bool = false,
+        advancedTrackingProtectionMode: String = "在无痕浏览中",
+        allowApplePayCheck: Bool = true,
+        allowPrivacyPreservingAdMeasurement: Bool = true,
+        blockAllCookies: Bool = false,
+        saveReadingListOffline: Bool = false,
+        defaultTextEncoding: String = "中文 (GB 18030)",
         showDevelopMenu: Bool = true,
         userAgentPreset: UserAgentPreset = .chrome,
         customUserAgent: String = "",
         enableSmoothScrolling200Hz: Bool = true,
         enableHardwareGPU: Bool = true
     ) {
+        self.startupOpensWith = startupOpensWith
         self.homepageURL = homepageURL
         self.newWindowOpensWith = newWindowOpensWith
         self.newTabOpensWith = newTabOpensWith
         self.downloadsFolderPath = downloadsFolderPath
         self.historyClearInterval = historyClearInterval
+        self.favoritesFolderName = favoritesFolderName
+        self.removeDownloadsInterval = removeDownloadsInterval
         self.openSafeFilesAfterDownloading = openSafeFilesAfterDownloading
+        self.openPagesInTabsMode = openPagesInTabsMode
+        self.autoCloseTabsMode = autoCloseTabsMode
         self.tabBarLayout = tabBarLayout
+        self.showColorInToolbar = showColorInToolbar
+        self.alwaysShowWebsiteTitlesInTabs = alwaysShowWebsiteTitlesInTabs
         self.cmdClickOpensInNewTab = cmdClickOpensInNewTab
         self.switchToNewTabImmediately = switchToNewTabImmediately
         self.enableCmdNumberTabSwitching = enableCmdNumberTabSwitching
         self.showWebsiteIconsInTabs = showWebsiteIconsInTabs
         self.alwaysShowTabBar = alwaysShowTabBar
+        self.autoFillContacts = autoFillContacts
+        self.autoFillUsernamesAndPasswords = autoFillUsernamesAndPasswords
+        self.autoFillCreditCards = autoFillCreditCards
+        self.autoFillOtherForms = autoFillOtherForms
+        self.enableJavaScript = enableJavaScript
         self.searchEngine = searchEngine
+        self.useSearchEngineInPrivate = useSearchEngineInPrivate
+        self.privateSearchEngine = privateSearchEngine
         self.includeSearchEngineSuggestions = includeSearchEngineSuggestions
+        self.includeSafariSuggestions = includeSafariSuggestions
+        self.enableQuickWebsiteSearch = enableQuickWebsiteSearch
         self.enableSmartSearchField = enableSmartSearchField
         self.preloadTopHitInBackground = preloadTopHitInBackground
+        self.showStartPageInSearchField = showStartPageInSearchField
         self.blockTrackersAndAds = blockTrackersAndAds
         self.httpsOnlyMode = httpsOnlyMode
         self.fraudulentWebsiteWarning = fraudulentWebsiteWarning
         self.hideIPFromTrackers = hideIPFromTrackers
+        self.requirePasswordForLockedPrivateTabs = requirePasswordForLockedPrivateTabs
         self.colorScheme = colorScheme
         self.showFullWebsiteAddress = showFullWebsiteAddress
         self.useMacOSOverlayScrollbars = useMacOSOverlayScrollbars
         self.toolbarConfig = toolbarConfig
         self.extensions = extensions
+        self.minimumFontSizeEnabled = minimumFontSizeEnabled
+        self.minimumFontSize = minimumFontSize
+        self.pressTabHighlightsWebpageItems = pressTabHighlightsWebpageItems
+        self.advancedTrackingProtectionMode = advancedTrackingProtectionMode
+        self.allowApplePayCheck = allowApplePayCheck
+        self.allowPrivacyPreservingAdMeasurement = allowPrivacyPreservingAdMeasurement
+        self.blockAllCookies = blockAllCookies
+        self.saveReadingListOffline = saveReadingListOffline
+        self.defaultTextEncoding = defaultTextEncoding
         self.showDevelopMenu = showDevelopMenu
         self.userAgentPreset = userAgentPreset
         self.customUserAgent = customUserAgent
         self.enableSmoothScrolling200Hz = enableSmoothScrolling200Hz
         self.enableHardwareGPU = enableHardwareGPU
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = BrowserSettings()
+        self.startupOpensWith = try c.decodeIfPresent(String.self, forKey: .startupOpensWith) ?? d.startupOpensWith
+        self.homepageURL = try c.decodeIfPresent(String.self, forKey: .homepageURL) ?? d.homepageURL
+        self.newWindowOpensWith = try c.decodeIfPresent(NewWindowOpenBehavior.self, forKey: .newWindowOpensWith) ?? d.newWindowOpensWith
+        self.newTabOpensWith = try c.decodeIfPresent(NewWindowOpenBehavior.self, forKey: .newTabOpensWith) ?? d.newTabOpensWith
+        self.downloadsFolderPath = try c.decodeIfPresent(String.self, forKey: .downloadsFolderPath) ?? d.downloadsFolderPath
+        self.historyClearInterval = try c.decodeIfPresent(HistoryClearInterval.self, forKey: .historyClearInterval) ?? d.historyClearInterval
+        self.favoritesFolderName = try c.decodeIfPresent(String.self, forKey: .favoritesFolderName) ?? d.favoritesFolderName
+        self.removeDownloadsInterval = try c.decodeIfPresent(String.self, forKey: .removeDownloadsInterval) ?? d.removeDownloadsInterval
+        self.openSafeFilesAfterDownloading = try c.decodeIfPresent(Bool.self, forKey: .openSafeFilesAfterDownloading) ?? d.openSafeFilesAfterDownloading
+        self.openPagesInTabsMode = try c.decodeIfPresent(String.self, forKey: .openPagesInTabsMode) ?? d.openPagesInTabsMode
+        self.autoCloseTabsMode = try c.decodeIfPresent(String.self, forKey: .autoCloseTabsMode) ?? d.autoCloseTabsMode
+        self.tabBarLayout = try c.decodeIfPresent(TabBarLayoutStyle.self, forKey: .tabBarLayout) ?? d.tabBarLayout
+        self.showColorInToolbar = try c.decodeIfPresent(Bool.self, forKey: .showColorInToolbar) ?? d.showColorInToolbar
+        self.alwaysShowWebsiteTitlesInTabs = try c.decodeIfPresent(Bool.self, forKey: .alwaysShowWebsiteTitlesInTabs) ?? d.alwaysShowWebsiteTitlesInTabs
+        self.cmdClickOpensInNewTab = try c.decodeIfPresent(Bool.self, forKey: .cmdClickOpensInNewTab) ?? d.cmdClickOpensInNewTab
+        self.switchToNewTabImmediately = try c.decodeIfPresent(Bool.self, forKey: .switchToNewTabImmediately) ?? d.switchToNewTabImmediately
+        self.enableCmdNumberTabSwitching = try c.decodeIfPresent(Bool.self, forKey: .enableCmdNumberTabSwitching) ?? d.enableCmdNumberTabSwitching
+        self.showWebsiteIconsInTabs = try c.decodeIfPresent(Bool.self, forKey: .showWebsiteIconsInTabs) ?? d.showWebsiteIconsInTabs
+        self.alwaysShowTabBar = try c.decodeIfPresent(Bool.self, forKey: .alwaysShowTabBar) ?? d.alwaysShowTabBar
+        self.autoFillContacts = try c.decodeIfPresent(Bool.self, forKey: .autoFillContacts) ?? d.autoFillContacts
+        self.autoFillUsernamesAndPasswords = try c.decodeIfPresent(Bool.self, forKey: .autoFillUsernamesAndPasswords) ?? d.autoFillUsernamesAndPasswords
+        self.autoFillCreditCards = try c.decodeIfPresent(Bool.self, forKey: .autoFillCreditCards) ?? d.autoFillCreditCards
+        self.autoFillOtherForms = try c.decodeIfPresent(Bool.self, forKey: .autoFillOtherForms) ?? d.autoFillOtherForms
+        self.enableJavaScript = try c.decodeIfPresent(Bool.self, forKey: .enableJavaScript) ?? d.enableJavaScript
+        self.searchEngine = try c.decodeIfPresent(SearchEngineKind.self, forKey: .searchEngine) ?? d.searchEngine
+        self.useSearchEngineInPrivate = try c.decodeIfPresent(Bool.self, forKey: .useSearchEngineInPrivate) ?? d.useSearchEngineInPrivate
+        self.privateSearchEngine = try c.decodeIfPresent(SearchEngineKind.self, forKey: .privateSearchEngine) ?? d.privateSearchEngine
+        self.includeSearchEngineSuggestions = try c.decodeIfPresent(Bool.self, forKey: .includeSearchEngineSuggestions) ?? d.includeSearchEngineSuggestions
+        self.includeSafariSuggestions = try c.decodeIfPresent(Bool.self, forKey: .includeSafariSuggestions) ?? d.includeSafariSuggestions
+        self.enableQuickWebsiteSearch = try c.decodeIfPresent(Bool.self, forKey: .enableQuickWebsiteSearch) ?? d.enableQuickWebsiteSearch
+        self.enableSmartSearchField = try c.decodeIfPresent(Bool.self, forKey: .enableSmartSearchField) ?? d.enableSmartSearchField
+        self.preloadTopHitInBackground = try c.decodeIfPresent(Bool.self, forKey: .preloadTopHitInBackground) ?? d.preloadTopHitInBackground
+        self.showStartPageInSearchField = try c.decodeIfPresent(Bool.self, forKey: .showStartPageInSearchField) ?? d.showStartPageInSearchField
+        self.blockTrackersAndAds = try c.decodeIfPresent(Bool.self, forKey: .blockTrackersAndAds) ?? d.blockTrackersAndAds
+        self.httpsOnlyMode = try c.decodeIfPresent(Bool.self, forKey: .httpsOnlyMode) ?? d.httpsOnlyMode
+        self.fraudulentWebsiteWarning = try c.decodeIfPresent(Bool.self, forKey: .fraudulentWebsiteWarning) ?? d.fraudulentWebsiteWarning
+        self.hideIPFromTrackers = try c.decodeIfPresent(Bool.self, forKey: .hideIPFromTrackers) ?? d.hideIPFromTrackers
+        self.requirePasswordForLockedPrivateTabs = try c.decodeIfPresent(Bool.self, forKey: .requirePasswordForLockedPrivateTabs) ?? d.requirePasswordForLockedPrivateTabs
+        self.colorScheme = try c.decodeIfPresent(BrowserColorScheme.self, forKey: .colorScheme) ?? d.colorScheme
+        self.showFullWebsiteAddress = try c.decodeIfPresent(Bool.self, forKey: .showFullWebsiteAddress) ?? d.showFullWebsiteAddress
+        self.useMacOSOverlayScrollbars = try c.decodeIfPresent(Bool.self, forKey: .useMacOSOverlayScrollbars) ?? d.useMacOSOverlayScrollbars
+        self.toolbarConfig = try c.decodeIfPresent(ToolbarConfig.self, forKey: .toolbarConfig) ?? d.toolbarConfig
+        self.extensions = try c.decodeIfPresent([BrowserExtensionInfo].self, forKey: .extensions) ?? d.extensions
+        self.minimumFontSizeEnabled = try c.decodeIfPresent(Bool.self, forKey: .minimumFontSizeEnabled) ?? d.minimumFontSizeEnabled
+        self.minimumFontSize = try c.decodeIfPresent(Int.self, forKey: .minimumFontSize) ?? d.minimumFontSize
+        self.pressTabHighlightsWebpageItems = try c.decodeIfPresent(Bool.self, forKey: .pressTabHighlightsWebpageItems) ?? d.pressTabHighlightsWebpageItems
+        self.advancedTrackingProtectionMode = try c.decodeIfPresent(String.self, forKey: .advancedTrackingProtectionMode) ?? d.advancedTrackingProtectionMode
+        self.allowApplePayCheck = try c.decodeIfPresent(Bool.self, forKey: .allowApplePayCheck) ?? d.allowApplePayCheck
+        self.allowPrivacyPreservingAdMeasurement = try c.decodeIfPresent(Bool.self, forKey: .allowPrivacyPreservingAdMeasurement) ?? d.allowPrivacyPreservingAdMeasurement
+        self.blockAllCookies = try c.decodeIfPresent(Bool.self, forKey: .blockAllCookies) ?? d.blockAllCookies
+        self.saveReadingListOffline = try c.decodeIfPresent(Bool.self, forKey: .saveReadingListOffline) ?? d.saveReadingListOffline
+        self.defaultTextEncoding = try c.decodeIfPresent(String.self, forKey: .defaultTextEncoding) ?? d.defaultTextEncoding
+        self.showDevelopMenu = try c.decodeIfPresent(Bool.self, forKey: .showDevelopMenu) ?? d.showDevelopMenu
+        self.userAgentPreset = try c.decodeIfPresent(UserAgentPreset.self, forKey: .userAgentPreset) ?? d.userAgentPreset
+        self.customUserAgent = try c.decodeIfPresent(String.self, forKey: .customUserAgent) ?? d.customUserAgent
+        self.enableSmoothScrolling200Hz = try c.decodeIfPresent(Bool.self, forKey: .enableSmoothScrolling200Hz) ?? d.enableSmoothScrolling200Hz
+        self.enableHardwareGPU = try c.decodeIfPresent(Bool.self, forKey: .enableHardwareGPU) ?? d.enableHardwareGPU
     }
 
     public var effectiveUserAgent: String? {

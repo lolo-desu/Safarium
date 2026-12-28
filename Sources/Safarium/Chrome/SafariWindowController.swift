@@ -403,18 +403,9 @@ public final class SettingsWindowController: NSWindowController {
     private let appState: AppState
     private var paneCancellable: AnyCancellable?
 
-    /// Exact native macOS 26 Safari Settings pane heights measured from `docs/safari-ref/active/11..16` (all `836 pt` wide).
+    /// Delegates to `SettingsWindowView.nativeWindowSize(for:)` (single source of truth for all native 836pt Settings panes).
     private static func nativeSize(for pane: SettingsPaneKind) -> NSSize {
-        let width = SafariMetrics.Settings.nativeWindowWidth // 836 pt
-        let height: CGFloat = switch pane {
-        case .general: 509
-        case .tabs: 465
-        case .search: 354
-        case .privacy: 340
-        case .extensions: 600
-        case .advanced: 538
-        }
-        return NSSize(width: width, height: height)
+        SettingsWindowView.nativeWindowSize(for: pane)
     }
 
     public init(appState: AppState) {

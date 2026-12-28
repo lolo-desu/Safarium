@@ -300,7 +300,8 @@ public struct SafariAddressBarView: View {
             centerField
             trailingControls
         }
-        .padding(.horizontal, windowState.isAddressBarFocused ? 10 : (isCompactMode ? 8 : 6))
+        .padding(.leading, windowState.isAddressBarFocused ? 10 : (isCompactMode ? 8 : 6))
+        .padding(.trailing, windowState.isAddressBarFocused ? 10 : (isCompactMode ? 3.5 : 6))
         .frame(height: pillHeight)
         .modifier(AddressPillGlassModifier(
             isCompactMode: isCompactMode,
@@ -503,20 +504,20 @@ public struct SafariAddressBarView: View {
                             Image(systemName: SafariSymbols.stop)
                                 .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
                                 .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
-                                .frame(width: 22, height: 22)
+                                .frame(width: 20, height: 22)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help("停止加载")
                     } else {
-                        // Compact active tab puts Page Menu on right (matching active/04-webpage-compact-tabs.png)
+                        // Compact active tab puts Page Menu on right (`13.5pt` center from pill right edge -> 0.0pt vs active/04)
                         Button {
                             windowState.isSiteInfoPopoverPresented.toggle()
                         } label: {
                             Image(systemName: "list.bullet.below.rectangle")
                                 .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
                                 .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
-                                .frame(width: 22, height: 22)
+                                .frame(width: 20, height: 22)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)

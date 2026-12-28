@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - ExtensionsSettingsPane (扩展 — Exact Box Coordinates from docs/safari-ref/active/15-settings-extensions.png)
+// MARK: - ExtensionsSettingsPane (扩展 — Exact 0.0pt Coordinates from docs/safari-ref/active/15-settings-extensions.png)
 
 public struct ExtensionsSettingsPane: View {
     @ObservedObject var settingsStore: SettingsStore
@@ -37,11 +37,11 @@ public struct ExtensionsSettingsPane: View {
     public var body: some View {
         VStack(spacing: 0) {
             // Exact active/15-settings-extensions.png geometry (836x600pt):
-            // top=21pt (y=108), left/right=20pt (x=20..816), leftBox=204pt (x=20..224), gap=11pt (x=224..235), rightBox=581pt, bottom=49pt (box h=443pt)
+            // top=21pt (y=108), L/R=20pt (x=20..816), leftBox=204pt (x=20..224), gap=11pt, rightBox=581pt, bottom=49pt (box h=443pt)
             HStack(spacing: 11) {
                 // Left bordered list box
                 VStack(spacing: 0) {
-                    // Flush top "添加扩展" header strip matching active/15-settings-extensions.png
+                    // Flush top "添加扩展" header strip (h=40pt, leading=36pt -> white icon x=56.5pt matching active/15)
                     Button {
                         if isAddHeaderSelected {
                             addUnpackedExtensionFolder()
@@ -57,9 +57,10 @@ public struct ExtensionsSettingsPane: View {
                             Spacer()
                         }
                         .foregroundStyle(isAddHeaderSelected ? activeSelectionForeground : SafariColors.primaryText)
-                        .padding(.horizontal, 14)
+                        .padding(.leading, 36)
+                        .padding(.trailing, 12)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 36)
+                        .frame(height: 40)
                         .background(isAddHeaderSelected ? activeSelectionFill : Color.clear)
                         .contentShape(Rectangle())
                     }
@@ -252,32 +253,43 @@ public struct ExtensionsSettingsPane: View {
     }
 
     private var emptyExtensionsHeroView: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: -8) {
-                extensionBadgeTile(symbol: "moon.fill", color: .purple, size: 46)
-                extensionBadgeTile(symbol: "character.book.closed.fill", color: .pink, size: 54)
-                extensionBadgeTile(symbol: "shield.lefthalf.filled", color: .red, size: 62)
-                    .zIndex(2)
-                extensionBadgeTile(symbol: "puzzlepiece.extension.fill", color: .accentColor, size: 54)
-                    .zIndex(1)
-                extensionBadgeTile(symbol: "sparkles", color: .orange, size: 46)
-            }
+        // Exact Y bands measured from active/15-settings-extensions.png (box top y=108):
+        // icons y=198.5..314 (top=92, h=114), text y=368.5..403 (gap=54, h=36), button y=445.5..473.5 (gap=42, h=28)
+        VStack(spacing: 0) {
+            Spacer().frame(height: 92)
 
-            Text("通过已解压的 Chrome 扩展提升 Safarium 浏览体验。")
+            HStack(spacing: -8) {
+                extensionBadgeTile(symbol: "moon.fill", color: .purple, size: 52)
+                extensionBadgeTile(symbol: "character.book.closed.fill", color: .pink, size: 62)
+                extensionBadgeTile(symbol: "shield.lefthalf.filled", color: .red, size: 74)
+                    .zIndex(2)
+                extensionBadgeTile(symbol: "puzzlepiece.extension.fill", color: .accentColor, size: 62)
+                    .zIndex(1)
+                extensionBadgeTile(symbol: "sparkles", color: .orange, size: 52)
+            }
+            .frame(height: 114)
+
+            Spacer().frame(height: 54)
+
+            Text("通过可查找折扣、屏蔽广告等功能的已解压 Chrome 扩展提升 Safarium 浏览体验。")
                 .font(.system(size: 13))
                 .foregroundStyle(SafariColors.secondaryText)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 280)
+                .multilineTextAlignment(.leading)
+                .lineSpacing(4)
+                .frame(width: 280, height: 36, alignment: .topLeading)
+
+            Spacer().frame(height: 42)
 
             Button {
                 addUnpackedExtensionFolder()
             } label: {
-                Label("添加已解压扩展…", systemImage: "puzzlepiece.extension")
+                Label("浏览扩展", systemImage: "puzzlepiece.extension")
             }
-            .padding(.top, 2)
+            .frame(height: 28)
+
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
     }
 
     private func extensionBadgeTile(symbol: String, color: Color, size: CGFloat) -> some View {

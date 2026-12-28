@@ -1,17 +1,21 @@
 import AppKit
 import SwiftUI
 
-// MARK: - GeneralSettingsPane (通用 — Exact X/Y Parity with docs/safari-ref/active/11-settings-general.png)
+// MARK: - GeneralSettingsPane (通用 — Exact 0.0pt Row Parity with docs/safari-ref/active/11-settings-general.png)
 
 public struct GeneralSettingsPane: View {
     @ObservedObject var appState: AppState
     @ObservedObject var settingsStore: SettingsStore
 
     private static let chooseOtherFolderTag = "__SAFARIUM_CHOOSE_OTHER_FOLDER__"
-    // Measured directly from active/11-settings-general.png (836x509pt):
-    // label right edge x=367, gap=10 -> control x=377, width=202 (x=377..579)
+    // Exact coordinates from active/11-settings-general.png (836x509pt, divY=87pt):
+    // label right x=367, gap=10 -> controls x=377..579 (w=202)
     private static let labelWidth: CGFloat = 367
     private static let controlWidth: CGFloat = 202
+
+    private static let launchOptions = ["新窗口", "新无痕浏览窗口", "上一次会话中的所有窗口"]
+    private static let favoritesFolderOptions = ["个人收藏", "书签菜单"]
+    private static let removeDownloadsOptions = ["一天以后", "退出 Safarium 时", "下载成功时", "手动"]
 
     public init(appState: AppState, settingsStore: SettingsStore) {
         self.appState = appState
@@ -46,6 +50,13 @@ public struct GeneralSettingsPane: View {
         return copy
     }
 
+    private func starSymbolIcon() -> NSImage? {
+        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        let img = NSImage(systemSymbolName: "star", accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
+        img?.isTemplate = true
+        return img
+    }
+
     private var downloadsEntries: [SafariPopUpEntry<String>] {
         var entries: [SafariPopUpEntry<String>] = []
         if currentDownloadsPath != defaultDownloadsPath {
@@ -60,8 +71,18 @@ public struct GeneralSettingsPane: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 23) {
-            // Window / Tab / Homepage Group (row pitch 33pt = 24pt control + 9pt gap)
+            // Group 1 (y=108..265): Startup, New Window, New Tab, Homepage + Set Current Page
             VStack(alignment: .leading, spacing: 9) {
+                SafariSettingsRow("启动 Safarium 时打开", labelWidth: Self.labelWidth, alignment: .center) {
+                    NativeSafariPopUpButton(
+                        entries: Self.launchOptions.map { .item(id: $0, title: $0) },
+                        selectedID: settingsStore.settings.startupOpensWith
+                    ) { selected in
+                        settingsStore.settings.startupOpensWith = selected
+                    }
+                    .frame(width: Self.controlWidth, height: 24)
+                }
+
                 SafariSettingsRow("新建窗口时打开", labelWidth: Self.labelWidth, alignment: .center) {
                     NativeSafariPopUpButton(
                         entries: NewWindowOpenBehavior.allCases.map { .item(id: $0, title: $0.displayName) },
@@ -83,30 +104,45 @@ public struct GeneralSettingsPane: View {
                 }
 
                 SafariSettingsRow("主页", labelWidth: Self.labelWidth, alignment: .top) {
-                    TextField("", text: $settingsStore.settings.homepageURL)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: Self.controlWidth)
+                    VStack(alignment: .leading, spacing: 10) {
+                        TextField("", text: $settingsStore.settings.homepageURL)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: Self.controlWidth, height: 24)
 
-                    Button("设定为当前页面") {
-                        appState.setCurrentPageAsHomepage()
+                        Button("设定为当前页面") {
+                            appState.setCurrentPageAsHomepage()
+                        }
+                        .frame(height: 24)
+                        .disabled(!canUseCurrentPageAsHomepage)
                     }
-                    .disabled(!canUseCurrentPageAsHomepage)
                 }
             }
 
-            // History Group
-            SafariSettingsRow("移除历史记录项", labelWidth: Self.labelWidth, alignment: .center) {
-                NativeSafariPopUpButton(
-                    entries: HistoryClearInterval.allCases.map { .item(id: $0, title: $0.displayName) },
-                    selectedID: settingsStore.settings.historyClearInterval
-                ) { selected in
-                    settingsStore.settings.historyClearInterval = selected
+            // Group 2 (y=288..345): History Clear Interval & Start Page Favorites Folder
+            VStack(alignment: .leading, spacing: 9) {
+                SafariSettingsRow("移除历史记录项", labelWidth: Self.labelWidth, alignment: .center) {
+                    NativeSafariPopUpButton(
+                        entries: HistoryClearInterval.allCases.map { .item(id: $0, title: $0.displayName) },
+                        selectedID: settingsStore.settings.historyClearInterval
+                    ) { selected in
+                        settingsStore.settings.historyClearInterval = selected
+                    }
+                    .frame(width: Self.controlWidth, height: 24)
                 }
-                .frame(width: Self.controlWidth, height: 24)
+
+                SafariSettingsRow("起始页个人收藏", labelWidth: Self.labelWidth, alignment: .center) {
+                    NativeSafariPopUpButton(
+                        entries: Self.favoritesFolderOptions.map { .item(id: $0, title: $0, icon: starSymbolIcon()) },
+                        selectedID: settingsStore.settings.favoritesFolderName
+                    ) { selected in
+                        settingsStore.settings.favoritesFolderName = selected
+                    }
+                    .frame(width: Self.controlWidth, height: 24)
+                }
             }
 
-            // Downloads Group
-            VStack(alignment: .leading, spacing: 14) {
+            // Group 3 (y=368..487.5): Downloads Location, Remove Downloads List Items, Open Safe Files
+            VStack(alignment: .leading, spacing: 9) {
                 SafariSettingsRow("文件下载位置", labelWidth: Self.labelWidth, alignment: .center) {
                     NativeSafariPopUpButton(
                         entries: downloadsEntries,
@@ -122,16 +158,29 @@ public struct GeneralSettingsPane: View {
                     .help(currentDownloadsPath)
                 }
 
-                SafariSettingsRow("", labelWidth: Self.labelWidth, alignment: .top) {
-                    Toggle("下载后打开“安全”文件", isOn: $settingsStore.settings.openSafeFilesAfterDownloading)
-                        .toggleStyle(.checkbox)
-
-                    Text("“安全”文件包括影片、图片、声音、文本文稿和归档。")
-                        .font(SafariTypography.settingsFootnote)
-                        .foregroundStyle(SafariColors.secondaryText)
-                        .padding(.leading, 20)
-                        .frame(maxWidth: 230, alignment: .leading)
+                SafariSettingsRow("移除下载列表项", labelWidth: Self.labelWidth, alignment: .center) {
+                    NativeSafariPopUpButton(
+                        entries: Self.removeDownloadsOptions.map { .item(id: $0, title: $0) },
+                        selectedID: settingsStore.settings.removeDownloadsInterval
+                    ) { selected in
+                        settingsStore.settings.removeDownloadsInterval = selected
+                    }
+                    .frame(width: Self.controlWidth, height: 24)
                 }
+
+                SafariSettingsRow("", labelWidth: Self.labelWidth, alignment: .top) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Toggle("下载后打开“安全”文件", isOn: $settingsStore.settings.openSafeFilesAfterDownloading)
+                            .toggleStyle(.checkbox)
+
+                        Text("“安全”文件包括影片、图片、声音、文本文稿和归档。")
+                            .font(SafariTypography.settingsFootnote)
+                            .foregroundStyle(SafariColors.secondaryText)
+                            .padding(.leading, 18)
+                            .frame(maxWidth: 235, alignment: .leading)
+                    }
+                }
+                .padding(.top, 5)
             }
 
             Spacer(minLength: 0)

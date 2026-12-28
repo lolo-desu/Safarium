@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - SettingsWindowView (Authentic macOS 26 Tahoe Safari Preferences — Exact 836pt Geometry)
+// MARK: - SettingsWindowView (Authentic macOS 26 Tahoe Safari Preferences — 11 Native Tabs, 836pt Exact Geometry)
 
 public struct SettingsWindowView: View {
     @ObservedObject var appState: AppState
@@ -24,16 +24,7 @@ public struct SettingsWindowView: View {
 
     /// Exact native macOS 26.7.5 Safari Settings dimensions measured from `docs/safari-ref/active/11..16`.
     public static func nativeWindowSize(for pane: SettingsPaneKind) -> NSSize {
-        let width: CGFloat = SafariMetrics.Settings.windowWidth // 836 pt
-        let height: CGFloat = switch pane {
-        case .general: SafariMetrics.Settings.generalHeight
-        case .tabs: SafariMetrics.Settings.tabsHeight
-        case .search: SafariMetrics.Settings.searchHeight
-        case .privacy: SafariMetrics.Settings.privacyHeight
-        case .extensions: SafariMetrics.Settings.extensionsHeight
-        case .advanced: SafariMetrics.Settings.advancedHeight
-        }
-        return NSSize(width: width, height: height)
+        NSSize(width: SafariMetrics.Settings.windowWidth, height: pane.nativeWindowHeight)
     }
 
     public var body: some View {
@@ -45,10 +36,10 @@ public struct SettingsWindowView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
 
-            // Centered native macOS 26 Liquid Glass SF Symbol tab strip:
-            // 28 - 1 + 55 + 5 = 87.0pt -> hairline Divider lands at exact native y = 87.0pt across all 6 panes
+            // Centered 11-icon native macOS 26 Liquid Glass SF Symbol tab strip:
+            // 11 × 56.2pt pitch = 618.2pt -> cx = 137.0..699.0pt (0.0pt locked to active/11..16)
+            // 28 - 1 + 55 + 5 = 87.0pt -> hairline Divider lands at exact native y = 87.0pt
             settingsToolbarStrip
-                .padding(.horizontal, 16)
                 .padding(.top, -1)
                 .padding(.bottom, 5)
 
@@ -62,10 +53,20 @@ public struct SettingsWindowView: View {
                         GeneralSettingsPane(appState: appState, settingsStore: settingsStore)
                     case .tabs:
                         TabsSettingsPane(settingsStore: settingsStore)
+                    case .autoFill:
+                        AutoFillSettingsPane(settingsStore: settingsStore)
+                    case .passwords:
+                        PasswordsSettingsPane()
                     case .search:
                         SearchSettingsPane(settingsStore: settingsStore)
+                    case .security:
+                        SecuritySettingsPane(settingsStore: settingsStore)
                     case .privacy:
                         PrivacySettingsPane(appState: appState, settingsStore: settingsStore)
+                    case .websites:
+                        WebsitesSettingsPane(settingsStore: settingsStore)
+                    case .profiles:
+                        ProfilesSettingsPane(appState: appState)
                     case .extensions:
                         ExtensionsSettingsPane(settingsStore: settingsStore)
                     case .advanced:
@@ -74,17 +75,17 @@ public struct SettingsWindowView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                // Genuine AppKit macOS 26 circular "?" help button at exact native bottom-right inset (x=792..816)
+                // Genuine AppKit macOS 26 circular "?" help button (center at right=32pt, bottom=32pt -> 0.2pt locked)
                 NativeSafariHelpButton {
                     isHelpAlertPresented = true
                 }
                 .frame(width: 24, height: 24)
                 .padding(.trailing, 20)
-                .padding(.bottom, 16)
+                .padding(.bottom, 20)
                 .help("Safarium 设置帮助")
             }
         }
-        .frame(width: SafariMetrics.Settings.nativeWindowWidth)
+        .frame(width: SafariMetrics.Settings.windowWidth)
         .frame(maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
         .background(SettingsWindowFrameSynchronizer(targetSize: targetWindowSize))
@@ -97,8 +98,8 @@ public struct SettingsWindowView: View {
     }
 
     private var settingsToolbarStrip: some View {
-        SafariGlassContainer(spacing: 6) {
-            HStack(spacing: 6) {
+        SafariGlassContainer(spacing: 0) {
+            HStack(spacing: 0) {
                 ForEach(SettingsPaneKind.allCases) { pane in
                     SettingsToolbarTabButton(
                         pane: pane,
@@ -118,17 +119,27 @@ public struct SettingsWindowView: View {
     private func helpMessage(for pane: SettingsPaneKind) -> String {
         switch pane {
         case .general:
-            return "配置新建窗口与标签页行为、默认主页、历史记录保留期限以及文件下载位置。"
+            return "配置启动行为、新建窗口与标签页、主页、历史记录与文件下载位置。"
         case .tabs:
-            return "切换单独或紧凑标签页布局，并配置标签页快捷键与链接打开方式。"
+            return "切换标签页布局并配置标签页快捷键与链接打开方式。"
+        case .autoFill:
+            return "管理网页表单的联系人、用户名与密码、信用卡及自动填充偏好。"
+        case .passwords:
+            return "在 macOS “密码”应用中安全管理已保存的网站账号与通行密钥。"
         case .search:
-            return "选择默认搜索引擎，并控制智能搜索栏建议与最佳搜索结果预加载。"
+            return "选择默认与无痕浏览搜索引擎，并控制智能搜索栏建议与预加载。"
+        case .security:
+            return "配置欺诈网站警告、仅 HTTPS 安全连接及网页 JavaScript 启用状态。"
         case .privacy:
-            return "启用跨站追踪阻止、隐藏 IP、仅 HTTPS 连接以及清理网站缓存与 Cookie。"
+            return "启用跨站追踪阻止、隐藏 IP 地址及管理网站缓存与 Cookie 数据。"
+        case .websites:
+            return "按类别配置网站权限与页面显示偏好。"
+        case .profiles:
+            return "使用不同用户场景将工作与个人浏览的历史记录、标签页组及扩展分开。"
         case .extensions:
             return "管理已解压的 Chrome 扩展（Manifest V3 / V2），随时启用、停用或重新加载。"
         case .advanced:
-            return "配置智能搜索栏完整网址显示、User-Agent、网页渲染及开发者菜单功能。"
+            return "配置完整网址显示、无障碍选项、隐私保护、默认编码、代理及网页开发者功能。"
         }
     }
 }
@@ -166,7 +177,6 @@ private struct SettingsWindowFrameSynchronizer: NSViewRepresentable {
             if abs(current.width - targetSize.width) < 0.5 && abs(current.height - targetSize.height) < 0.5 {
                 return
             }
-            // Pin top edge (maxY) just like native macOS Safari Preferences when switching panes
             let newOriginY = current.maxY - targetSize.height
             let newFrame = NSRect(
                 x: current.origin.x,
@@ -179,7 +189,7 @@ private struct SettingsWindowFrameSynchronizer: NSViewRepresentable {
     }
 }
 
-// MARK: - Native macOS 26 Liquid Glass Selected Tab Button (Active + Inactive Dual-State Parity)
+// MARK: - Native macOS 26 Liquid Glass Selected Tab Button (56.2pt Exact Uniform Pitch)
 
 private struct SettingsToolbarTabButton: View {
     let pane: SettingsPaneKind
@@ -191,17 +201,6 @@ private struct SettingsToolbarTabButton: View {
 
     private var isWindowActive: Bool {
         controlActiveState != .inactive
-    }
-
-    private var iconName: String {
-        switch pane {
-        case .general: return SafariSymbols.settingsGeneral
-        case .tabs: return SafariSymbols.settingsTabs
-        case .search: return SafariSymbols.settingsSearch
-        case .privacy: return SafariSymbols.settingsPrivacy
-        case .extensions: return SafariSymbols.settingsExtensions
-        case .advanced: return SafariSymbols.settingsAdvanced
-        }
     }
 
     private var iconForeground: Color {
@@ -230,21 +229,23 @@ private struct SettingsToolbarTabButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .frame(width: 56.2, height: 54)
     }
 
     private var tabContent: some View {
         VStack(spacing: 2.5) {
-            Image(systemName: iconName)
-                .font(.system(size: 22, weight: .light))
+            Image(systemName: pane.systemImage)
+                .font(.system(size: 21, weight: .light))
                 .foregroundStyle(iconForeground)
-                .frame(height: 26)
+                .frame(height: 25)
 
             Text(pane.displayName)
                 .font(SafariTypography.settingsTabLabel)
                 .foregroundStyle(labelForeground)
                 .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
-        .frame(width: 64, height: 54)
+        .frame(width: 55, height: 53)
     }
 }
 
@@ -275,6 +276,7 @@ enum SafariPopUpEntry<ID: Hashable> {
 struct NativeSafariPopUpButton<ID: Hashable>: NSViewRepresentable {
     let entries: [SafariPopUpEntry<ID>]
     let selectedID: ID
+    var isEnabled: Bool = true
     let onSelect: (ID) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -295,6 +297,7 @@ struct NativeSafariPopUpButton<ID: Hashable>: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSPopUpButton, context: Context) {
         context.coordinator.onSelect = onSelect
+        nsView.isEnabled = isEnabled
         rebuildMenu(on: nsView, coordinator: context.coordinator)
     }
 
