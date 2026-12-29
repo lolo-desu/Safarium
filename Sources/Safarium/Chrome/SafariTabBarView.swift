@@ -618,17 +618,27 @@ private struct SafariTabCellView: View {
         controlActiveState != .inactive
     }
 
+    /// Tabs `>= 108pt` reserve symmetric `24pt` horizontal inset so short titles stay dead-center with
+    /// zero hover jump AND long titles start cleanly at `x = 24pt` (zero overlap with `×` at `x = 6..22pt`).
+    /// Narrower `60..<108pt` tabs keep `8pt` padding and fade the favicon out on hover while `×` occupies its slot.
+    private var hasWideCloseInset: Bool {
+        (fixedWidth ?? 160) >= 108
+    }
+
     private var regularLabelContent: some View {
-        // Constant symmetric leading padding (8pt) guarantees zero sideways title jump on hover (#293)
-        // while keeping titles readable at 4-8 tabs (Photo 3 vs Photo 4)!
-        let leadingPad: CGFloat = SafariMetrics.TabBar.compactTabHorizontalPadding
-        let trailingPad: CGFloat = (tab.isAudioPlaying || tab.isMuted || tab.isLoading)
-            ? 22
-            : SafariMetrics.TabBar.compactTabHorizontalPadding
+        let leadingPad: CGFloat = hasWideCloseInset ? 24 : SafariMetrics.TabBar.compactTabHorizontalPadding
+        let trailingPad: CGFloat = hasWideCloseInset
+            ? 24
+            : ((tab.isAudioPlaying || tab.isMuted || tab.isLoading)
+                ? 24
+                : SafariMetrics.TabBar.compactTabHorizontalPadding)
+        let faviconOpacity: Double = (!hasWideCloseInset && isHovering && canClose)
+            ? 0.0
+            : (isActiveWindow ? 1.0 : 0.55)
         return HStack(spacing: 5) {
             if appState.settingsStore.settings.showWebsiteIconsInTabs {
                 tabFavicon
-                    .opacity(isActiveWindow ? 1.0 : 0.55)
+                    .opacity(faviconOpacity)
             }
             Text(tab.displayTitle)
                 .font(isActive ? SafariTypography.tabTitleActive : SafariTypography.tabTitle)
@@ -702,7 +712,7 @@ private struct SafariTabCellView: View {
                     .allowsHitTesting(false)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, hasWideCloseInset ? 6 : 8)
     }
 
     @ViewBuilder
