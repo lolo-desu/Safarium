@@ -613,63 +613,72 @@ public struct SafariGlassModifier<S: InsettableShape>: ViewModifier {
         let isInactive = (controlActiveState == .inactive)
 
         if #available(macOS 26.0, *) {
-            switch style {
-            case .capsuleTrack:
-                // Photo 4 cool-neutral translucent frosted track (#DCDCE0 Light / #3C3E42 Dark)
-                // preventing warm webpage bleed while preserving crisp elevation for the flush active capsule.
-                content
-                    .background {
-                        shape.fill(
-                            isDark
-                                ? SafariColors.coolNeutralTrackDark.opacity(0.68)
-                                : SafariColors.coolNeutralTrackLight.opacity(0.76)
+            // Single unconditional modifier tree around `content` (zero `_ConditionalContent` branching)
+            // so toggling `controlActiveState`, `colorScheme`, or `style` never tears down child NSViews
+            // (such as FocusAwareURLTextField).
+            content
+                .background {
+                    shape
+                        .fill(backgroundFillColor(isDark: isDark, isInactive: isInactive))
+                        .allowsHitTesting(false)
+                }
+                .overlay {
+                    ZStack {
+                        shape.fill(trackTintOverlayColor)
+                        shape.strokeBorder(
+                            inactiveBorderColor(isDark: isDark, isInactive: isInactive),
+                            lineWidth: 0.5
                         )
                     }
-                    .overlay {
-                        if let tint {
-                            shape.fill(tint.opacity(0.24))
-                                .allowsHitTesting(false)
-                        }
-                    }
-            case .activeCapsule where isInactive:
-                // macOS 26 .glassEffect(.regular.tint(...)) drops its tint when a window is inactive,
-                // which would invert active-tab/URL luminance below the track. Use .identity with
-                // native inactive elevated capsule luminance so inactive Safari parity stays exact.
-                content
-                    .background {
-                        shape.fill(isDark ? Color.white.opacity(0.15) : Color.white.opacity(0.86))
-                    }
-                    .overlay {
-                        shape
-                            .strokeBorder(
-                                isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
-                                lineWidth: 0.5
-                            )
-                            .allowsHitTesting(false)
-                    }
-                    .glassEffect(.identity, in: shape)
-            default:
-                content
-                    .glassEffect(resolvedGlass, in: shape)
-            }
+                    .allowsHitTesting(false)
+                }
+                .glassEffect(resolvedGlass(isDark: isDark, isInactive: isInactive), in: shape)
         } else {
             content
                 .background {
                     shape
                         .fill(.ultraThinMaterial)
                         .overlay {
-                            if let tint {
-                                shape.fill(tint.opacity(0.18))
-                            }
+                            shape.fill((tint ?? .clear).opacity(tint == nil ? 0 : 0.18))
                         }
                 }
         }
     }
 
+    private func backgroundFillColor(isDark: Bool, isInactive: Bool) -> Color {
+        switch style {
+        case .capsuleTrack:
+            return isDark
+                ? SafariColors.coolNeutralTrackDark.opacity(0.68)
+                : SafariColors.coolNeutralTrackLight.opacity(0.76)
+        case .activeCapsule where isInactive:
+            return isDark ? Color.white.opacity(0.15) : Color.white.opacity(0.86)
+        default:
+            return .clear
+        }
+    }
+
+    private var trackTintOverlayColor: Color {
+        guard style == .capsuleTrack, let tint else { return .clear }
+        return tint.opacity(0.24)
+    }
+
+    private func inactiveBorderColor(isDark: Bool, isInactive: Bool) -> Color {
+        guard style == .activeCapsule, isInactive else { return .clear }
+        return isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
+    }
+
     @available(macOS 26.0, *)
-    private var resolvedGlass: Glass {
-        let isDark = (colorScheme == .dark)
-        let isInactive = (controlActiveState == .inactive)
+    private func resolvedGlass(isDark: Bool, isInactive: Bool) -> Glass {
+        switch style {
+        case .capsuleTrack:
+            return .identity
+        case .activeCapsule where isInactive:
+            return .identity
+        default:
+            break
+        }
+
         var base: Glass = switch style {
         case .clear:
             .clear
@@ -790,9 +799,9 @@ public struct SafariNSGlassBackdrop: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: NSGlassEffectView, context: Context) {
-        nsView.style = style
-        nsView.cornerRadius = cornerRadius
-        nsView.tintColor = tintColor
+        if nsView.style != style { nsView.style = style }
+        if nsView.cornerRadius != cornerRadius { nsView.cornerRadius = cornerRadius }
+        if nsView.tintColor != tintColor { nsView.tintColor = tintColor }
     }
 }
 
@@ -830,9 +839,9 @@ public struct SafariNSGlassHost<Content: View>: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: NSGlassEffectView, context: Context) {
-        nsView.style = style
-        nsView.cornerRadius = cornerRadius
-        nsView.tintColor = tintColor
+        if nsView.style != style { nsView.style = style }
+        if nsView.cornerRadius != cornerRadius { nsView.cornerRadius = cornerRadius }
+        if nsView.tintColor != tintColor { nsView.tintColor = tintColor }
         if let host = nsView.contentView as? NSHostingView<Content> {
             host.rootView = content
         } else {
@@ -869,8 +878,8 @@ public struct SafariVisualEffectBackdrop: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.state = state
+        if nsView.material != material { nsView.material = material }
+        if nsView.blendingMode != blendingMode { nsView.blendingMode = blendingMode }
+        if nsView.state != state { nsView.state = state }
     }
 }

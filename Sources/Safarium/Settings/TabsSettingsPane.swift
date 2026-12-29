@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - TabsSettingsPane (标签页 — Exact 0.0pt Row Parity with docs/safari-ref/active/12-settings-tabs.png)
 
 public struct TabsSettingsPane: View {
+    @ObservedObject var appState: AppState
     @ObservedObject var settingsStore: SettingsStore
 
     // Exact coordinates from active/12-settings-tabs.png (836x465pt, divY=87pt):
@@ -11,7 +12,8 @@ public struct TabsSettingsPane: View {
     private static let openPagesOptions = ["自动", "始终", "从不"]
     private static let autoCloseOptions = ["手动", "一天后", "一周后", "一个月后"]
 
-    public init(settingsStore: SettingsStore) {
+    public init(appState: AppState, settingsStore: SettingsStore) {
+        self.appState = appState
         self.settingsStore = settingsStore
     }
 
@@ -43,37 +45,34 @@ public struct TabsSettingsPane: View {
             // Visual Radio-Card Selector: 单独 / 紧凑 / 垂直 (y=186..258) + 2 checkboxes (y=265..303)
             VStack(alignment: .leading, spacing: 7) {
                 SafariSettingsRow("标签页布局", labelWidth: Self.labelWidth, alignment: .center) {
-                    HStack(spacing: 13) {
-                        TabLayoutPreviewCard(
-                            kind: .separate,
-                            title: "单独",
-                            isSelected: settingsStore.settings.tabBarLayout == .separate
-                        ) {
-                            withAnimation(SafariAnimation.tabSwitch) {
-                                settingsStore.settings.tabBarLayout = .separate
+                    if let primaryWindow = appState.primaryWindow {
+                        TabsLayoutCardsRow(
+                            appState: appState,
+                            settingsStore: settingsStore,
+                            windowState: primaryWindow
+                        )
+                    } else {
+                        HStack(spacing: 13) {
+                            TabLayoutPreviewCard(
+                                kind: .separate,
+                                title: "单独",
+                                isSelected: settingsStore.settings.tabBarLayout == .separate
+                            ) {
+                                withAnimation(SafariAnimation.tabSwitch) {
+                                    settingsStore.settings.tabBarLayout = .separate
+                                }
                             }
-                        }
 
-                        TabLayoutPreviewCard(
-                            kind: .compact,
-                            title: "紧凑",
-                            isSelected: settingsStore.settings.tabBarLayout == .compact
-                        ) {
-                            withAnimation(SafariAnimation.tabSwitch) {
-                                settingsStore.settings.tabBarLayout = .compact
+                            TabLayoutPreviewCard(
+                                kind: .compact,
+                                title: "紧凑",
+                                isSelected: settingsStore.settings.tabBarLayout == .compact
+                            ) {
+                                withAnimation(SafariAnimation.tabSwitch) {
+                                    settingsStore.settings.tabBarLayout = .compact
+                                }
                             }
                         }
-
-                        TabLayoutPreviewCard(
-                            kind: .vertical,
-                            title: "垂直",
-                            isSelected: false
-                        ) {
-                            withAnimation(SafariAnimation.tabSwitch) {
-                                settingsStore.settings.tabBarLayout = .compact
-                            }
-                        }
-                        .help("侧边栏标签页视图（使用 ⇧⌘L 打开浮空侧栏）")
                     }
                 }
 
@@ -126,6 +125,65 @@ public struct TabsSettingsPane: View {
             Text(desc)
                 .font(SafariTypography.settingsFootnote)
                 .foregroundStyle(SafariColors.primaryText.opacity(0.85))
+        }
+    }
+}
+
+// MARK: - Live-Observed Tab Layout Cards Row (单独 / 紧凑 / 垂直)
+
+private struct TabsLayoutCardsRow: View {
+    @ObservedObject var appState: AppState
+    @ObservedObject var settingsStore: SettingsStore
+    @ObservedObject var windowState: BrowserWindowState
+
+    private var isVerticalModeActive: Bool {
+        settingsStore.settings.tabBarLayout == .compact && windowState.isSidebarVisible
+    }
+
+    var body: some View {
+        HStack(spacing: 13) {
+            TabLayoutPreviewCard(
+                kind: .separate,
+                title: "单独",
+                isSelected: settingsStore.settings.tabBarLayout == .separate
+            ) {
+                withAnimation(SafariAnimation.tabSwitch) {
+                    let wasVertical = isVerticalModeActive
+                    settingsStore.settings.tabBarLayout = .separate
+                    if wasVertical {
+                        for win in appState.windows {
+                            win.isSidebarVisible = false
+                        }
+                    }
+                }
+            }
+
+            TabLayoutPreviewCard(
+                kind: .compact,
+                title: "紧凑",
+                isSelected: settingsStore.settings.tabBarLayout == .compact && !windowState.isSidebarVisible
+            ) {
+                withAnimation(SafariAnimation.tabSwitch) {
+                    settingsStore.settings.tabBarLayout = .compact
+                    for win in appState.windows {
+                        win.isSidebarVisible = false
+                    }
+                }
+            }
+
+            TabLayoutPreviewCard(
+                kind: .vertical,
+                title: "垂直",
+                isSelected: isVerticalModeActive
+            ) {
+                withAnimation(SafariAnimation.sidebarToggle) {
+                    settingsStore.settings.tabBarLayout = .compact
+                    for win in appState.windows {
+                        win.isSidebarVisible = true
+                    }
+                }
+            }
+            .help("垂直侧边栏标签页布局")
         }
     }
 }

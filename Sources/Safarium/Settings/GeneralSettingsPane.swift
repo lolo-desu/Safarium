@@ -176,6 +176,8 @@ public struct GeneralSettingsPane: View {
                         Text("“安全”文件包括影片、图片、声音、文本文稿和归档。")
                             .font(SafariTypography.settingsFootnote)
                             .foregroundStyle(SafariColors.secondaryText)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
                             .padding(.leading, 18)
                             .frame(maxWidth: 235, alignment: .leading)
                     }

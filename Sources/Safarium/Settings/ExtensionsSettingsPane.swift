@@ -94,6 +94,7 @@ public struct ExtensionsSettingsPane: View {
                             }
                             .padding(.bottom, 8)
                         }
+                        .clipped()
                     }
                 }
                 .frame(width: 204)
@@ -275,8 +276,10 @@ public struct ExtensionsSettingsPane: View {
                 .font(.system(size: 13))
                 .foregroundStyle(SafariColors.secondaryText)
                 .multilineTextAlignment(.leading)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
                 .lineSpacing(4)
-                .frame(width: 280, height: 36, alignment: .topLeading)
+                .frame(width: 280, alignment: .topLeading)
 
             Spacer().frame(height: 42)
 

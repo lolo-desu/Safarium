@@ -251,10 +251,35 @@ private final class SafariTabGroupsMenuCoordinator: NSObject {
     }
 }
 
-/// Non-interactive anchor `NSView` attached directly behind toolbar buttons (`Share`, `TabGroups`)
-/// so native `NSSharingServicePicker` and `NSMenu` open cleanly right beneath the icon.
+/// Non-interactive anchor `NSView` & non-`@Published` button frame cache attached behind toolbar buttons
+/// (`Share`, `TabGroups`) so native `NSSharingServicePicker` and `NSMenu` open right beneath the icon
+/// with ZERO SwiftUI re-renders when button geometry updates during animations or window resizes.
 private final class ToolbarAnchorBox: ObservableObject {
     weak var view: NSView?
+    var tabGroupsButtonFrame: CGRect = .zero
+    var shareButtonFrame: CGRect = .zero
+
+    func updateTabGroupsFrame(_ newRect: CGRect) {
+        guard newRect.width > 4, newRect.height > 4 else { return }
+        if abs(tabGroupsButtonFrame.origin.x - newRect.origin.x) > 0.5
+            || abs(tabGroupsButtonFrame.origin.y - newRect.origin.y) > 0.5
+            || abs(tabGroupsButtonFrame.size.width - newRect.size.width) > 0.5
+            || abs(tabGroupsButtonFrame.size.height - newRect.size.height) > 0.5
+        {
+            tabGroupsButtonFrame = newRect
+        }
+    }
+
+    func updateShareFrame(_ newRect: CGRect) {
+        guard newRect.width > 4, newRect.height > 4 else { return }
+        if abs(shareButtonFrame.origin.x - newRect.origin.x) > 0.5
+            || abs(shareButtonFrame.origin.y - newRect.origin.y) > 0.5
+            || abs(shareButtonFrame.size.width - newRect.size.width) > 0.5
+            || abs(shareButtonFrame.size.height - newRect.size.height) > 0.5
+        {
+            shareButtonFrame = newRect
+        }
+    }
 }
 
 private struct ToolbarAnchorView: NSViewRepresentable {
@@ -286,8 +311,6 @@ public struct SafariToolbarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @StateObject private var toolbarRootAnchorBox = ToolbarAnchorBox()
-    @State private var tabGroupsButtonFrame: CGRect = .zero
-    @State private var shareButtonFrame: CGRect = .zero
     @State private var sharingCoordinator = SafariSharingCoordinator()
     @State private var tabGroupsMenuCoordinator = SafariTabGroupsMenuCoordinator()
 
@@ -309,19 +332,21 @@ public struct SafariToolbarView: View {
     }
 
     private var canGoBack: Bool {
-        activeTab?.effectiveCanGoBack ?? false
+        if windowState.isTabOverviewVisible { return false }
+        return activeTab?.effectiveCanGoBack ?? false
     }
 
     private var canGoForward: Bool {
-        (activeTab?.canGoForward ?? false) || (activeTab?.isStartPage == true && activeTab?.engineHandle != nil)
+        if windowState.isTabOverviewVisible { return false }
+        return (activeTab?.canGoForward ?? false) || (activeTab?.isStartPage == true && activeTab?.engineHandle != nil)
     }
 
     /// Native macOS 26 Safari Compact mode collapses `[< | >]` to a single `36×36pt` circular Back `<` capsule
     /// on ANY webpage tab (including single-tab!) whenever there is no forward history (`!canGoForward`),
     /// smoothly expanding back to paired `[< | >]` when forward history exists (`canGoForward == true`),
-    /// on a fresh single-tab Start Page (`active/01`, `02`), or in Separate tab bar mode (`active/05`).
+    /// on a fresh single-tab Start Page (`active/01`, `02`), in Tab Overview (`07`), or in Separate tab bar mode (`active/05`).
     private var usesCompactSingleBackButton: Bool {
-        settings.tabBarLayout == .compact && !canGoForward && !isSingleStartPage
+        !windowState.isTabOverviewVisible && settings.tabBarLayout == .compact && !canGoForward && !isSingleStartPage
     }
 
     private var isSingleStartPage: Bool {
@@ -406,6 +431,9 @@ public struct SafariToolbarView: View {
     /// True when the address bar is centered between flexible spaces (native Safari layout),
     /// enabling exact window-center alignment just like macOS 26 Safari (`01-startpage-light.png` & `05-webpage-separate-tabs.png`).
     private var shouldCenterAddressBarInWindow: Bool {
+        if windowState.isTabOverviewVisible {
+            return true
+        }
         if settings.tabBarLayout == .compact && windowState.visibleTabs.count > 1 {
             return false
         }
@@ -448,6 +476,9 @@ public struct SafariToolbarView: View {
         .frame(height: SafariMetrics.Toolbar.height)
         .contextMenu {
             Button("自定义工具栏…") {
+                if windowState.isTabOverviewVisible {
+                    windowState.isTabOverviewVisible = false
+                }
                 windowState.isCustomizeToolbarPresented = true
             }
         }
@@ -574,7 +605,26 @@ public struct SafariToolbarView: View {
                 .padding(.horizontal, SafariMetrics.Toolbar.horizontalEdgePadding)
 
                 // Dead-center Unified Address / Search Pill (centered in the viewport just like Safari 26!)
-                if settings.tabBarLayout == .compact {
+                if windowState.isTabOverviewVisible {
+                    // Match native macOS 26 Safari Tab Overview (`docs/safari-ref/active/07-tab-overview.png`):
+                    // clean centered `512×36pt` glass placeholder pill instead of the Compact tab strip.
+                    HStack(spacing: 6) {
+                        Image(systemName: SafariSymbols.search)
+                            .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
+                            .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
+                        Text("搜索或输入网站名称")
+                            .font(SafariTypography.urlBar)
+                            .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
+                    }
+                    .frame(width: addressBarWidth, height: SafariMetrics.Toolbar.addressBarHeight)
+                    .safariGlass(
+                        .activeCapsule,
+                        in: Capsule(),
+                        tint: windowState.isPrivate ? SafariColors.privateModeChromeTint : nil,
+                        interactive: false
+                    )
+                    .allowsHitTesting(false)
+                } else if settings.tabBarLayout == .compact {
                     // Single-tab Compact outer track capsule (`36pt`, `r=18pt`, `3.0pt` concentric gap around `30pt` pill — Photo A!)
                     // Zero outer frame size jump when focusing/unfocusing on Start Page or single webpage!
                     let trackFill = colorScheme == .dark
@@ -831,14 +881,10 @@ public struct SafariToolbarView: View {
                     let frame = geo.frame(in: .named("SafariWindowRoot"))
                     Color.clear
                         .onAppear {
-                            if frame.width > 4 && frame.height > 4 {
-                                tabGroupsButtonFrame = frame
-                            }
+                            toolbarRootAnchorBox.updateTabGroupsFrame(frame)
                         }
                         .onChange(of: frame) { _, newFrame in
-                            if newFrame.width > 4 && newFrame.height > 4 {
-                                tabGroupsButtonFrame = newFrame
-                            }
+                            toolbarRootAnchorBox.updateTabGroupsFrame(newFrame)
                         }
                 }
             }
@@ -882,7 +928,7 @@ public struct SafariToolbarView: View {
             }
 
         case .share:
-            let canShare = !(activeTab?.isStartPage ?? true)
+            let canShare = !windowState.isTabOverviewVisible && !(activeTab?.isStartPage ?? true)
             ToolbarIconButton(
                 systemImage: SafariSymbols.share,
                 width: 34,
@@ -899,14 +945,10 @@ public struct SafariToolbarView: View {
                     let frame = geo.frame(in: .named("SafariWindowRoot"))
                     Color.clear
                         .onAppear {
-                            if frame.width > 4 && frame.height > 4 {
-                                shareButtonFrame = frame
-                            }
+                            toolbarRootAnchorBox.updateShareFrame(frame)
                         }
                         .onChange(of: frame) { _, newFrame in
-                            if newFrame.width > 4 && newFrame.height > 4 {
-                                shareButtonFrame = newFrame
-                            }
+                            toolbarRootAnchorBox.updateShareFrame(newFrame)
                         }
                 }
             }
@@ -920,8 +962,17 @@ public struct SafariToolbarView: View {
                 iconOffset: CGSize(width: -0.5, height: -0.3),
                 help: "新建标签页 (⌘T)"
             ) {
+                if windowState.isTabOverviewVisible {
+                    windowState.isTabOverviewVisible = false
+                }
                 withAnimation(SafariAnimation.tabSwitch) {
                     _ = appState.createTab(in: windowState, select: true)
+                }
+                windowState.isAddressBarFocused = true
+                DispatchQueue.main.async {
+                    if let win = resolvedToolbarContentView()?.window {
+                        NotificationCenter.default.post(name: .safariumReclaimAddressBarFocus, object: win)
+                    }
                 }
             }
 
@@ -936,6 +987,7 @@ public struct SafariToolbarView: View {
                 help: "显示标签页概览 (⇧⌘\\)"
             ) {
                 if !windowState.isTabOverviewVisible {
+                    appState.dismissAddressBarFocus(in: windowState)
                     appState.captureActiveTabThumbnail(in: windowState)
                 }
                 // Let TabOverviewView's Hero card geometry animation drive enter/exit motion cleanly
@@ -1008,7 +1060,7 @@ public struct SafariToolbarView: View {
         tabGroupsMenuCoordinator.present(
             appState: appState,
             windowState: windowState,
-            buttonFrameInRoot: tabGroupsButtonFrame,
+            buttonFrameInRoot: toolbarRootAnchorBox.tabGroupsButtonFrame,
             in: contentView
         )
     }
@@ -1018,8 +1070,9 @@ public struct SafariToolbarView: View {
         guard let contentView = resolvedToolbarContentView() else { return }
 
         let fallbackX = max(12, contentView.bounds.width - 118)
-        let rect = (shareButtonFrame.width > 4 && shareButtonFrame.height > 4)
-            ? shareButtonFrame
+        let cachedShareFrame = toolbarRootAnchorBox.shareButtonFrame
+        let rect = (cachedShareFrame.width > 4 && cachedShareFrame.height > 4)
+            ? cachedShareFrame
             : CGRect(x: fallbackX, y: 8, width: 34, height: 36)
         let rectInContent = NSRect(
             x: rect.minX,
@@ -1110,8 +1163,10 @@ private struct ToolbarIconButton: View {
         .disabled(!isEnabled)
         .help(help)
         .onHover { hovering in
-            withAnimation(SafariAnimation.hover) {
-                isHovering = hovering
+            if isHovering != hovering {
+                withAnimation(SafariAnimation.hover) {
+                    isHovering = hovering
+                }
             }
         }
     }

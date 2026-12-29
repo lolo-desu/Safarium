@@ -55,6 +55,8 @@ public struct AdvancedSettingsPane: View {
                         Text("按下 Option-Tab 键高亮标记每一项。")
                             .font(SafariTypography.settingsFootnote)
                             .foregroundStyle(SafariColors.secondaryText)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
                             .padding(.leading, 18)
                     }
                 }

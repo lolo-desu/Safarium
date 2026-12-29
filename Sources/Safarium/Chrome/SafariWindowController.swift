@@ -75,8 +75,12 @@ public final class SafariBrowserWindow: NSWindow {
 
         for (type, originX) in buttons {
             guard let btn = standardWindowButton(type), let superview = btn.superview else { continue }
-            superview.clipsToBounds = false
-            superview.superview?.clipsToBounds = false
+            if superview.clipsToBounds {
+                superview.clipsToBounds = false
+            }
+            if superview.superview?.clipsToBounds == true {
+                superview.superview?.clipsToBounds = false
+            }
 
             let btnSize = btn.frame.size
             // Align button's visual center cleanly with cy = 26.0 pt and x = 18/41/64
@@ -161,7 +165,18 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
             appState: appState,
             windowState: windowState,
             onSuggestionsFrameChanged: { [weak self] rect in
-                self?.suggestionsDropdownFrame = rect
+                guard let self else { return }
+                if rect == .zero {
+                    if self.suggestionsDropdownFrame != .zero {
+                        self.suggestionsDropdownFrame = .zero
+                    }
+                } else if abs(self.suggestionsDropdownFrame.origin.x - rect.origin.x) > 0.5
+                    || abs(self.suggestionsDropdownFrame.origin.y - rect.origin.y) > 0.5
+                    || abs(self.suggestionsDropdownFrame.size.width - rect.size.width) > 0.5
+                    || abs(self.suggestionsDropdownFrame.size.height - rect.size.height) > 0.5
+                {
+                    self.suggestionsDropdownFrame = rect
+                }
             }
         )
         .modifier(ForceActiveAppearanceModifier())
@@ -278,8 +293,12 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
             NSApp.activate(ignoringOtherApps: true)
         }
         DispatchQueue.main.async { [weak self] in
-            self?.browserWindow.positionTahoeTrafficLights()
-            self?.browserWindow.refreshActiveAppearanceIfNeeded()
+            guard let self else { return }
+            self.browserWindow.positionTahoeTrafficLights()
+            self.browserWindow.refreshActiveAppearanceIfNeeded()
+            if self.windowState.isAddressBarFocused {
+                NotificationCenter.default.post(name: .safariumReclaimAddressBarFocus, object: self.browserWindow)
+            }
         }
     }
 
@@ -288,13 +307,15 @@ public final class SafariWindowController: NSWindowController, NSWindowDelegate 
     public func windowDidBecomeKey(_ notification: Notification) {
         appState.activeWindowId = windowState.id
         browserWindow.positionTahoeTrafficLights()
+        if windowState.isAddressBarFocused {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.windowState.isAddressBarFocused else { return }
+                NotificationCenter.default.post(name: .safariumReclaimAddressBarFocus, object: self.browserWindow)
+            }
+        }
     }
 
     public func windowDidResignKey(_ notification: Notification) {
-        browserWindow.positionTahoeTrafficLights()
-    }
-
-    public func windowDidUpdate(_ notification: Notification) {
         browserWindow.positionTahoeTrafficLights()
     }
 
@@ -340,8 +361,12 @@ private final class SafariSettingsWindow: NSWindow {
 
         for (type, originX) in buttons {
             guard let btn = standardWindowButton(type), let superview = btn.superview else { continue }
-            superview.clipsToBounds = false
-            superview.superview?.clipsToBounds = false
+            if superview.clipsToBounds {
+                superview.clipsToBounds = false
+            }
+            if superview.superview?.clipsToBounds == true {
+                superview.superview?.clipsToBounds = false
+            }
 
             let btnSize = btn.frame.size
             let targetCenterX = originX + 7.0

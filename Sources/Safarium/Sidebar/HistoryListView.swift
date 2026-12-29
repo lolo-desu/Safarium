@@ -7,6 +7,7 @@ public struct HistoryListView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var windowState: BrowserWindowState
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var searchQuery: String = ""
     @State private var isClearConfirmPresented: Bool = false
 
@@ -55,43 +56,53 @@ public struct HistoryListView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                HStack(spacing: 5) {
+            // Unified native 28pt Capsule search pill + Tahoe capsule "清除" button matching BookmarksTreeView
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Image(systemName: SafariSymbols.search)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12.5, weight: .regular))
                         .foregroundStyle(SafariColors.secondaryText)
                     TextField("搜索历史记录", text: $searchQuery)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12))
+                        .font(.system(size: 13, weight: .regular))
                     if !searchQuery.isEmpty {
                         Button {
                             searchQuery = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
+                                .font(.system(size: 12))
                                 .foregroundStyle(SafariColors.tertiaryText)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 7)
-                .frame(height: 26)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(SafariColors.capsuleTrackBackground.opacity(0.75))
+                    Capsule()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.075))
                 )
 
-                Button("清除") {
+                Button {
                     isClearConfirmPresented = true
+                } label: {
+                    Text("清除")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(Color.primary.opacity(appState.history.isEmpty ? 0.35 : 0.82))
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(
+                            Capsule()
+                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.065))
+                        )
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(SidebarSmallPillButtonStyle())
-                .font(.system(size: 11))
+                .buttonStyle(.plain)
                 .disabled(appState.history.isEmpty)
-                .opacity(appState.history.isEmpty ? 0.45 : 1.0)
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
+            .padding(.horizontal, 13)
+            .padding(.top, 5)
+            .padding(.bottom, 8)
 
             ScrollView(.vertical, showsIndicators: true) {
                 if groupedSections.isEmpty {
@@ -142,6 +153,7 @@ public struct HistoryListView: View {
                     .padding(.bottom, 12)
                 }
             }
+            .clipped()
         }
         .confirmationDialog(
             "清除历史记录",
@@ -223,7 +235,9 @@ private struct HistoryEntryRow: View {
             RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
                 .fill(isHovered ? SafariColors.capsuleHoverBackground : Color.clear)
         )
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            if isHovered != hovering { isHovered = hovering }
+        }
         .contextMenu {
             Button("打开") { onOpen() }
             Button("在新标签页中打开") { onOpenNewTab() }

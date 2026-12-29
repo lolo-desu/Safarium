@@ -36,6 +36,8 @@ public struct PrivacySettingsPane: View {
                     Text("你的 IP 地址可用于确定你的位置等个人信息。为了保护此类信息，Safarium 浏览器可对已知跟踪器隐藏你的 IP 地址。")
                         .font(SafariTypography.settingsFootnote)
                         .foregroundStyle(SafariColors.secondaryText)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 19)
                         .frame(maxWidth: 348, alignment: .leading)
                 }

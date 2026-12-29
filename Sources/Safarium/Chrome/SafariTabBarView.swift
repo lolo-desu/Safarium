@@ -24,7 +24,7 @@ public struct SafariSeparateTabBarView: View {
             let pinnedCount = tabs.filter(\.isPinned).count
             let regularCount = tabs.count - pinnedCount
             let dividerTotal = CGFloat(max(0, tabs.count - 1))
-            let minRegularTabWidth: CGFloat = 100
+            let minRegularTabWidth: CGFloat = 52
             let pinnedTotal = CGFloat(pinnedCount) * SafariMetrics.TabBar.pinnedTabWidth
             let requiredWidth = pinnedTotal + CGFloat(regularCount) * minRegularTabWidth + dividerTotal
             let needsScroll = availableWidth > 0 && requiredWidth > availableWidth
@@ -32,10 +32,15 @@ public struct SafariSeparateTabBarView: View {
             if needsScroll {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        separateTabRow(tabs: tabs, regularTabWidth: minRegularTabWidth)
-                            .frame(height: geo.size.height)
+                        separateTabRow(
+                            tabs: tabs,
+                            regularTabWidth: minRegularTabWidth,
+                            isIconOnly: true
+                        )
+                        .frame(height: geo.size.height)
                     }
                     .frame(width: availableWidth, height: geo.size.height)
+                    .mask(HorizontalEdgeFadeMask(fadeWidth: 14))
                     .clipShape(Capsule())
                     .onAppear {
                         if let activeId = windowState.activeTabId {
@@ -53,8 +58,13 @@ public struct SafariSeparateTabBarView: View {
                 let equalRegularWidth: CGFloat? = regularCount > 0 && availableWidth > 0
                     ? max(0, (availableWidth - pinnedTotal - dividerTotal) / CGFloat(regularCount))
                     : nil
-                separateTabRow(tabs: tabs, regularTabWidth: equalRegularWidth)
-                    .frame(width: availableWidth, height: geo.size.height)
+                let isIconOnly = (equalRegularWidth ?? 100) < 64
+                separateTabRow(
+                    tabs: tabs,
+                    regularTabWidth: equalRegularWidth,
+                    isIconOnly: isIconOnly
+                )
+                .frame(width: availableWidth, height: geo.size.height)
             }
         }
         .padding(SafariMetrics.TabBar.separateTrackEdgeInset)
@@ -71,12 +81,16 @@ public struct SafariSeparateTabBarView: View {
         .frame(height: SafariMetrics.TabBar.separateTotalHeight)
         .animation(SafariAnimation.tabSlide, value: windowState.activeTabId)
         .onChange(of: windowState.activeTabId) { _, _ in
-            hoveredTabId = nil
+            if hoveredTabId != nil { hoveredTabId = nil }
         }
     }
 
     @ViewBuilder
-    private func separateTabRow(tabs: [TabItem], regularTabWidth: CGFloat?) -> some View {
+    private func separateTabRow(
+        tabs: [TabItem],
+        regularTabWidth: CGFloat?,
+        isIconOnly: Bool
+    ) -> some View {
         HStack(spacing: 0) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 let isActive = tab.id == windowState.activeTabId
@@ -95,13 +109,14 @@ public struct SafariSeparateTabBarView: View {
                     tab: tab,
                     isActive: isActive,
                     isCompactTrack: false,
+                    isIconOnly: isIconOnly,
                     canClose: tabs.count > 1 || !tab.isStartPage,
                     fixedWidth: tab.isPinned ? SafariMetrics.TabBar.pinnedTabWidth : regularTabWidth,
                     activeSlideNamespace: separateTabNamespace,
                     activeSlideID: "separateActiveTabPill",
                     onHoverChanged: { hovering in
                         if hovering {
-                            hoveredTabId = tab.id
+                            if hoveredTabId != tab.id { hoveredTabId = tab.id }
                         } else if hoveredTabId == tab.id {
                             hoveredTabId = nil
                         }
@@ -200,8 +215,9 @@ public struct SafariCompactTabStripView: View {
                 let dividerTotal = CGFloat(max(0, tabs.count - 1))
                 let pinnedTotal = CGFloat(pinnedCount) * SafariMetrics.TabBar.pinnedTabWidth
                 let usableWidth = max(0, innerWidth - pinnedTotal - dividerTotal)
-                let minRegularTabWidth: CGFloat = 84
-                let minActiveScrollThreshold: CGFloat = min(240, max(160, usableWidth * 0.31))
+                // Native Safari compresses inactive tabs down to clean ~46pt icon-only cells before scrolling (10-14 tabs fit cleanly at 1250w!)
+                let minRegularTabWidth: CGFloat = 46
+                let minActiveScrollThreshold: CGFloat = min(220, max(160, usableWidth * 0.28))
                 let requiredWidth = pinnedTotal
                     + minActiveScrollThreshold
                     + CGFloat(inactiveRegularCount) * minRegularTabWidth
@@ -211,20 +227,22 @@ public struct SafariCompactTabStripView: View {
                 Group {
                     if needsScroll {
                         let scrolledAddressWidth: CGFloat = isFocused
-                            ? min(440, max(260, innerWidth * 0.50))
-                            : min(278, max(180, innerWidth * 0.34))
+                            ? min(420, max(240, innerWidth * 0.48))
+                            : min(260, max(180, innerWidth * 0.32))
                         ScrollViewReader { proxy in
                             ScrollView(.horizontal, showsIndicators: false) {
                                 compactTabRow(
                                     tabs: tabs,
                                     innerHeight: innerHeight,
-                                    inactiveRegularWidth: minRegularTabWidth,
-                                    activeAddressWidth: scrolledAddressWidth
+                                    inactiveRegularWidth: 52,
+                                    activeAddressWidth: scrolledAddressWidth,
+                                    isInactiveIconOnly: true
                                 )
                                 .padding(.horizontal, edgePad)
                                 .frame(height: SafariMetrics.TabBar.compactTrackHeight)
                             }
                             .frame(width: trackWidth, height: SafariMetrics.TabBar.compactTrackHeight)
+                            .mask(HorizontalEdgeFadeMask(fadeWidth: 14))
                             .clipShape(Capsule())
                             .onAppear {
                                 if let activeId = windowState.activeTabId {
@@ -255,16 +273,17 @@ public struct SafariCompactTabStripView: View {
                                 if tabs.count == 2 {
                                     return min(404, max(320, usableWidth * 0.52))
                                 }
-                                let expandedTarget = min(460, max(320, usableWidth * 0.46))
-                                let maxSafeExpanded = max(220, usableWidth - CGFloat(inactiveRegularCount) * 84)
+                                let expandedTarget = min(460, max(300, usableWidth * 0.46))
+                                let maxSafeExpanded = max(200, usableWidth - CGFloat(inactiveRegularCount) * minRegularTabWidth)
                                 return min(expandedTarget, maxSafeExpanded)
                             } else {
                                 let equalShare = usableWidth / CGFloat(inactiveRegularCount + 1)
+                                let maxActiveForIconFloor = max(180, usableWidth - CGFloat(inactiveRegularCount) * minRegularTabWidth)
                                 let minActivePreferred = min(
                                     SafariMetrics.TabBar.compactActiveUnfocusedMinWidth,
                                     max(180, usableWidth * 0.31)
                                 )
-                                return max(equalShare, minActivePreferred)
+                                return min(maxActiveForIconFloor, max(equalShare, minActivePreferred))
                             }
                         }()
                         let inactiveWidth: CGFloat = inactiveRegularCount > 0
@@ -275,7 +294,8 @@ public struct SafariCompactTabStripView: View {
                             tabs: tabs,
                             innerHeight: innerHeight,
                             inactiveRegularWidth: inactiveWidth,
-                            activeAddressWidth: activeWidth
+                            activeAddressWidth: activeWidth,
+                            isInactiveIconOnly: inactiveWidth < 60
                         )
                         .frame(width: innerWidth, height: innerHeight)
                         .frame(width: trackWidth, height: SafariMetrics.TabBar.compactTrackHeight)
@@ -309,7 +329,7 @@ public struct SafariCompactTabStripView: View {
             .animation(SafariAnimation.tabSlide, value: windowState.activeTabId)
             .animation(SafariAnimation.tabSlide, value: tabs.count)
             .onChange(of: windowState.activeTabId) { _, _ in
-                hoveredTabId = nil
+                if hoveredTabId != nil { hoveredTabId = nil }
             }
         }
     }
@@ -319,7 +339,8 @@ public struct SafariCompactTabStripView: View {
         tabs: [TabItem],
         innerHeight: CGFloat,
         inactiveRegularWidth: CGFloat,
-        activeAddressWidth: CGFloat
+        activeAddressWidth: CGFloat,
+        isInactiveIconOnly: Bool
     ) -> some View {
         let activeIsPinned = windowState.activeTab?.isPinned == true
         let lastPinnedIndex = tabs.lastIndex(where: { $0.isPinned })
@@ -368,13 +389,14 @@ public struct SafariCompactTabStripView: View {
                         tab: tab,
                         isActive: isActive,
                         isCompactTrack: true,
+                        isIconOnly: isInactiveIconOnly && !isActive,
                         canClose: true,
                         fixedWidth: tab.isPinned ? SafariMetrics.TabBar.pinnedTabWidth : inactiveRegularWidth,
                         activeSlideNamespace: compactTabNamespace,
                         activeSlideID: "compactActiveTabPill",
                         onHoverChanged: { hovering in
                             if hovering {
-                                hoveredTabId = tab.id
+                                if hoveredTabId != tab.id { hoveredTabId = tab.id }
                             } else if hoveredTabId == tab.id {
                                 hoveredTabId = nil
                             }
@@ -414,6 +436,22 @@ public struct SafariCompactTabStripView: View {
     }
 }
 
+// MARK: - Subtle Horizontal Edge-Fade Mask for Overflowing Tab Strips
+
+private struct HorizontalEdgeFadeMask: View {
+    let fadeWidth: CGFloat
+
+    var body: some View {
+        HStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                .frame(width: fadeWidth)
+            Rectangle().fill(.black)
+            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: fadeWidth)
+        }
+    }
+}
+
 // MARK: - Subtle Divider Between Adjacent Inactive Tabs
 
 private struct TabSeparatorDivider: View {
@@ -440,6 +478,7 @@ private struct SafariTabCellView: View {
     let tab: TabItem
     let isActive: Bool
     let isCompactTrack: Bool
+    var isIconOnly: Bool = false
     let canClose: Bool
     var fixedWidth: CGFloat? = nil
     var activeSlideNamespace: Namespace.ID? = nil
@@ -465,6 +504,8 @@ private struct SafariTabCellView: View {
                     Color.primary.opacity(0.0001)
                     if tab.isPinned {
                         pinnedContent
+                    } else if isIconOnly {
+                        iconOnlyContent
                     } else {
                         regularLabelContent
                     }
@@ -476,7 +517,11 @@ private struct SafariTabCellView: View {
 
             // Non-nested overlay controls (close button & audio mute) so they never block full-capsule tab clicks
             if !tab.isPinned {
-                regularAccessoryOverlay
+                if isIconOnly {
+                    iconOnlyCloseOverlay
+                } else {
+                    regularAccessoryOverlay
+                }
             }
         }
         .frame(
@@ -493,21 +538,22 @@ private struct SafariTabCellView: View {
         ))
         .contentShape(Capsule())
         .onHover { hovering in
+            guard isHovering != hovering else { return }
             withAnimation(SafariAnimation.hover) {
                 isHovering = hovering
             }
-            if !hovering {
+            if !hovering && isHoveringClose {
                 isHoveringClose = false
             }
             onHoverChanged(hovering)
         }
         .onChange(of: windowState.activeTabId) { _, _ in
-            isHovering = false
-            isHoveringClose = false
+            if isHovering { isHovering = false }
+            if isHoveringClose { isHoveringClose = false }
         }
         .onDisappear {
-            isHovering = false
-            isHoveringClose = false
+            if isHovering { isHovering = false }
+            if isHoveringClose { isHoveringClose = false }
         }
         .contextMenu {
             TabContextMenuItems(appState: appState, windowState: windowState, tab: tab)
@@ -527,15 +573,55 @@ private struct SafariTabCellView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var iconOnlyContent: some View {
+        ZStack {
+            tabFavicon
+                .opacity((isHovering && canClose) ? 0.0 : (isActiveWindow ? 1.0 : 0.55))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var iconOnlyCloseOverlay: some View {
+        if isHovering && canClose {
+            Button {
+                withAnimation(SafariAnimation.tabSwitch) {
+                    appState.closeTab(tab.id, in: windowState)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(
+                        isActiveWindow
+                            ? Color.primary.opacity(isHoveringClose ? 0.88 : 0.62)
+                            : Color.primary.opacity(0.42)
+                    )
+                    .frame(
+                        width: SafariMetrics.TabBar.closeButtonSize,
+                        height: SafariMetrics.TabBar.closeButtonSize
+                    )
+                    .background(
+                        Circle()
+                            .fill(isHoveringClose ? Color.primary.opacity(0.14) : SafariColors.capsuleHoverBackground)
+                    )
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("关闭标签页")
+            .onHover { hovering in
+                if isHoveringClose != hovering { isHoveringClose = hovering }
+            }
+        }
+    }
+
     private var isActiveWindow: Bool {
         controlActiveState != .inactive
     }
 
     private var regularLabelContent: some View {
-        // Tight resting padding (8pt) prevents 1-char truncation (`哔...`) when 4-5 tabs are open (Photo 3 vs Photo 4)
-        let leadingPad: CGFloat = (isHovering && canClose)
-            ? 24
-            : SafariMetrics.TabBar.compactTabHorizontalPadding
+        // Constant symmetric leading padding (8pt) guarantees zero sideways title jump on hover (#293)
+        // while keeping titles readable at 4-8 tabs (Photo 3 vs Photo 4)!
+        let leadingPad: CGFloat = SafariMetrics.TabBar.compactTabHorizontalPadding
         let trailingPad: CGFloat = (tab.isAudioPlaying || tab.isMuted || tab.isLoading)
             ? 22
             : SafariMetrics.TabBar.compactTabHorizontalPadding
@@ -583,14 +669,14 @@ private struct SafariTabCellView: View {
                         )
                         .background(
                             Circle()
-                                .fill(isHoveringClose ? Color.primary.opacity(0.14) : SafariColors.capsuleHoverBackground)
+                                .fill(isHoveringClose ? Color.primary.opacity(0.16) : SafariColors.capsuleHoverBackground)
                         )
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .help("关闭标签页")
                 .onHover { hovering in
-                    isHoveringClose = hovering
+                    if isHoveringClose != hovering { isHoveringClose = hovering }
                 }
             }
 
@@ -667,6 +753,7 @@ private struct SafariTabCellView: View {
 }
 
 /// Pure native macOS 26 Liquid Glass active tab pill with optional `matchedGeometryEffect` slide animation.
+/// Keeps a single unconditional `content` root so hover/active changes never trigger `_ConditionalContent` teardown.
 private struct TabCellSurfaceModifier: ViewModifier {
     let isActive: Bool
     let isHovering: Bool
@@ -674,23 +761,20 @@ private struct TabCellSurfaceModifier: ViewModifier {
     var activeSlideNamespace: Namespace.ID? = nil
     var activeSlideID: String = "activeTabPill"
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if isActive {
-            content
-                .background {
-                    activeGlassPill
-                }
-        } else if isHovering {
-            content
-                .background {
+        content
+            .background {
+                ZStack {
                     Capsule()
                         .fill(SafariColors.capsuleHoverBackground)
                         .padding(.horizontal, 2)
+                        .opacity(!isActive && isHovering ? 1.0 : 0.0)
+                    if isActive {
+                        activeGlassPill
+                    }
                 }
-        } else {
-            content
-        }
+                .allowsHitTesting(false)
+            }
     }
 
     @ViewBuilder

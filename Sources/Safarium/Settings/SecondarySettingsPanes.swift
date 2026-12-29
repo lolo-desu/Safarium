@@ -114,7 +114,7 @@ public struct WebsitesSettingsPane: View {
 
     public var body: some View {
         HStack(spacing: 11) {
-            ScrollView(.vertical, showsIndicators: false) {
+            ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("通用")
                         .font(.system(size: 11))
@@ -142,6 +142,7 @@ public struct WebsitesSettingsPane: View {
                     }
                 }
             }
+            .clipped()
             .frame(width: 204)
             .frame(maxHeight: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))

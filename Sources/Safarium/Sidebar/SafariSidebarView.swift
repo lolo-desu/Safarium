@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: - SafariSidebarView (Pixel-Matched macOS 26 Tahoe Floating Liquid Glass Sidebar)
@@ -10,8 +11,6 @@ public struct SafariSidebarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var expandedGroupIds: Set<UUID> = []
-    @State private var isNewGroupSheetPresented: Bool = false
-    @State private var renamingGroup: TabGroup? = nil
     @State private var isShowingSharedWithYou: Bool = false
     @State private var isSidebarFocused: Bool = false
 
@@ -103,17 +102,70 @@ public struct SafariSidebarView: View {
         .onReceive(NotificationCenter.default.publisher(for: .safariumWebViewDidReceiveFocus)) { _ in
             isSidebarFocused = false
         }
-        .sheet(isPresented: $isNewGroupSheetPresented) {
-            TabGroupEditorSheet(mode: .create, initialName: "", initialIcon: "square.on.square") { name, icon in
-                let created = appState.createTabGroup(name: name, iconName: icon)
-                expandedGroupIds.insert(created.id)
-                appState.selectTabGroup(created.id, in: windowState)
-            }
+    }
+
+    // MARK: - Unified Native macOS NSAlert for Create / Rename Tab Group (matches [Sidebar | v] NSMenu 1:1)
+
+    private func presentNewTabGroupAlert() {
+        let defaultName = "标签页组 \(appState.tabGroups.count + 1)"
+        presentTabGroupAlert(
+            title: "新建标签页组",
+            informativeText: "输入新标签页组的名称：",
+            confirmTitle: "创建",
+            placeholder: defaultName,
+            initialText: ""
+        ) { rawName in
+            let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let groupName = trimmed.isEmpty ? defaultName : trimmed
+            let created = appState.createTabGroup(name: groupName)
+            expandedGroupIds.insert(created.id)
+            appState.selectTabGroup(created.id, in: windowState)
         }
-        .sheet(item: $renamingGroup) { group in
-            TabGroupEditorSheet(mode: .rename, initialName: group.name, initialIcon: group.iconName) { name, _ in
-                appState.renameTabGroup(id: group.id, to: name)
-            }
+    }
+
+    private func presentRenameTabGroupAlert(for group: TabGroup) {
+        presentTabGroupAlert(
+            title: "重命名标签页组",
+            informativeText: "输入新的标签页组名称：",
+            confirmTitle: "保存",
+            placeholder: group.name,
+            initialText: group.name
+        ) { rawName in
+            let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            appState.renameTabGroup(id: group.id, to: trimmed)
+        }
+    }
+
+    private func presentTabGroupAlert(
+        title: String,
+        informativeText: String,
+        confirmTitle: String,
+        placeholder: String,
+        initialText: String,
+        onConfirm: @escaping (String) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = informativeText
+        alert.addButton(withTitle: confirmTitle)
+        alert.addButton(withTitle: "取消")
+
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        input.placeholderString = placeholder
+        input.stringValue = initialText
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .alertFirstButtonReturn else { return }
+            onConfirm(input.stringValue)
+        }
+
+        if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }) {
+            alert.beginSheetModal(for: hostWindow, completionHandler: finish)
+        } else {
+            finish(alert.runModal())
         }
     }
 
@@ -129,7 +181,7 @@ public struct SafariSidebarView: View {
             Spacer(minLength: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Sidebar.outerInset)
 
             Button {
-                isNewGroupSheetPresented = true
+                presentNewTabGroupAlert()
             } label: {
                 Image(systemName: SafariSymbols.newTabGroup)
                     .font(.system(size: SafariMetrics.ToolbarIcons.sidebarHeaderSize, weight: .regular))
@@ -289,7 +341,7 @@ public struct SafariSidebarView: View {
                                 expandedGroupIds.insert(group.id)
                             }
                             Divider()
-                            Button("重命名…") { renamingGroup = group }
+                            Button("重命名…") { presentRenameTabGroupAlert(for: group) }
                             Button("删除标签页组", role: .destructive) {
                                 appState.deleteTabGroup(id: group.id)
                             }
@@ -365,6 +417,7 @@ public struct SafariSidebarView: View {
             .padding(.horizontal, 11)
             .padding(.bottom, 12)
         }
+        .clipped()
     }
 }
 
@@ -383,7 +436,9 @@ struct SidebarIconHoverButtonStyle: ButtonStyle {
                             : (isHovered ? SafariColors.capsuleHoverBackground : Color.clear)
                     )
             )
-            .onHover { isHovered = $0 }
+            .onHover { hovering in
+                if isHovered != hovering { isHovered = hovering }
+            }
     }
 }
 
@@ -487,7 +542,9 @@ struct SidebarSelectableRow: View {
         .buttonStyle(.plain)
         .animation(SafariAnimation.hover, value: isHovered)
         .animation(SafariAnimation.hover, value: showsSolidBlueSelection)
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            if isHovered != hovering { isHovered = hovering }
+        }
     }
 }
 
@@ -600,7 +657,9 @@ private struct SidebarGroupHeaderRow: View {
         )
         .animation(SafariAnimation.hover, value: isHovered)
         .animation(SafariAnimation.hover, value: showsSolidBlueSelection)
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            if isHovered != hovering { isHovered = hovering }
+        }
     }
 }
 
@@ -681,7 +740,9 @@ private struct SidebarTabChildRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .onHover { isCloseHovered = $0 }
+                .onHover { hovering in
+                    if isCloseHovered != hovering { isCloseHovered = hovering }
+                }
                 .transition(.opacity)
                 .help("关闭标签页")
             } else if tab.isPinned {
@@ -703,8 +764,8 @@ private struct SidebarTabChildRow: View {
         )
         .animation(SafariAnimation.hover, value: isHovered)
         .onHover { hovering in
-            isHovered = hovering
-            if !hovering { isCloseHovered = false }
+            if isHovered != hovering { isHovered = hovering }
+            if !hovering && isCloseHovered { isCloseHovered = false }
         }
         .onChange(of: tab.id) { _, _ in
             isHovered = false
@@ -738,84 +799,5 @@ private struct SharedWithYouPlaceholderView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-// MARK: - Create / Rename Tab Group Sheet
-
-private struct TabGroupEditorSheet: View {
-    enum Mode { case create, rename }
-
-    let mode: Mode
-    let onSave: (_ name: String, _ iconName: String) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var name: String
-    @State private var iconName: String
-
-    private let iconChoices = [
-        "square.on.square", "hammer", "sparkles", "book", "briefcase",
-        "globe", "star", "flame", "music.note", "gamecontroller"
-    ]
-
-    init(
-        mode: Mode,
-        initialName: String,
-        initialIcon: String,
-        onSave: @escaping (_ name: String, _ iconName: String) -> Void
-    ) {
-        self.mode = mode
-        self.onSave = onSave
-        _name = State(initialValue: initialName)
-        _iconName = State(initialValue: initialIcon)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(mode == .create ? "新建标签页组" : "重命名标签页组")
-                .font(.system(size: 15, weight: .semibold))
-
-            TextField("标签页组名称", text: $name)
-                .textFieldStyle(.roundedBorder)
-
-            if mode == .create {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("图标")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
-                        ForEach(iconChoices, id: \.self) { symbol in
-                            Button {
-                                iconName = symbol
-                            } label: {
-                                Image(systemName: symbol)
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(iconName == symbol ? SafariColors.controlAccent : SafariColors.secondaryText)
-                                    .frame(width: 28, height: 28)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 7)
-                                            .fill(iconName == symbol ? SafariColors.sidebarSelectedRow : SafariColors.capsuleTrackBackground)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(mode == .create ? "创建" : "保存") {
-                    onSave(name, iconName)
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(20)
-        .frame(width: 370)
     }
 }

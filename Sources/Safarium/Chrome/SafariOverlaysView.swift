@@ -1,13 +1,192 @@
 import AppKit
 import SwiftUI
 
+// MARK: - Native AppKit NSTextField for Find-in-Page (reliably steals first responder from CEF on Cmd+F)
+
+private final class FocusAwareFindTextField: NSTextField {
+    var shouldFocusOnAttach: Bool = false
+    var lastHandledFocusRequestID: UUID?
+    let mountedAt: Date = Date()
+
+    override var intrinsicContentSize: NSSize {
+        let base = super.intrinsicContentSize
+        return NSSize(width: NSView.noIntrinsicMetric, height: max(16, base.height))
+    }
+
+    func claimFirstResponderAndSelectAll() {
+        guard let win = window else {
+            shouldFocusOnAttach = true
+            return
+        }
+        shouldFocusOnAttach = false
+        if win.firstResponder !== currentEditor() {
+            win.makeFirstResponder(self)
+        }
+        if let editor = currentEditor() as? NSTextView {
+            editor.insertionPointColor = NSColor.controlAccentColor
+            if !stringValue.isEmpty {
+                editor.selectAll(nil)
+            }
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, shouldFocusOnAttach else { return }
+        claimFirstResponderAndSelectAll()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let win = self.window, win.firstResponder !== self.currentEditor() else { return }
+            self.claimFirstResponderAndSelectAll()
+        }
+    }
+}
+
+private struct SafariFindTextField: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var isFocused: Bool
+    var focusRequestID: UUID
+    var placeholder: String
+    var onSubmit: (_ forward: Bool) -> Void
+    var onCancel: () -> Void
+
+    static let font = NSFont.systemFont(ofSize: 12, weight: .regular)
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> FocusAwareFindTextField {
+        let field = FocusAwareFindTextField()
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = Self.font
+        field.textColor = .labelColor
+        field.lineBreakMode = .byTruncatingTail
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.placeholderString = placeholder
+        field.delegate = context.coordinator
+        field.stringValue = text
+        field.shouldFocusOnAttach = true
+        field.lastHandledFocusRequestID = focusRequestID
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return field
+    }
+
+    func updateNSView(_ nsView: FocusAwareFindTextField, context: Context) {
+        context.coordinator.parent = self
+
+        let editor = nsView.currentEditor() as? NSTextView
+        let hasMarkedText = editor?.hasMarkedText() ?? false
+        let currentText = editor?.string ?? nsView.stringValue
+        if !hasMarkedText && currentText != text {
+            nsView.stringValue = text
+        }
+        if nsView.placeholderString != placeholder {
+            nsView.placeholderString = placeholder
+        }
+
+        if nsView.lastHandledFocusRequestID != focusRequestID {
+            nsView.lastHandledFocusRequestID = focusRequestID
+            nsView.shouldFocusOnAttach = true
+            DispatchQueue.main.async {
+                nsView.claimFirstResponderAndSelectAll()
+                if !self.isFocused {
+                    self.isFocused = true
+                }
+            }
+        } else if isFocused, nsView.shouldFocusOnAttach, let window = nsView.window {
+            if window.firstResponder !== nsView.currentEditor() {
+                DispatchQueue.main.async {
+                    guard self.isFocused, nsView.window === window else { return }
+                    nsView.claimFirstResponderAndSelectAll()
+                }
+            } else {
+                nsView.shouldFocusOnAttach = false
+            }
+        } else if !isFocused {
+            nsView.shouldFocusOnAttach = false
+            if nsView.window?.firstResponder === nsView.currentEditor() {
+                nsView.abortEditing()
+                nsView.window?.makeFirstResponder(nil)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: SafariFindTextField
+
+        init(_ parent: SafariFindTextField) {
+            self.parent = parent
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            let value = field.stringValue
+            if parent.text != value {
+                parent.text = value
+            }
+        }
+
+        func controlTextDidBeginEditing(_ obj: Notification) {
+            if let field = obj.object as? NSTextField,
+               let editor = field.currentEditor() as? NSTextView
+            {
+                editor.insertionPointColor = NSColor.controlAccentColor
+            }
+            if !parent.isFocused {
+                parent.isFocused = true
+            }
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            if parent.text != field.stringValue {
+                parent.text = field.stringValue
+            }
+            if let focusField = field as? FocusAwareFindTextField,
+               Date().timeIntervalSince(focusField.mountedAt) < 0.15
+            {
+                return
+            }
+            guard field.window != nil else { return }
+            if parent.isFocused {
+                parent.isFocused = false
+            }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                let fieldValue = (control as? NSTextField)?.stringValue ?? ""
+                let editorValue = textView.string
+                let committed = !editorValue.isEmpty ? editorValue : fieldValue
+                if parent.text != committed {
+                    parent.text = committed
+                }
+                let isShift = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
+                parent.onSubmit(!isShift)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                parent.onCancel()
+                return true
+            }
+            return false
+        }
+    }
+}
+
 // MARK: - Safari Find-in-Page Bar (36 pt strip below toolbar/tabs, matching 08-find-in-page.png)
 
 public struct SafariFindBarView: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
 
-    @FocusState private var isFieldFocused: Bool
+    @State private var isFieldFocused: Bool = true
     @Environment(\.controlActiveState) private var controlActiveState
 
     public init(appState: AppState, windowState: BrowserWindowState) {
@@ -81,16 +260,23 @@ public struct SafariFindBarView: View {
                         .font(.system(size: 11.5, weight: .regular))
                         .foregroundStyle(.secondary)
 
-                    TextField("搜索", text: $windowState.findQuery)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-                        .focused($isFieldFocused)
-                        .onSubmit {
-                            appState.performFind(query: windowState.findQuery, forward: true, findNext: true, in: windowState)
+                    SafariFindTextField(
+                        text: $windowState.findQuery,
+                        isFocused: $isFieldFocused,
+                        focusRequestID: windowState.findBarFocusRequestID,
+                        placeholder: "搜索",
+                        onSubmit: { forward in
+                            appState.performFind(query: windowState.findQuery, forward: forward, findNext: true, in: windowState)
+                        },
+                        onCancel: {
+                            appState.closeFindBar(in: windowState)
                         }
-                        .onChange(of: windowState.findQuery) { _, newValue in
-                            appState.performFind(query: newValue, forward: true, findNext: false, in: windowState)
-                        }
+                    )
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 17)
+                    .onChange(of: windowState.findQuery) { _, newValue in
+                        appState.performFind(query: newValue, forward: true, findNext: false, in: windowState)
+                    }
 
                     if !matchCounterText.isEmpty {
                         Text(matchCounterText)
@@ -104,6 +290,7 @@ public struct SafariFindBarView: View {
                         Button {
                             windowState.findQuery = ""
                             appState.performFind(query: "", in: windowState)
+                            windowState.findBarFocusRequestID = UUID()
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 12.5))
@@ -207,6 +394,12 @@ public struct SafariFindBarView: View {
             }
             isFieldFocused = true
         }
+        .onChange(of: windowState.findBarFocusRequestID) { _, _ in
+            if windowState.isAddressBarFocused {
+                appState.dismissAddressBarFocus(in: windowState)
+            }
+            isFieldFocused = true
+        }
         .onChange(of: windowState.isAddressBarFocused) { _, addressFocused in
             if addressFocused {
                 isFieldFocused = false
@@ -284,6 +477,7 @@ public struct DownloadsPopoverView: View {
                     }
                 }
                 .frame(maxHeight: 340)
+                .clipped()
             }
         }
         .frame(width: SafariMetrics.Overlays.downloadsPopoverWidth)
@@ -634,6 +828,7 @@ public struct ExtensionsPopoverView: View {
                     }
                 }
                 .frame(maxHeight: 280)
+                .clipped()
             }
         }
         .padding(14)
@@ -829,6 +1024,7 @@ public struct JSDialogSheetView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxHeight: 200)
+                    .clipped()
                 }
             }
 

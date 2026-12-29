@@ -79,7 +79,7 @@ public struct SettingsWindowView: View {
         case .general:
             GeneralSettingsPane(appState: appState, settingsStore: settingsStore)
         case .tabs:
-            TabsSettingsPane(settingsStore: settingsStore)
+            TabsSettingsPane(appState: appState, settingsStore: settingsStore)
         case .autoFill:
             AutoFillSettingsPane(settingsStore: settingsStore)
         case .passwords:
@@ -211,7 +211,9 @@ private struct SettingsToolbarTabButton: View {
             .contentShape(cardShape)
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            if isHovered != hovering { isHovered = hovering }
+        }
         .frame(width: 56.2, height: 54)
     }
 
@@ -266,13 +268,35 @@ struct NativeSafariPopUpButton<ID: Hashable>: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSPopUpButton, context: Context) {
         context.coordinator.onSelect = onSelect
-        nsView.isEnabled = isEnabled
-        rebuildMenu(on: nsView, coordinator: context.coordinator)
+        if nsView.isEnabled != isEnabled {
+            nsView.isEnabled = isEnabled
+        }
+        let signature = entriesSignature()
+        if context.coordinator.lastSignature != signature {
+            rebuildMenu(on: nsView, coordinator: context.coordinator, signature: signature)
+        } else if let targetIndex = context.coordinator.indexByID[selectedID],
+                  nsView.indexOfSelectedItem != targetIndex
+        {
+            nsView.selectItem(at: targetIndex)
+        }
     }
 
-    private func rebuildMenu(on button: NSPopUpButton, coordinator: Coordinator) {
+    private func entriesSignature() -> [String] {
+        entries.map { entry in
+            switch entry {
+            case .separator:
+                return "__SEP__"
+            case .item(let id, let title, let icon):
+                let iconKey = icon != nil ? "icon" : "nil"
+                return "\(id.hashValue)|\(title)|\(iconKey)"
+            }
+        }
+    }
+
+    private func rebuildMenu(on button: NSPopUpButton, coordinator: Coordinator, signature: [String]? = nil) {
         let menu = NSMenu()
         var idsByIndex: [Int: ID] = [:]
+        var indexByID: [ID: Int] = [:]
         var selectedIndex = -1
 
         for entry in entries {
@@ -288,6 +312,7 @@ struct NativeSafariPopUpButton<ID: Hashable>: NSViewRepresentable {
                 }
                 menu.addItem(menuItem)
                 idsByIndex[idx] = id
+                indexByID[id] = idx
                 if id == selectedID {
                     selectedIndex = idx
                 }
@@ -295,6 +320,8 @@ struct NativeSafariPopUpButton<ID: Hashable>: NSViewRepresentable {
         }
 
         coordinator.idsByIndex = idsByIndex
+        coordinator.indexByID = indexByID
+        coordinator.lastSignature = signature ?? entriesSignature()
         button.menu = menu
         if selectedIndex >= 0 {
             button.selectItem(at: selectedIndex)
@@ -305,6 +332,8 @@ struct NativeSafariPopUpButton<ID: Hashable>: NSViewRepresentable {
     final class Coordinator: NSObject {
         var onSelect: (ID) -> Void
         var idsByIndex: [Int: ID] = [:]
+        var indexByID: [ID: Int] = [:]
+        var lastSignature: [String] = []
 
         init(onSelect: @escaping (ID) -> Void) {
             self.onSelect = onSelect

@@ -64,10 +64,11 @@ public struct BookmarksTreeView: View {
             // 1. Native macOS 26 Header (`y = 52..80pt`, h = 28pt): circular `<` + title + circular `•••`
             bookmarksHeader
 
-            // 2. Native Capsule Search Pill (`y = 95..122pt`, h = 28pt)
+            // 2. Native Capsule Search Pill (`y = 95..122pt`, h = 28pt + 6pt clean bottom margin before scroll clip)
             searchFieldPill
                 .padding(.horizontal, 13)
                 .padding(.top, 15)
+                .padding(.bottom, 6)
 
             // Optional brief import toast banner (auto-dismissible)
             if let msg = importFeedbackMessage {
@@ -114,6 +115,7 @@ public struct BookmarksTreeView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
             .animation(SafariAnimation.sidebarToggle, value: folderPath)
             .animation(SafariAnimation.sidebarToggle, value: isShowingTabGroupFavorites)
         }
@@ -325,7 +327,7 @@ public struct BookmarksTreeView: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.top, 20)
+        .padding(.top, 14)
         .padding(.bottom, 14)
     }
 
@@ -377,7 +379,7 @@ public struct BookmarksTreeView: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.top, 4)
+        .padding(.top, 0)
         .padding(.bottom, 16)
     }
 
@@ -413,7 +415,7 @@ public struct BookmarksTreeView: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.top, 4)
+        .padding(.top, 0)
         .padding(.bottom, 16)
     }
 
@@ -559,7 +561,9 @@ private struct NativeBookmarkFolderRow: View {
         }
         .buttonStyle(.plain)
         .animation(SafariAnimation.hover, value: isHovered)
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            if isHovered != hovering { isHovered = hovering }
+        }
     }
 }
 
@@ -647,7 +651,9 @@ private struct NativeBookmarkDetailRow: View {
         }
         .buttonStyle(.plain)
         .animation(SafariAnimation.hover, value: isHovered)
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            if isHovered != hovering { isHovered = hovering }
+        }
         .contextMenu {
             Button("打开") { onOpen() }
             Button("在新标签页中打开") { onOpenNewTab() }
@@ -676,7 +682,9 @@ struct SidebarSmallPillButtonStyle: ButtonStyle {
                             : (isHovered ? SafariColors.capsuleHoverBackground : SafariColors.capsuleTrackBackground.opacity(0.6))
                     )
             )
-            .onHover { isHovered = $0 }
+            .onHover { hovering in
+                if isHovered != hovering { isHovered = hovering }
+            }
     }
 }
 

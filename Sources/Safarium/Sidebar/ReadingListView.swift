@@ -12,6 +12,7 @@ public struct ReadingListView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var windowState: BrowserWindowState
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var filter: FilterMode = .all
     @State private var searchText: String = ""
 
@@ -41,45 +42,65 @@ public struct ReadingListView: View {
     public var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
-                Picker("", selection: $filter) {
-                    Text("全部 (\(appState.readingList.count))").tag(FilterMode.all)
-                    Text("未读 (\(appState.readingList.filter { !$0.isRead }.count))").tag(FilterMode.unread)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-
-                HStack(spacing: 6) {
-                    HStack(spacing: 5) {
+                // Unified native 28pt Capsule search pill + circular "+" button matching BookmarksTreeView
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         Image(systemName: SafariSymbols.search)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12.5, weight: .regular))
                             .foregroundStyle(SafariColors.secondaryText)
-                        TextField("过滤阅读列表", text: $searchText)
+                        TextField("搜索阅读列表", text: $searchText)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12))
+                            .font(.system(size: 13, weight: .regular))
+                        if !searchText.isEmpty {
+                            Button {
+                                searchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(SafariColors.tertiaryText)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .padding(.horizontal, 7)
-                    .frame(height: 24)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(SafariColors.capsuleTrackBackground.opacity(0.75))
+                        Capsule()
+                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.075))
                     )
 
                     Button {
                         appState.addCurrentPageToReadingList(in: windowState)
                     } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 24, height: 24)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(canAddCurrentPage ? 0.80 : 0.35))
+                            .frame(width: 28, height: 28)
+                            .background(
+                                Circle()
+                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.065))
+                            )
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(SidebarSmallPillButtonStyle())
+                    .buttonStyle(.plain)
                     .disabled(!canAddCurrentPage)
-                    .opacity(canAddCurrentPage ? 1.0 : 0.4)
                     .help("将当前页面添加到阅读列表")
                 }
+
+                // Sleek macOS 26 Tahoe capsule filter switcher (no legacy solid-blue segmented box)
+                HStack(spacing: 2) {
+                    readingFilterPill(mode: .all, title: "全部 (\(appState.readingList.count))")
+                    readingFilterPill(mode: .unread, title: "未读 (\(appState.readingList.filter { !$0.isRead }.count))")
+                }
+                .padding(2)
+                .background(
+                    Capsule()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06))
+                )
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
+            .padding(.horizontal, 13)
+            .padding(.top, 5)
+            .padding(.bottom, 8)
 
             ScrollView(.vertical, showsIndicators: true) {
                 if filteredItems.isEmpty {
@@ -130,7 +151,33 @@ public struct ReadingListView: View {
                     .padding(.vertical, 4)
                 }
             }
+            .clipped()
         }
+    }
+
+    private func readingFilterPill(mode: FilterMode, title: String) -> some View {
+        let isSelected = filter == mode
+        return Button {
+            withAnimation(SafariAnimation.hover) {
+                filter = mode
+            }
+        } label: {
+            Text(title)
+                .font(.system(size: 11.5, weight: isSelected ? .medium : .regular))
+                .foregroundStyle(isSelected ? SafariColors.primaryText : SafariColors.secondaryText)
+                .frame(maxWidth: .infinity)
+                .frame(height: 22)
+                .background(
+                    Capsule()
+                        .fill(
+                            isSelected
+                                ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.92))
+                                : Color.clear
+                        )
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -214,7 +261,9 @@ private struct ReadingListRow: View {
             )
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            if isHovered != hovering { isHovered = hovering }
+        }
         .contextMenu {
             Button("打开") { onOpen() }
             Button("在新标签页中打开") { onOpenNewTab() }

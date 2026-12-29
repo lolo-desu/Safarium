@@ -30,6 +30,8 @@ public final class SafariumAppDelegate: NSObject, NSApplicationDelegate, NSMenuD
     private var favoritesSubmenu: NSMenu?
     private var cancellables: Set<AnyCancellable> = []
     private var windowCounter: Int = 0
+    private var pendingExternalURLs: [URL] = []
+    private var launchTimestamp: Date = Date()
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         let settingsStore = SettingsStore()
@@ -71,9 +73,59 @@ public final class SafariumAppDelegate: NSObject, NSApplicationDelegate, NSMenuD
             }
             .store(in: &cancellables)
 
-        // Optional initial URL via environment variable for quick verification
-        let envURL = ProcessInfo.processInfo.environment["SAFARIUM_INITIAL_URL"]
-        _ = openNewWindow(isPrivate: false, initialURL: envURL)
+        // Optional initial URL via environment variable or external `open -a Safarium <url>` launch
+        launchTimestamp = Date()
+        if !pendingExternalURLs.isEmpty {
+            let urls = pendingExternalURLs
+            pendingExternalURLs.removeAll()
+            handleExternalURLs(urls)
+        } else {
+            let envURL = ProcessInfo.processInfo.environment["SAFARIUM_INITIAL_URL"]
+            _ = openNewWindow(isPrivate: false, initialURL: envURL)
+        }
+    }
+
+    public func application(_ application: NSApplication, open urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        if appState == nil {
+            pendingExternalURLs.append(contentsOf: urls)
+            return
+        }
+        handleExternalURLs(urls)
+    }
+
+    private func handleExternalURLs(_ urls: [URL]) {
+        let validStrings = urls.map(\.absoluteString).filter { !$0.isEmpty }
+        guard let first = validStrings.first else { return }
+
+        // If macOS delivered `open:` right after launch, reuse the untouched 1-tab Start Page window
+        // instead of spawning a second window behind a spurious empty Start Page.
+        if appState.windows.count == 1,
+           let onlyWin = appState.windows.first,
+           onlyWin.tabs.count == 1,
+           onlyWin.tabs[0].isStartPage,
+           onlyWin.tabs[0].engineHandle == nil,
+           Date().timeIntervalSince(launchTimestamp) < 4.0
+        {
+            appState.navigate(tabId: onlyWin.tabs[0].id, to: first, in: onlyWin)
+            for extra in validStrings.dropFirst() {
+                _ = appState.createTab(in: onlyWin, urlString: extra, select: true)
+            }
+            windowControllers[onlyWin.id]?.presentWindow()
+            return
+        }
+
+        if let activeWin = currentWindowState {
+            for urlStr in validStrings {
+                _ = appState.createTab(in: activeWin, urlString: urlStr, select: true)
+            }
+            windowControllers[activeWin.id]?.presentWindow()
+        } else {
+            let newWin = openNewWindow(isPrivate: false, initialURL: first)
+            for extra in validStrings.dropFirst() {
+                _ = appState.createTab(in: newWin, urlString: extra, select: true)
+            }
+        }
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -625,8 +677,14 @@ public final class SafariumAppDelegate: NSObject, NSApplicationDelegate, NSMenuD
     }
 
     @objc private func menuFindInPage(_ sender: Any?) {
-        guard let win = currentWindowState else { return }
+        guard let win = currentWindowState,
+              let tab = win.activeTab,
+              !tab.isStartPage,
+              !win.isTabOverviewVisible
+        else { return }
+        win.isAddressBarFocused = false
         win.isFindBarVisible = true
+        win.findBarFocusRequestID = UUID()
     }
 
     @objc private func menuHideFindBar(_ sender: Any?) {
@@ -634,18 +692,30 @@ public final class SafariumAppDelegate: NSObject, NSApplicationDelegate, NSMenuD
     }
 
     @objc private func menuFindNext(_ sender: Any?) {
-        guard let win = currentWindowState else { return }
+        guard let win = currentWindowState,
+              let tab = win.activeTab,
+              !tab.isStartPage,
+              !win.isTabOverviewVisible
+        else { return }
         if !win.isFindBarVisible {
+            win.isAddressBarFocused = false
             win.isFindBarVisible = true
+            win.findBarFocusRequestID = UUID()
         } else {
             appState.performFind(query: win.findQuery, forward: true, findNext: true, in: win)
         }
     }
 
     @objc private func menuFindPrev(_ sender: Any?) {
-        guard let win = currentWindowState else { return }
+        guard let win = currentWindowState,
+              let tab = win.activeTab,
+              !tab.isStartPage,
+              !win.isTabOverviewVisible
+        else { return }
         if !win.isFindBarVisible {
+            win.isAddressBarFocused = false
             win.isFindBarVisible = true
+            win.findBarFocusRequestID = UUID()
         } else {
             appState.performFind(query: win.findQuery, forward: false, findNext: true, in: win)
         }
@@ -697,6 +767,9 @@ public final class SafariumAppDelegate: NSObject, NSApplicationDelegate, NSMenuD
 
     @objc private func menuCustomizeToolbar(_ sender: Any?) {
         guard let win = currentWindowState else { return }
+        if win.isTabOverviewVisible {
+            win.isTabOverviewVisible = false
+        }
         withAnimation(SafariAnimation.popover) {
             win.isCustomizeToolbarPresented.toggle()
         }

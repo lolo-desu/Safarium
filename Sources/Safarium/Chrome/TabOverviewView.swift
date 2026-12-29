@@ -259,89 +259,115 @@ public struct TabOverviewView: View {
                     .offset(y: chromeAndSiblingsOpacity > 0.5 ? 0 : -6)
 
                     // Dynamic Responsive Tab Grid (generous 18pt top padding inside ScrollView prevents shadow/corner clipping!)
-                    ScrollView {
-                        LazyVGrid(columns: columns, spacing: metrics.spacing) {
-                            ForEach(filteredTabs) { tab in
-                                let isHiddenUnderHero = showHeroOverlay && heroTab?.id == tab.id
-                                TabOverviewCard(
-                                    appState: appState,
-                                    windowState: windowState,
-                                    tab: tab,
-                                    cardWidth: metrics.cardWidth,
-                                    cardHeight: metrics.cardHeight,
-                                    headerHeight: metrics.headerHeight,
-                                    onSelect: {
-                                        selectTabWithHero(tab, in: viewportSize, metrics: metrics)
-                                    },
-                                    onClose: {
-                                        withAnimation(SafariAnimation.tabSwitch) {
-                                            appState.closeTab(tab.id, in: windowState)
+                    if filteredTabs.isEmpty && !searchText.isEmpty {
+                        VStack(spacing: 8) {
+                            Spacer(minLength: 0)
+                            Image(systemName: SafariSymbols.search)
+                                .font(.system(size: 28, weight: .light))
+                                .foregroundStyle(Color.secondary.opacity(0.65))
+                            Text("没有匹配的标签页")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(Color.primary.opacity(0.78))
+                            Text("尝试使用其他关键词搜索当前窗口的标签页")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.bottom, 48)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            dismissWithHero(in: viewportSize, metrics: metrics)
+                        }
+                        .opacity(chromeAndSiblingsOpacity)
+                    } else {
+                        ScrollView {
+                            LazyVGrid(columns: columns, spacing: metrics.spacing) {
+                                ForEach(filteredTabs) { tab in
+                                    let isHiddenUnderHero = showHeroOverlay && heroTab?.id == tab.id
+                                    TabOverviewCard(
+                                        appState: appState,
+                                        windowState: windowState,
+                                        tab: tab,
+                                        cardWidth: metrics.cardWidth,
+                                        cardHeight: metrics.cardHeight,
+                                        headerHeight: metrics.headerHeight,
+                                        onSelect: {
+                                            selectTabWithHero(tab, in: viewportSize, metrics: metrics)
+                                        },
+                                        onClose: {
+                                            withAnimation(SafariAnimation.tabSwitch) {
+                                                appState.closeTab(tab.id, in: windowState)
+                                            }
+                                        }
+                                    )
+                                    .background {
+                                        GeometryReader { cardGeo in
+                                            Color.clear.preference(
+                                                key: TabOverviewCardFramesKey.self,
+                                                value: [tab.id: cardGeo.frame(in: .named("TabOverviewRoot"))]
+                                            )
                                         }
                                     }
-                                )
-                                .background {
-                                    GeometryReader { cardGeo in
-                                        Color.clear.preference(
-                                            key: TabOverviewCardFramesKey.self,
-                                            value: [tab.id: cardGeo.frame(in: .named("TabOverviewRoot"))]
+                                    .opacity(isHiddenUnderHero ? 0.0 : chromeAndSiblingsOpacity)
+                                    .scaleEffect(isHiddenUnderHero ? 1.0 : siblingsScale)
+                                }
+
+                                // New Tab `+` Card (no scale/offset jump so top corners are NEVER clipped by ScrollView!)
+                                if showsNewTabCard {
+                                    let plusSize = min(64, max(36, metrics.cardHeight * 0.22))
+                                    Button {
+                                        guard !isExiting else { return }
+                                        isExiting = true
+                                        withAnimation(.easeOut(duration: 0.16)) {
+                                            heroTab = nil
+                                            heroPhase = .exitingExpanded
+                                        }
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                                            _ = appState.createTab(in: windowState, select: true)
+                                            windowState.isTabOverviewVisible = false
+                                            windowState.isAddressBarFocused = true
+                                        }
+                                    } label: {
+                                        ZStack {
+                                            RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous)
+                                                .fill(.ultraThinMaterial)
+                                            RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous)
+                                                .fill(
+                                                    colorScheme == .dark
+                                                        ? Color.white.opacity(isHoveringNewTabCard ? 0.16 : 0.10)
+                                                        : Color.black.opacity(isHoveringNewTabCard ? 0.18 : 0.12)
+                                                )
+                                            Image(systemName: "plus")
+                                                .font(.system(size: plusSize, weight: .light))
+                                                .foregroundStyle(Color.primary.opacity(isHoveringNewTabCard ? 0.72 : 0.56))
+                                        }
+                                        .frame(width: metrics.cardWidth, height: metrics.cardHeight)
+                                        .clipShape(RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous))
+                                        .shadow(
+                                            color: .black.opacity(isHoveringNewTabCard ? 0.10 : 0.0),
+                                            radius: isHoveringNewTabCard ? 10 : 0,
+                                            x: 0,
+                                            y: isHoveringNewTabCard ? 3 : 0
                                         )
                                     }
-                                }
-                                .opacity(isHiddenUnderHero ? 0.0 : chromeAndSiblingsOpacity)
-                                .scaleEffect(isHiddenUnderHero ? 1.0 : siblingsScale)
-                            }
-
-                            // New Tab `+` Card (no scale/offset jump so top corners are NEVER clipped by ScrollView!)
-                            if showsNewTabCard {
-                                let plusSize = min(64, max(36, metrics.cardHeight * 0.22))
-                                Button {
-                                    guard !isExiting else { return }
-                                    isExiting = true
-                                    withAnimation(.easeOut(duration: 0.16)) {
-                                        heroTab = nil
-                                        heroPhase = .exitingExpanded
-                                    }
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                                        _ = appState.createTab(in: windowState, select: true)
-                                        windowState.isTabOverviewVisible = false
-                                    }
-                                } label: {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous)
-                                            .fill(.ultraThinMaterial)
-                                        RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous)
-                                            .fill(
-                                                colorScheme == .dark
-                                                    ? Color.white.opacity(isHoveringNewTabCard ? 0.16 : 0.10)
-                                                    : Color.black.opacity(isHoveringNewTabCard ? 0.18 : 0.12)
-                                            )
-                                        Image(systemName: "plus")
-                                            .font(.system(size: plusSize, weight: .light))
-                                            .foregroundStyle(Color.primary.opacity(isHoveringNewTabCard ? 0.72 : 0.56))
-                                    }
-                                    .frame(width: metrics.cardWidth, height: metrics.cardHeight)
-                                    .clipShape(RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous))
-                                    .shadow(
-                                        color: .black.opacity(isHoveringNewTabCard ? 0.10 : 0.0),
-                                        radius: isHoveringNewTabCard ? 10 : 0,
-                                        x: 0,
-                                        y: isHoveringNewTabCard ? 3 : 0
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .help("新建标签页")
-                                .opacity(chromeAndSiblingsOpacity)
-                                .scaleEffect(siblingsScale)
-                                .onHover { hovering in
-                                    withAnimation(SafariAnimation.hover) {
-                                        isHoveringNewTabCard = hovering
+                                    .buttonStyle(.plain)
+                                    .help("新建标签页")
+                                    .opacity(chromeAndSiblingsOpacity)
+                                    .scaleEffect(siblingsScale)
+                                    .onHover { hovering in
+                                        guard isHoveringNewTabCard != hovering else { return }
+                                        withAnimation(SafariAnimation.hover) {
+                                            isHoveringNewTabCard = hovering
+                                        }
                                     }
                                 }
                             }
+                            .padding(.top, metrics.scrollTopPadding)
+                            .padding(.horizontal, max(16, metrics.gridStartX))
+                            .padding(.bottom, 40)
                         }
-                        .padding(.top, metrics.scrollTopPadding)
-                        .padding(.horizontal, max(16, metrics.gridStartX))
-                        .padding(.bottom, 40)
+                        .clipped()
                     }
                 }
 
@@ -709,7 +735,7 @@ private struct TabOverviewCard: View {
                     .opacity(isHovering ? 1.0 : 0.0)
                     .allowsHitTesting(isHovering)
                     .onHover { hovering in
-                        isHoveringClose = hovering
+                        if isHoveringClose != hovering { isHoveringClose = hovering }
                     }
 
                     Spacer()
@@ -774,10 +800,11 @@ private struct TabOverviewCard: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous))
         .onHover { hovering in
+            guard isHovering != hovering else { return }
             withAnimation(SafariAnimation.hover) {
                 isHovering = hovering
             }
-            if !hovering {
+            if !hovering && isHoveringClose {
                 isHoveringClose = false
             }
         }

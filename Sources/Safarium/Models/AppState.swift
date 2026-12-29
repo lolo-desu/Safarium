@@ -2,6 +2,24 @@ import AppKit
 import Combine
 import Foundation
 
+// MARK: - Dedicated Address Bar Anchor Observable (Isolates GeometryReader updates from root window)
+
+@MainActor
+public final class AddressBarAnchorState: ObservableObject {
+    @Published public var rect: CGRect = .zero
+
+    public func updateIfNeeded(_ newRect: CGRect) {
+        guard newRect.width > 1, newRect.height > 1 else { return }
+        if abs(rect.origin.x - newRect.origin.x) > 0.5
+            || abs(rect.origin.y - newRect.origin.y) > 0.5
+            || abs(rect.size.width - newRect.size.width) > 0.5
+            || abs(rect.size.height - newRect.size.height) > 0.5
+        {
+            rect = newRect
+        }
+    }
+}
+
 // MARK: - Per-Window Observable State
 
 /// Holds all tab, sidebar, toolbar overlay, and dialog state for a single Safarium browser window.
@@ -20,16 +38,35 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
     @Published public var sidebarSection: SidebarSection = .tabGroups
     @Published public var isTabOverviewVisible: Bool = false
     @Published public var isCustomizeToolbarPresented: Bool = false
-    @Published public var isAddressBarFocused: Bool = false
-    @Published public var addressBarDraftText: String = ""
+    @Published public var isAddressBarFocused: Bool = false {
+        didSet {
+            if isAddressBarFocused && !oldValue {
+                suggestionReferenceDate = Date()
+            }
+        }
+    }
+    @Published public var addressBarDraftText: String = "" {
+        didSet {
+            if addressBarDraftText != oldValue {
+                suggestionReferenceDate = Date()
+            }
+        }
+    }
     @Published public var liveSearchSuggestions: [AddressBarSuggestion] = []
     @Published public var selectedSuggestionIndex: Int = 0
-    /// Address bar pill frame in window root coordinates (top-left origin), used to anchor
-    /// the top-level floating search suggestions card strictly below the 52pt toolbar.
-    @Published public var addressBarAnchorRect: CGRect = .zero
+    /// Frozen reference date per focus/query session so `relativeTimestampText` stays deterministic across renders.
+    public var suggestionReferenceDate: Date = Date()
+    /// Isolated observable for address bar pill frame in window root coordinates (avoids broadcasting
+    /// `BrowserWindowState.objectWillChange` to Start Page / Sidebar / CEF on animation frames).
+    public let addressBarAnchor = AddressBarAnchorState()
+    public var addressBarAnchorRect: CGRect {
+        get { addressBarAnchor.rect }
+        set { addressBarAnchor.updateIfNeeded(newValue) }
+    }
 
     // Overlays & popovers
     @Published public var isFindBarVisible: Bool = false
+    @Published public var findBarFocusRequestID: UUID = UUID()
     @Published public var findQuery: String = ""
     @Published public var findMatchCase: Bool = false
     @Published public var findResult: BrowserFindResult?
@@ -366,6 +403,9 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         targetWindow.hoverURL = nil
 
         let selected = targetWindow.tabs[idx]
+        if selected.isStartPage && targetWindow.isFindBarVisible {
+            targetWindow.isFindBarVisible = false
+        }
         if let handle = selected.engineHandle, !selected.isStartPage {
             engine.showTab(handle)
         }
@@ -1197,7 +1237,7 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         let engineKind = settingsStore.settings.searchEngine
         let searchSectionTitle = engineKind.suggestionsSectionTitle
         let isSearch = SafariumURL.isSearchQuery(trimmed)
-        let now = Date()
+        let now = window.suggestionReferenceDate
 
         var sections: [AddressBarSuggestionSection] = []
 
@@ -1506,24 +1546,29 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         let previousTitle = win.tabs[idx].title
         let wasLoading = win.tabs[idx].isLoading
 
+        // Batch all 12 property updates into a single struct write (1 objectWillChange instead of 12)
+        var updated = win.tabs[idx]
         if !state.urlString.isEmpty {
-            win.tabs[idx].urlString = state.urlString
+            updated.urlString = state.urlString
         }
         if !state.title.isEmpty {
-            win.tabs[idx].title = state.title
+            updated.title = state.title
         }
-        win.tabs[idx].isLoading = state.isLoading
-        win.tabs[idx].loadingProgress = state.loadingProgress
-        win.tabs[idx].canGoBack = state.canGoBack
-        win.tabs[idx].canGoForward = state.canGoForward
-        win.tabs[idx].isHTTPS = state.isHTTPS
-        win.tabs[idx].certificate = state.certificate
+        updated.isLoading = state.isLoading
+        updated.loadingProgress = state.loadingProgress
+        updated.canGoBack = state.canGoBack
+        updated.canGoForward = state.canGoForward
+        updated.isHTTPS = state.isHTTPS
+        updated.certificate = state.certificate
         if let fav = state.faviconURL, !fav.isEmpty {
-            win.tabs[idx].faviconURL = fav
+            updated.faviconURL = fav
         }
-        win.tabs[idx].isAudioPlaying = state.isAudioPlaying
-        win.tabs[idx].isMuted = state.isMuted
-        win.tabs[idx].zoomFactor = state.zoomFactor
+        updated.isAudioPlaying = state.isAudioPlaying
+        updated.isMuted = state.isMuted
+        updated.zoomFactor = state.zoomFactor
+        if updated != win.tabs[idx] {
+            win.tabs[idx] = updated
+        }
 
         // Record history when navigation finishes or URL/title stabilizes
         if !win.isPrivate,
@@ -1573,7 +1618,10 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
               win.activeTabId == loc.tabId
         else { return }
         let trimmed = urlString?.trimmingCharacters(in: .whitespacesAndNewlines)
-        win.hoverURL = (trimmed?.isEmpty == false) ? trimmed : nil
+        let nextHover = (trimmed?.isEmpty == false) ? trimmed : nil
+        if win.hoverURL != nextHover {
+            win.hoverURL = nextHover
+        }
     }
 
     public func engine(_ engine: any BrowserEngineProtocol, didRequestNewTabWithURL urlString: String, disposition: BrowserPopupDisposition, from sourceTab: BrowserTabHandle?) {

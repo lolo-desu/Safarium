@@ -1,14 +1,27 @@
 import AppKit
 import SwiftUI
 
+extension Notification.Name {
+    /// Posted by `SafariWindowController` (on `windowDidBecomeKey`) and `SafariToolbarView` (after `1→2` tab swap)
+    /// so `FocusAwareURLTextField` reliably claims AppKit first responder with a blinking caret.
+    static let safariumReclaimAddressBarFocus = Notification.Name("SafariumReclaimAddressBarFocus")
+}
+
 // MARK: - Native NSTextField Wrapper for Safari Smart Search Field
 
 /// NSTextField subclass that immediately claims first responder (and selects existing URL text)
-/// as soon as SwiftUI finishes attaching it to its NSWindow, so `Cmd+L`, `Cmd+T`, or a single click
-/// on the unfocused URL pill never drops the first keystroke, paste (`Cmd+V`), `Return`, or `Esc`.
+/// as soon as SwiftUI finishes attaching it to its NSWindow, so `Cmd+L`, `Cmd+T`, toolbar `+`,
+/// fresh launch, or a single click on the unfocused URL pill never drops focus or the first keystroke.
 final class FocusAwareURLTextField: NSTextField {
     var shouldFocusOnAttach: Bool = false
     let mountedAt: Date = Date()
+    private var reclaimObserver: NSObjectProtocol?
+
+    deinit {
+        if let observer = reclaimObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
 
     func claimFirstResponderAndSelectAll() {
         guard let win = window else {
@@ -29,10 +42,34 @@ final class FocusAwareURLTextField: NSTextField {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil, shouldFocusOnAttach else { return }
+        if let observer = reclaimObserver {
+            NotificationCenter.default.removeObserver(observer)
+            reclaimObserver = nil
+        }
+        guard let win = window else { return }
+
+        reclaimObserver = NotificationCenter.default.addObserver(
+            forName: .safariumReclaimAddressBarFocus,
+            object: win,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.window === win else { return }
+                self.claimFirstResponderAndSelectAll()
+            }
+        }
+
+        guard shouldFocusOnAttach else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.window != nil, self.shouldFocusOnAttach else { return }
             self.claimFirstResponderAndSelectAll()
+        }
+        // Second settle tick guards against 1→2 tab view swap (`centeredNativeLayout` -> `flowModularLayout`)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, let win = self.window, self.shouldFocusOnAttach || win.firstResponder !== self.currentEditor() else { return }
+            if let coord = self.delegate as? SafariURLTextField.Coordinator, coord.parent.isFocused {
+                self.claimFirstResponderAndSelectAll()
+            }
         }
     }
 }
@@ -43,6 +80,7 @@ final class FocusAwareURLTextField: NSTextField {
 struct SafariURLTextField: NSViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
+    var activeTabId: UUID?
     var placeholder: String
     var onCommit: (String) -> Void
     var onCancel: () -> Void
@@ -75,10 +113,15 @@ struct SafariURLTextField: NSViewRepresentable {
 
     func updateNSView(_ nsView: FocusAwareURLTextField, context: Context) {
         context.coordinator.parent = self
-        if nsView.stringValue != text {
+        let editor = nsView.currentEditor() as? NSTextView
+        let hasMarkedText = editor?.hasMarkedText() ?? false
+        let currentText = editor?.string ?? nsView.stringValue
+        if !hasMarkedText && currentText != text {
             nsView.stringValue = text
         }
-        nsView.placeholderString = placeholder
+        if nsView.placeholderString != placeholder {
+            nsView.placeholderString = placeholder
+        }
 
         if isFocused {
             if let window = nsView.window {
@@ -137,9 +180,23 @@ struct SafariURLTextField: NSViewRepresentable {
             {
                 return
             }
-            guard field.window != nil else { return }
-            if parent.isFocused {
-                parent.isFocused = false
+            let tabIdAtEnd = parent.activeTabId
+            // Defer one runloop tick so `1→2` tab layout swaps (`centeredNativeLayout` -> `flowModularLayout`)
+            // or tab creation (`Cmd+T` / toolbar `+`) do not clobber `isFocused = false` on the outgoing field!
+            DispatchQueue.main.async { [weak self, weak field] in
+                guard let self, let field else { return }
+                // If this text field was unmounted/detached during a layout swap, NEVER clear focus
+                guard field.window != nil, field.superview != nil else { return }
+                // If active tab changed (e.g. `Cmd+T` or `+`), NEVER clear the new tab's focus
+                guard self.parent.activeTabId == tabIdAtEnd else { return }
+                // If another URL text field already claimed first responder, keep focus active
+                if let firstResp = field.window?.firstResponder {
+                    if firstResp is FocusAwareURLTextField { return }
+                    if let tv = firstResp as? NSTextView, (tv.delegate as AnyObject) is FocusAwareURLTextField { return }
+                }
+                if self.parent.isFocused {
+                    self.parent.isFocused = false
+                }
             }
         }
 
@@ -307,8 +364,11 @@ public struct SafariAddressBarView: View {
     private var capsuleBar: some View {
         HStack(spacing: 4) {
             leadingControls
+                .transaction { $0.animation = nil }
             centerField
+                .transaction { $0.animation = nil }
             trailingControls
+                .transaction { $0.animation = nil }
         }
         .padding(.leading, windowState.isAddressBarFocused ? 11 : (isCompactMode ? 8 : 6))
         .padding(.trailing, windowState.isAddressBarFocused ? 11 : (isCompactMode ? 8.5 : 6))
@@ -335,11 +395,12 @@ public struct SafariAddressBarView: View {
                 .allowsHitTesting(false)
                 .animation(SafariAnimation.focusRing, value: showActiveFocusRing)
         }
-        .animation(SafariAnimation.focusExpand, value: windowState.isAddressBarFocused)
         .contentShape(Capsule())
         .onHover { hovering in
-            withAnimation(SafariAnimation.hover) {
-                isHovering = hovering
+            if isHovering != hovering {
+                withAnimation(SafariAnimation.hover) {
+                    isHovering = hovering
+                }
             }
         }
     }
@@ -348,6 +409,21 @@ public struct SafariAddressBarView: View {
         if !windowState.isAddressBarFocused {
             windowState.isAddressBarFocused = true
         }
+    }
+
+    private func isNeutralOrSecureURL(_ urlString: String, isHTTPS: Bool) -> Bool {
+        if isHTTPS { return true }
+        guard let url = URL(string: urlString) else { return true }
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "file" || scheme == "about" || scheme == "safarium" {
+            return true
+        }
+        let host = url.host?.lowercased() ?? ""
+        return host == "localhost"
+            || host == "127.0.0.1"
+            || host == "::1"
+            || host == "[::1]"
+            || host.hasSuffix(".local")
     }
 
     @ViewBuilder
@@ -371,12 +447,14 @@ public struct SafariAddressBarView: View {
             }
         } else if !isCompactMode, let tab = activeTab, !tab.isStartPage {
             // Separate mode on webpage: native macOS 26 Page Menu / Site Info button on left
+            // Treat loopback hosts (`localhost`, `127.0.0.1`, `::1`) as local/neutral (not insecure orange ⚠)
+            let isNeutralOrSecure = isNeutralOrSecureURL(tab.urlString, isHTTPS: tab.isHTTPS)
             Button {
                 windowState.isSiteInfoPopoverPresented.toggle()
             } label: {
-                Image(systemName: tab.isHTTPS ? "list.bullet.below.rectangle" : SafariSymbols.insecureWarning)
+                Image(systemName: isNeutralOrSecure ? "list.bullet.below.rectangle" : SafariSymbols.insecureWarning)
                     .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
-                    .foregroundStyle(tab.isHTTPS ? AnyShapeStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow)) : AnyShapeStyle(.orange))
+                    .foregroundStyle(isNeutralOrSecure ? AnyShapeStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow)) : AnyShapeStyle(.orange))
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
@@ -401,12 +479,14 @@ public struct SafariAddressBarView: View {
                         SafariURLTextField(
                             text: $windowState.addressBarDraftText,
                             isFocused: $windowState.isAddressBarFocused,
+                            activeTabId: windowState.activeTabId,
                             placeholder: "搜索或输入网站名称",
                             onCommit: { raw in
                                 commitNavigation(rawInput: raw)
                             },
                             onCancel: {
                                 appState.dismissAddressBarFocus(in: windowState)
+                                NSApp.keyWindow?.makeFirstResponder(nil)
                             },
                             onMoveSelection: { delta in
                                 moveSelection(delta: delta)
@@ -415,11 +495,14 @@ public struct SafariAddressBarView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
 
                         // Native Safari 26 inline suffix right after caret: `123|— 搜索“谷歌”`
+                        // Hide cleanly before text approaches field width so it never collides with horizontally scrolled input
                         if let hint = inlineSearchHintSuffix {
                             let typedWidth = ceil((windowState.addressBarDraftText as NSString)
                                 .size(withAttributes: [.font: SafariURLTextField.font]).width)
+                            let hintWidth = ceil((hint as NSString)
+                                .size(withAttributes: [.font: SafariURLTextField.font]).width)
                             let suffixOffset = typedWidth + 4
-                            if suffixOffset + 76 < fieldGeo.size.width {
+                            if suffixOffset + hintWidth + 12 < fieldGeo.size.width {
                                 Text(hint)
                                     .font(.system(size: 13.5, weight: .regular))
                                     .foregroundStyle(Color.primary.opacity(0.46))
@@ -622,6 +705,7 @@ public struct SafariAddressBarView: View {
 public struct SafariSearchSuggestionsOverlay: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
+    @ObservedObject private var anchor: AddressBarAnchorState
     public var onDropdownFrameChanged: (CGRect) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -633,6 +717,7 @@ public struct SafariSearchSuggestionsOverlay: View {
     ) {
         self.appState = appState
         self.windowState = windowState
+        self._anchor = ObservedObject(wrappedValue: windowState.addressBarAnchor)
         self.onDropdownFrameChanged = onDropdownFrameChanged
     }
 
@@ -646,7 +731,7 @@ public struct SafariSearchSuggestionsOverlay: View {
         let flatItems = currentSections.flatMap(\.items)
 
         GeometryReader { winGeo in
-            let pill = windowState.addressBarAnchorRect
+            let pill = anchor.rect
             if windowState.isAddressBarFocused,
                !flatItems.isEmpty,
                pill.width > 40,
@@ -658,10 +743,19 @@ public struct SafariSearchSuggestionsOverlay: View {
                 let clampedLeft = min(max(12, rawLeft), max(12, winGeo.size.width - cardWidth - 12))
                 // Anchor exact `verticalOffset` (4.5pt) cleanly below the outer edge of the 3.5pt blue focus ring
                 let topY = pill.maxY + SafariMetrics.Toolbar.focusRingWidth + SafariMetrics.Suggestions.verticalOffset
+                let maxCardHeight = min(SafariMetrics.Suggestions.maxHeight, max(180, winGeo.size.height - topY - 16))
 
-                suggestionCardContent(sections: currentSections, flatItems: flatItems)
-                    .frame(width: cardWidth)
-                    .safariGlassCard(cornerRadius: SafariMetrics.Suggestions.cornerRadius, style: .popover)
+                ViewThatFits(in: .vertical) {
+                    suggestionCardContent(sections: currentSections, flatItems: flatItems)
+                    ScrollView(.vertical, showsIndicators: false) {
+                        suggestionCardContent(sections: currentSections, flatItems: flatItems)
+                    }
+                    .frame(height: maxCardHeight)
+                }
+                .frame(width: cardWidth)
+                .frame(maxHeight: maxCardHeight)
+                .clipShape(RoundedRectangle(cornerRadius: SafariMetrics.Suggestions.cornerRadius, style: .continuous))
+                .safariGlassCard(cornerRadius: SafariMetrics.Suggestions.cornerRadius, style: .popover)
                     .overlay {
                         RoundedRectangle(cornerRadius: SafariMetrics.Suggestions.cornerRadius, style: .continuous)
                             .strokeBorder(
@@ -683,14 +777,12 @@ public struct SafariSearchSuggestionsOverlay: View {
                         }
                     }
                     .offset(x: clampedLeft, y: topY)
-                    .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
             } else {
                 Color.clear
                     .frame(width: 0, height: 0)
                     .onAppear { onDropdownFrameChanged(.zero) }
             }
         }
-        .animation(.spring(response: 0.20, dampingFraction: 0.88), value: currentSections)
     }
 
     private func suggestionCardContent(
@@ -787,7 +879,7 @@ public struct SafariSearchSuggestionsOverlay: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            if hovering, flatIndex >= 0 {
+            if hovering, flatIndex >= 0, windowState.selectedSuggestionIndex != flatIndex {
                 windowState.selectedSuggestionIndex = flatIndex
             }
         }

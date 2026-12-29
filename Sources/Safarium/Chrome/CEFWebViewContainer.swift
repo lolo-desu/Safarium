@@ -7,6 +7,8 @@ public final class CEFHostContainerNSView: NSView {
     public var currentHandle: BrowserTabHandle?
     public weak var engine: (any BrowserEngineProtocol)?
     private weak var embeddedWebView: NSView?
+    private var lastSyncedHandle: BrowserTabHandle?
+    private var lastSyncedSize: NSSize = .zero
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -36,6 +38,8 @@ public final class CEFHostContainerNSView: NSView {
         }
         embeddedWebView = nil
         currentHandle = handle
+        lastSyncedHandle = nil
+        lastSyncedSize = .zero
 
         guard let handle, let webView = engine.view(for: handle) else {
             return
@@ -75,14 +79,24 @@ public final class CEFHostContainerNSView: NSView {
 
     public func syncWebViewFrame() {
         guard bounds.width > 1, bounds.height > 1 else { return }
+        let target = NSRect(origin: .zero, size: bounds.size)
         if let webView = embeddedWebView {
-            let target = NSRect(origin: .zero, size: bounds.size)
-            if webView.frame != target {
+            if abs(webView.frame.origin.x - target.origin.x) > 0.5
+                || abs(webView.frame.origin.y - target.origin.y) > 0.5
+                || abs(webView.frame.size.width - target.size.width) > 0.5
+                || abs(webView.frame.size.height - target.size.height) > 0.5
+            {
                 webView.frame = target
             }
         }
         if let handle = currentHandle {
-            engine?.resizeTab(handle, to: bounds.size)
+            let sizeChanged = abs(bounds.size.width - lastSyncedSize.width) > 0.5
+                || abs(bounds.size.height - lastSyncedSize.height) > 0.5
+            if handle != lastSyncedHandle || sizeChanged {
+                lastSyncedHandle = handle
+                lastSyncedSize = bounds.size
+                engine?.resizeTab(handle, to: bounds.size)
+            }
         }
     }
 }
@@ -104,9 +118,12 @@ public struct CEFWebViewContainer: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: CEFHostContainerNSView, context: Context) {
+        let handleChanged = nsView.currentHandle != tabHandle
         nsView.attach(handle: tabHandle, engine: engine)
-        DispatchQueue.main.async { [weak nsView] in
-            nsView?.syncWebViewFrame()
+        if handleChanged {
+            DispatchQueue.main.async { [weak nsView] in
+                nsView?.syncWebViewFrame()
+            }
         }
     }
 }

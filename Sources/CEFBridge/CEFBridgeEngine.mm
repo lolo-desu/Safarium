@@ -308,12 +308,22 @@ NSString *UniqueDownloadPath(NSString *directory, NSString *suggestedName) {
     }
     NSRect b = self.bounds;
     if (b.size.width > 0 && b.size.height > 0) {
-        child.frame = b;
-        child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        if (!NSEqualRects(child.frame, b)) {
+            child.frame = b;
+        }
+        NSAutoresizingMaskOptions desiredMask = NSViewWidthSizable | NSViewHeightSizable;
+        if (child.autoresizingMask != desiredMask) {
+            child.autoresizingMask = desiredMask;
+        }
     }
 }
 
 - (void)setFrameSize:(NSSize)newSize {
+    NSSize cur = self.frame.size;
+    if (std::fabs(cur.width - newSize.width) < 0.5 &&
+        std::fabs(cur.height - newSize.height) < 0.5) {
+        return;
+    }
     [super setFrameSize:newSize];
     [self syncChildFrame];
 }
@@ -1996,10 +2006,13 @@ class SafariumCefClient : public CefClient,
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it == _tabsById.end()) return;
     auto rec = it->second;
+    bool wasHidden = rec->isHidden;
     rec->isHidden = false;
-    rec->hostView.hidden = NO;
+    if (rec->hostView && rec->hostView.hidden) {
+        rec->hostView.hidden = NO;
+    }
     [rec->hostView syncChildFrame];
-    if (rec->browser) {
+    if (wasHidden && rec->browser) {
         rec->browser->GetHost()->WasHidden(false);
     }
 }
@@ -2009,9 +2022,12 @@ class SafariumCefClient : public CefClient,
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it == _tabsById.end()) return;
     auto rec = it->second;
+    bool wasHidden = rec->isHidden;
     rec->isHidden = true;
-    rec->hostView.hidden = YES;
-    if (rec->browser) {
+    if (rec->hostView && !rec->hostView.hidden) {
+        rec->hostView.hidden = YES;
+    }
+    if (!wasHidden && rec->browser) {
         rec->browser->GetHost()->WasHidden(true);
     }
 }
@@ -2021,9 +2037,24 @@ class SafariumCefClient : public CefClient,
     auto it = _tabsById.find(std::string([tabId UTF8String]));
     if (it == _tabsById.end()) return;
     auto rec = it->second;
-    [rec->hostView setFrameSize:size];
+    if (!rec->hostView) return;
+
+    NSSize curSize = rec->hostView.frame.size;
+    BOOL sizeChanged = (std::fabs(curSize.width - size.width) >= 0.5 ||
+                        std::fabs(curSize.height - size.height) >= 0.5);
+    NSView *child = rec->hostView.cefChildView;
+    NSRect targetBounds = NSMakeRect(0, 0, size.width, size.height);
+    BOOL childInSync = (!child || (child.superview == rec->hostView && NSEqualRects(child.frame, targetBounds)));
+
+    if (!sizeChanged && childInSync) {
+        return;
+    }
+
+    if (sizeChanged) {
+        [rec->hostView setFrameSize:size];
+    }
     [rec->hostView syncChildFrame];
-    if (rec->browser) {
+    if (sizeChanged && rec->browser) {
         rec->browser->GetHost()->NotifyMoveOrResizeStarted();
     }
 }

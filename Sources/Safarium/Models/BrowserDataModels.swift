@@ -1323,7 +1323,8 @@ public struct AddressBarSuggestion: Identifiable, Equatable, Sendable {
         case search
     }
 
-    public let id: UUID
+    /// Deterministic stable identity so SwiftUI `ForEach` never destroys/recreates rows on re-renders.
+    public let id: String
     public var kind: Kind
     public var title: String
     public var subtitle: String
@@ -1332,7 +1333,7 @@ public struct AddressBarSuggestion: Identifiable, Equatable, Sendable {
     public var sectionTitle: String
 
     public init(
-        id: UUID = UUID(),
+        id: String? = nil,
         kind: Kind,
         title: String,
         subtitle: String,
@@ -1340,7 +1341,7 @@ public struct AddressBarSuggestion: Identifiable, Equatable, Sendable {
         systemImage: String,
         sectionTitle: String = ""
     ) {
-        self.id = id
+        self.id = id ?? "\(kind.rawValue)|\(urlString.lowercased())|\(title.lowercased())"
         self.kind = kind
         self.title = title
         self.subtitle = subtitle

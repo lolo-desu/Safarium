@@ -15,12 +15,28 @@ public struct StartPageCustomizePopover: View {
     }
 
     private var orderedWallpaperPresets: [StartPageBackgroundPreset] {
-        // Native macOS 26 Safari (`active/03-startpage-customize-popover.png`) places custom photo `+` first.
+        // Native macOS 26 Safari (`active/03-startpage-customize-popover.png`) places custom photo `+` first
+        // and omits `.minimalSystem` (unchecking "背景图像" disables the wallpaper cleanly).
         var ordered: [StartPageBackgroundPreset] = [.customImage]
-        for preset in StartPageBackgroundPreset.allCases where preset != .customImage {
+        for preset in StartPageBackgroundPreset.allCases where preset != .customImage && preset != .minimalSystem {
             ordered.append(preset)
         }
         return ordered
+    }
+
+    private var showBackgroundImageBinding: Binding<Bool> {
+        Binding(
+            get: { settingsStore.startPageConfig.showBackgroundImage },
+            set: { enabled in
+                withAnimation(SafariAnimation.hover) {
+                    settingsStore.startPageConfig.showBackgroundImage = enabled
+                    // Auto-activate default Tahoe wallpaper so toggling "背景图像" ON immediately shows a wallpaper
+                    if enabled && settingsStore.startPageConfig.backgroundPreset == .minimalSystem {
+                        settingsStore.startPageConfig.backgroundPreset = .tahoeGlass
+                    }
+                }
+            }
+        )
     }
 
     public var body: some View {
@@ -64,7 +80,7 @@ public struct StartPageCustomizePopover: View {
 
             // Background image toggle + native 100×80pt horizontal tile carousel (`active/03-startpage-customize-popover.png`)
             VStack(alignment: .leading, spacing: 10) {
-                Toggle(isOn: $settingsStore.startPageConfig.showBackgroundImage) {
+                Toggle(isOn: showBackgroundImageBinding) {
                     HStack(spacing: 6) {
                         Image(systemName: SafariSymbols.backgroundImage)
                             .font(.system(size: 12.5))
@@ -110,12 +126,17 @@ public struct StartPageCustomizePopover: View {
                         }
                         .padding(.vertical, 2)
                     }
+                    // Strictly bound horizontal ScrollView to inner popover width (240 - 24 = 216pt,
+                    // matching native Safari `active/03` 240pt popover with 100+10+100pt tiles).
+                    .frame(width: 216, height: 84)
+                    .clipped()
                 }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 12)
-        .frame(width: 256)
+        .frame(width: 240)
+        .fixedSize(horizontal: true, vertical: true)
     }
 
     @ViewBuilder

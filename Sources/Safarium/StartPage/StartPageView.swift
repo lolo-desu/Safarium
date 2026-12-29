@@ -5,6 +5,7 @@ import SwiftUI
 
 public struct StartPageView: View {
     @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var appState: AppState
     @ObservedObject var windowState: BrowserWindowState
     @ObservedObject var settingsStore: SettingsStore
@@ -29,15 +30,14 @@ public struct StartPageView: View {
     private var chromeHeaderHeight: CGFloat {
         let showSeparate = settingsStore.settings.tabBarLayout == .separate
             && (settingsStore.settings.alwaysShowTabBar || windowState.visibleTabs.count > 1)
-        return showSeparate
-            ? (SafariMetrics.Toolbar.height + SafariMetrics.TabBar.separateTotalHeight)
-            : SafariMetrics.Toolbar.height
-    }
-
-    /// Measured directly from native macOS 26 Safari `active/01-startpage-light.png` & `active/02-startpage-dark.png`:
-    /// '个人收藏' (22pt Bold, 26pt line box) glyph top lands at exact y = 119.5pt (52pt toolbar + 64pt top clearance = 116pt).
-    private var topChromeClearance: CGFloat {
-        chromeHeaderHeight + SafariMetrics.StartPage.topPadding
+        var h = SafariMetrics.Toolbar.height
+        if showSeparate {
+            h += SafariMetrics.TabBar.separateTotalHeight
+        }
+        if windowState.isFindBarVisible {
+            h += SafariMetrics.Overlays.findBarHeight
+        }
+        return h
     }
 
     /// Exact native Safari 26 Start Page section title font (measured 82.2×19.4pt vs native 82.5×20.0pt).
@@ -75,39 +75,82 @@ public struct StartPageView: View {
 
     public var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            // Layer 1: Full-bleed background (native #EAEAEA / #313031 or chosen wallpaper)
+            // Layer 1: Full-bleed background (native .underWindowBackground vibrancy or chosen wallpaper)
             StartPageBackgroundView(config: settingsStore.startPageConfig)
 
-            // Layer 2: Centered 728pt Safari 26 Start Page content
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: SafariMetrics.StartPage.sectionSpacing) {
-                    if windowState.isPrivate {
-                        privateBrowsingHeader
-                    }
+            // Layer 2: Centered responsive Safari 26 Start Page content (exact 728pt at >=800pt viewport,
+            // smoothly responsive down to narrow / sidebar-open windows so nothing ever clips horizontally).
+            // ScrollView starts & hard-clips cleanly at exact y = chromeHeaderHeight (52pt Compact / 90pt Separate / +36pt FindBar).
+            GeometryReader { proxy in
+                let sidebarExtraLeading: CGFloat = windowState.isSidebarVisible ? SafariMetrics.Sidebar.outerInset : 0
+                let usableViewportWidth = max(320, proxy.size.width - sidebarExtraLeading)
+                let horizontalPad: CGFloat = usableViewportWidth >= (SafariMetrics.StartPage.maxContentWidth + SafariMetrics.StartPage.horizontalPadding * 2)
+                    ? SafariMetrics.StartPage.horizontalPadding
+                    : max(20, min(SafariMetrics.StartPage.horizontalPadding, usableViewportWidth * 0.05))
+                let contentWidth = min(
+                    SafariMetrics.StartPage.maxContentWidth,
+                    max(280, usableViewportWidth - horizontalPad * 2)
+                )
 
-                    ForEach(settingsStore.startPageConfig.visibleOrderedSections) { section in
-                        sectionView(for: section)
-                    }
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: SafariMetrics.StartPage.sectionSpacing) {
+                        if windowState.isPrivate {
+                            privateBrowsingHeader
+                        }
 
-                    if settingsStore.startPageConfig.visibleOrderedSections.isEmpty {
-                        emptyStartPageHint
+                        ForEach(settingsStore.startPageConfig.visibleOrderedSections) { section in
+                            sectionView(for: section, contentWidth: contentWidth)
+                        }
+
+                        if settingsStore.startPageConfig.visibleOrderedSections.isEmpty {
+                            emptyStartPageHint
+                        }
                     }
+                    .frame(width: contentWidth, alignment: .leading)
+                    .padding(.horizontal, horizontalPad)
+                    .padding(.top, SafariMetrics.StartPage.topPadding)
+                    .padding(.bottom, SafariMetrics.StartPage.bottomPadding)
+                    .frame(maxWidth: .infinity)
+                    // Match native macOS 26 Safari's 256pt (7+242+7) sidebar leading occupation (`active/06-sidebar-clean.png`):
+                    // SafariSidebarView occupies 249pt (7+242), so add 7pt leading clearance when sidebar is open -> exact x0 = 389.0pt!
+                    .padding(.leading, sidebarExtraLeading)
                 }
-                .frame(width: SafariMetrics.StartPage.maxContentWidth, alignment: .leading)
-                .padding(.horizontal, SafariMetrics.StartPage.horizontalPadding)
-                .padding(.top, topChromeClearance)
-                .padding(.bottom, SafariMetrics.StartPage.bottomPadding)
-                .frame(maxWidth: .infinity)
-                // Match native macOS 26 Safari's 256pt (7+242+7) sidebar leading occupation (`active/06-sidebar-clean.png`):
-                // SafariSidebarView occupies 249pt (7+242), so add 7pt leading clearance when sidebar is open -> exact x0 = 389.0pt!
-                .padding(.leading, windowState.isSidebarVisible ? SafariMetrics.Sidebar.outerInset : 0)
+                .clipped()
             }
-            .contentMargins(.top, chromeHeaderHeight, for: .scrollIndicators)
+            .padding(.top, chromeHeaderHeight)
 
             // Layer 3: Bottom-right native Safari 26 "编辑" pill button (54×28pt, trailing 20pt / bottom 17pt)
             editStartPageButton
                 .padding(.trailing, 20)
                 .padding(.bottom, 17)
+
+            // Layer 4: In-window Customize Start Page popover anchored cleanly inside window bounds (`active/03`, x = W-255..W-15)
+            if isCustomizePopoverPresented {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onTapGesture {
+                        withAnimation(SafariAnimation.popover) {
+                            isCustomizePopoverPresented = false
+                        }
+                    }
+
+                StartPageCustomizePopover(settingsStore: settingsStore)
+                    .safariGlass(
+                        .popover,
+                        in: RoundedRectangle(cornerRadius: 18, style: .continuous),
+                        tint: colorScheme == .dark ? nil : Color.white.opacity(0.65)
+                    )
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 18, x: 0, y: 6)
+                    .padding(.trailing, 15)
+                    .padding(.bottom, 54)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+                    .onExitCommand {
+                        withAnimation(SafariAnimation.popover) {
+                            isCustomizePopoverPresented = false
+                        }
+                    }
+            }
         }
         .sheet(isPresented: $isAddFavoriteSheetPresented) {
             FavoriteEditorSheet(
@@ -167,33 +210,41 @@ public struct StartPageView: View {
     // MARK: - Section Router
 
     @ViewBuilder
-    private func sectionView(for section: StartPageSectionKind) -> some View {
+    private func sectionView(for section: StartPageSectionKind, contentWidth: CGFloat) -> some View {
         switch section {
         case .favorites:
-            favoritesSection
+            favoritesSection(contentWidth: contentWidth)
         case .frequentlyVisited:
             if !appState.frequentlyVisitedSites.isEmpty {
-                frequentlyVisitedSection
+                frequentlyVisitedSection(contentWidth: contentWidth)
             }
         case .privacyReport:
-            privacyReportSection
+            privacyReportSection(contentWidth: contentWidth)
         case .readingList:
             if !appState.readingList.isEmpty {
-                readingListSection
+                readingListSection(contentWidth: contentWidth)
             }
         case .recentlyClosed:
             if !appState.recentlyClosedTabs.isEmpty {
-                recentlyClosedSection
+                recentlyClosedSection(contentWidth: contentWidth)
             }
         }
     }
 
-    // MARK: - 1. 个人收藏 (Favorites — Exact 8-Column 72×72pt Squircle Grid)
+    // MARK: - 1. 个人收藏 (Favorites — Exact 8-Column 72×72pt Squircle Grid, Responsive 3..8 Columns)
 
-    private var favoritesSection: some View {
+    private func favoritesSection(contentWidth: CGFloat) -> some View {
         let allFavorites = appState.favoriteBookmarks
         let maxCompactCount = 16 // 2 full rows of 8 matching native Safari 26
         let displayed = showAllFavorites ? allFavorites : Array(allFavorites.prefix(maxCompactCount))
+        let tileW = SafariMetrics.StartPage.favoriteTileWidth
+        let maxCols = SafariMetrics.StartPage.favoriteMaxColumns
+        let columnCount: Int = contentWidth >= SafariMetrics.StartPage.maxContentWidth - 0.5
+            ? maxCols
+            : max(3, min(maxCols, Int(floor((contentWidth + 18) / (tileW + 18)))))
+        let exactColumnSpacing: CGFloat = columnCount > 1
+            ? (contentWidth - CGFloat(columnCount) * tileW) / CGFloat(columnCount - 1)
+            : 0
 
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
@@ -215,16 +266,13 @@ public struct StartPageView: View {
                 }
             }
 
-            let exactColumnSpacing = (SafariMetrics.StartPage.maxContentWidth
-                - CGFloat(SafariMetrics.StartPage.favoriteMaxColumns) * SafariMetrics.StartPage.favoriteTileWidth)
-                / CGFloat(SafariMetrics.StartPage.favoriteMaxColumns - 1) // 21.714pt -> exact 93.714pt col pitch & 728.0pt span
             let columns = Array(
                 repeating: GridItem(
-                    .fixed(SafariMetrics.StartPage.favoriteTileWidth),
-                    spacing: exactColumnSpacing,
+                    .fixed(tileW),
+                    spacing: max(12, exactColumnSpacing),
                     alignment: .top
                 ),
-                count: SafariMetrics.StartPage.favoriteMaxColumns
+                count: columnCount
             )
 
             LazyVGrid(columns: columns, alignment: .leading, spacing: SafariMetrics.StartPage.favoriteRowSpacing) {
@@ -259,8 +307,9 @@ public struct StartPageView: View {
 
     // MARK: - 2. 经常访问 (Frequently Visited)
 
-    private var frequentlyVisitedSection: some View {
+    private func frequentlyVisitedSection(contentWidth: CGFloat) -> some View {
         let frequent = appState.frequentlyVisitedSites
+        let colCount = contentWidth >= 560 ? 4 : 2
 
         return VStack(alignment: .leading, spacing: 16) {
             Text("经常访问")
@@ -268,7 +317,7 @@ public struct StartPageView: View {
                 .foregroundStyle(SafariColors.primaryText)
 
             LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4),
+                columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: colCount),
                 spacing: 14
             ) {
                 ForEach(frequent) { entry in
@@ -296,7 +345,7 @@ public struct StartPageView: View {
 
     // MARK: - 3. 隐私报告 (Privacy Report — Pixel-Matched to Native macOS 26 Safari `active/01` & `02`)
 
-    private var privacyReportSection: some View {
+    private func privacyReportSection(contentWidth: CGFloat) -> some View {
         let stats = appState.privacyStats
         let blockedCount = stats.totalTrackersBlocked
         let uniqueTrackerDomains = stats.blockedByDomain.count
@@ -305,6 +354,7 @@ public struct StartPageView: View {
         let sitesContactedPercent = blockedCount == 0
             ? 0
             : min(100, Int(round(Double(min(uniqueTrackerDomains, visitedSitesCount)) / Double(visitedSitesCount) * 100.0)))
+        let isCompactWidth = contentWidth < 600
 
         return VStack(alignment: .leading, spacing: 17) {
             Text("隐私报告")
@@ -315,10 +365,14 @@ public struct StartPageView: View {
                 if blockedCount == 0 {
                     // Exact native macOS 26 Safari 0-tracker Privacy Report card (`active/01-startpage-light.png` & `active/02-startpage-dark.png`):
                     // 728×260pt clean single-layer card (shield dx=45, dy=45; body dx=40.5, dy=112; link dx=40.5, bottomPad=21.5).
+                    let shieldLeading: CGFloat = isCompactWidth ? 24 : 45
+                    let textLeading: CGFloat = isCompactWidth ? 24 : 40.5
+                    let textTrailing: CGFloat = isCompactWidth ? 24 : 72
+
                     VStack(alignment: .leading, spacing: 0) {
                         privacyShieldGlyph
-                            .padding(.top, 45)
-                            .padding(.leading, 45)
+                            .padding(.top, isCompactWidth ? 28 : 45)
+                            .padding(.leading, shieldLeading)
 
                         Text(
                             settingsStore.settings.blockTrackersAndAds
@@ -330,8 +384,8 @@ public struct StartPageView: View {
                         .lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 22)
-                        .padding(.leading, 40.5)
-                        .padding(.trailing, 72)
+                        .padding(.leading, textLeading)
+                        .padding(.trailing, textTrailing)
 
                         Spacer(minLength: 16)
 
@@ -341,10 +395,47 @@ public struct StartPageView: View {
                         .buttonStyle(.plain)
                         .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(SafariColors.linkAccent)
-                        .padding(.leading, 40.5)
+                        .padding(.leading, textLeading)
                         .padding(.bottom, 21.5)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 260, maxHeight: 260, alignment: .topLeading)
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: isCompactWidth ? 220 : 260,
+                        maxHeight: isCompactWidth ? .infinity : 260,
+                        alignment: .topLeading
+                    )
+                } else if isCompactWidth {
+                    // Stacked narrow-window variant so metric sub-cards never overflow or clip
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(alignment: .center, spacing: 14) {
+                            privacyShieldGlyph
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(
+                                    settingsStore.settings.blockTrackersAndAds
+                                        ? "Safarium 浏览器会阻止追踪器剖析你的信息。"
+                                        : "跨站追踪器拦截当前已关闭，可在隐私设置中重新开启。"
+                                )
+                                .font(.system(size: 14.5, weight: .regular))
+                                .foregroundStyle(SafariColors.primaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                                Button("更多内容") {
+                                    isPrivacyDetailsSheetPresented = true
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 13, weight: .regular))
+                                .foregroundStyle(SafariColors.linkAccent)
+                            }
+                        }
+
+                        privacyMetricsColumn(
+                            blockedCount: blockedCount,
+                            sitesContactedPercent: sitesContactedPercent,
+                            topDomain: topDomain
+                        )
+                    }
+                    .padding(SafariMetrics.StartPage.privacyCardPadding)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 } else {
                     // Native macOS 26 Safari active-tracking 2-column Privacy Report card (`01-startpage-light.png`, 728×278pt).
                     HStack(alignment: .top, spacing: 24) {
@@ -379,47 +470,11 @@ public struct StartPageView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("过去 30 天")
-                                .font(.system(size: 12, weight: .regular))
-                                .foregroundStyle(SafariColors.secondaryText)
-                                .padding(.leading, 8)
-
-                            VStack(spacing: 15) {
-                                HStack(spacing: 15) {
-                                    privacyMetricSubCard(
-                                        caption: "被阻止剖析你信息的追踪器",
-                                        value: "\(blockedCount)"
-                                    )
-
-                                    privacyMetricSubCard(
-                                        caption: "联系过追踪器的网站",
-                                        value: "\(sitesContactedPercent)%"
-                                    )
-                                }
-
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text("最常联系的追踪器")
-                                        .font(.system(size: 11.5, weight: .regular))
-                                        .foregroundStyle(SafariColors.secondaryText)
-
-                                    if let top = topDomain {
-                                        Text("已阻止 \(top.domain) 共 \(top.count) 次跨站剖析你的信息")
-                                            .font(.system(size: 16.5, weight: .semibold))
-                                            .foregroundStyle(SafariColors.primaryText)
-                                            .lineSpacing(2)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 14)
-                                .background(
-                                    RoundedRectangle(cornerRadius: SafariMetrics.StartPage.privacySubCardCornerRadius, style: .continuous)
-                                        .fill(privacyInnerFill)
-                                )
-                            }
-                        }
+                        privacyMetricsColumn(
+                            blockedCount: blockedCount,
+                            sitesContactedPercent: sitesContactedPercent,
+                            topDomain: topDomain
+                        )
                         .frame(width: 340, alignment: .leading)
                     }
                     .padding(SafariMetrics.StartPage.privacyCardPadding)
@@ -436,6 +491,54 @@ public struct StartPageView: View {
                 enabled: hasCustomWallpaper,
                 cornerRadius: SafariMetrics.StartPage.privacyCardCornerRadius
             ))
+        }
+    }
+
+    private func privacyMetricsColumn(
+        blockedCount: Int,
+        sitesContactedPercent: Int,
+        topDomain: (domain: String, count: Int)?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("过去 30 天")
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(SafariColors.secondaryText)
+                .padding(.leading, 8)
+
+            VStack(spacing: 15) {
+                HStack(spacing: 15) {
+                    privacyMetricSubCard(
+                        caption: "被阻止剖析你信息的追踪器",
+                        value: "\(blockedCount)"
+                    )
+
+                    privacyMetricSubCard(
+                        caption: "联系过追踪器的网站",
+                        value: "\(sitesContactedPercent)%"
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("最常联系的追踪器")
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundStyle(SafariColors.secondaryText)
+
+                    if let top = topDomain {
+                        Text("已阻止 \(top.domain) 共 \(top.count) 次跨站剖析你的信息")
+                            .font(.system(size: 16.5, weight: .semibold))
+                            .foregroundStyle(SafariColors.primaryText)
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
+                .background(
+                    RoundedRectangle(cornerRadius: SafariMetrics.StartPage.privacySubCardCornerRadius, style: .continuous)
+                        .fill(privacyInnerFill)
+                )
+            }
         }
     }
 
@@ -482,9 +585,10 @@ public struct StartPageView: View {
 
     // MARK: - 4. 阅读列表 (Reading List)
 
-    private var readingListSection: some View {
+    private func readingListSection(contentWidth: CGFloat) -> some View {
         let allItems = appState.readingList
         let items = showAllReadingList ? allItems : Array(allItems.prefix(4))
+        let colCount = contentWidth >= 520 ? 2 : 1
 
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
@@ -507,7 +611,7 @@ public struct StartPageView: View {
             }
 
             LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)],
+                columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: colCount),
                 spacing: 14
             ) {
                 ForEach(items) { item in
@@ -535,8 +639,9 @@ public struct StartPageView: View {
 
     // MARK: - 5. 最近关闭的标签页 (Recently Closed)
 
-    private var recentlyClosedSection: some View {
+    private func recentlyClosedSection(contentWidth: CGFloat) -> some View {
         let closed = Array(appState.recentlyClosedTabs.prefix(6))
+        let colCount = contentWidth >= 520 ? 2 : 1
 
         return VStack(alignment: .leading, spacing: 16) {
             Text("最近关闭的标签页")
@@ -544,7 +649,7 @@ public struct StartPageView: View {
                 .foregroundStyle(SafariColors.primaryText)
 
             LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
+                columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: colCount),
                 spacing: 10
             ) {
                 ForEach(closed) { record in
@@ -579,7 +684,9 @@ public struct StartPageView: View {
     private var editStartPageButton: some View {
         let isActive = controlActiveState != .inactive
         return Button {
-            isCustomizePopoverPresented.toggle()
+            withAnimation(SafariAnimation.popover) {
+                isCustomizePopoverPresented.toggle()
+            }
         } label: {
             Text("编辑")
                 .font(.system(size: 12.5, weight: isActive ? .medium : .regular))
@@ -593,9 +700,6 @@ public struct StartPageView: View {
                 )
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $isCustomizePopoverPresented, arrowEdge: .top) {
-            StartPageCustomizePopover(settingsStore: settingsStore)
-        }
     }
 }
 
@@ -689,7 +793,9 @@ private struct FavoriteTileView: View {
             alignment: .top
         )
         .onHover { hovering in
-            isHovered = hovering
+            if isHovered != hovering {
+                isHovered = hovering
+            }
         }
         .contextMenu {
             Button("打开") { onOpen() }
@@ -1092,6 +1198,7 @@ private struct PrivacyReportDetailSheet: View {
                     }
                 }
                 .frame(maxHeight: 220)
+                .clipped()
             }
 
             HStack {
