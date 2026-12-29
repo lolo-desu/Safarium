@@ -37,7 +37,8 @@ private final class SafariSharingCoordinator: NSObject, NSSharingServicePickerDe
     func present(
         url: URL,
         urlString: String,
-        relativeTo anchorView: NSView,
+        relativeTo rect: NSRect,
+        of anchorView: NSView,
         onCopyLink: @escaping () -> Void,
         onAddBookmark: @escaping () -> Void,
         onAddToReadingList: @escaping () -> Void
@@ -53,7 +54,7 @@ private final class SafariSharingCoordinator: NSObject, NSSharingServicePickerDe
 
         // Anchor directly beneath the Share toolbar button regardless of flippedness
         let edge: NSRectEdge = anchorView.isFlipped ? .maxY : .minY
-        picker.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: edge)
+        picker.show(relativeTo: rect, of: anchorView, preferredEdge: edge)
     }
 
     nonisolated func sharingServicePicker(
@@ -121,7 +122,8 @@ private final class SafariTabGroupsMenuCoordinator: NSObject {
     func present(
         appState: AppState,
         windowState: BrowserWindowState,
-        relativeTo anchorView: NSView
+        buttonFrameInRoot: CGRect,
+        in contentView: NSView
     ) {
         let menu = NSMenu(title: "标签页组")
         menu.autoenablesItems = false
@@ -147,37 +149,45 @@ private final class SafariTabGroupsMenuCoordinator: NSObject {
 
         menu.addItem(.separator())
 
-        let newEmptyItem = makeMenuItem(title: "新建空标签页组", systemImage: nil) { [weak self, weak anchorView] in
+        let targetWindow = contentView.window
+        let newEmptyItem = makeMenuItem(title: "新建空标签页组", systemImage: nil) { [weak self, weak targetWindow] in
             self?.promptAndCreateTabGroup(
                 title: "新建空标签页组",
                 defaultName: "未命名",
                 moveUngroupedTabs: false,
                 appState: appState,
                 windowState: windowState,
-                window: anchorView?.window ?? NSApp.keyWindow
+                window: targetWindow ?? NSApp.keyWindow
             )
         }
         menu.addItem(newEmptyItem)
 
         if !isOnlyStartPage {
             let moveTitle = "将\(ungroupedTabs.count)个标签页创建为新标签页组"
-            let moveItem = makeMenuItem(title: moveTitle, systemImage: "plus.square.on.square") { [weak self, weak anchorView] in
+            let moveItem = makeMenuItem(title: moveTitle, systemImage: "plus.square.on.square") { [weak self, weak targetWindow] in
                 self?.promptAndCreateTabGroup(
                     title: moveTitle,
                     defaultName: "未命名",
                     moveUngroupedTabs: true,
                     appState: appState,
                     windowState: windowState,
-                    window: anchorView?.window ?? NSApp.keyWindow
+                    window: targetWindow ?? NSApp.keyWindow
                 )
             }
             menu.addItem(moveItem)
         }
 
-        let originY: CGFloat = anchorView.isFlipped
-            ? (anchorView.bounds.maxY + 4)
-            : (anchorView.bounds.minY - 4)
-        menu.popUp(positioning: nil, at: NSPoint(x: -4, y: originY), in: anchorView)
+        // Convert top-left `SafariWindowRoot` button rect cleanly into `contentView` coordinates
+        // (100% immune to macOS 26 `.glassEffect()` NSView portal detaching & non-flipped contentView!)
+        let rect = (buttonFrameInRoot.width > 4 && buttonFrameInRoot.height > 4)
+            ? buttonFrameInRoot
+            : CGRect(x: 134, y: 8, width: 22, height: 36)
+        let menuX = rect.minX - 4
+        let topFromWindowTop = rect.maxY + 4
+        let menuY: CGFloat = contentView.isFlipped
+            ? topFromWindowTop
+            : (contentView.bounds.height - topFromWindowTop)
+        menu.popUp(positioning: nil, at: NSPoint(x: menuX, y: menuY), in: contentView)
     }
 
     private func makeMenuItem(
@@ -275,8 +285,9 @@ public struct SafariToolbarView: View {
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.colorScheme) private var colorScheme
 
-    @StateObject private var shareAnchorBox = ToolbarAnchorBox()
-    @StateObject private var tabGroupsAnchorBox = ToolbarAnchorBox()
+    @StateObject private var toolbarRootAnchorBox = ToolbarAnchorBox()
+    @State private var tabGroupsButtonFrame: CGRect = .zero
+    @State private var shareButtonFrame: CGRect = .zero
     @State private var sharingCoordinator = SafariSharingCoordinator()
     @State private var tabGroupsMenuCoordinator = SafariTabGroupsMenuCoordinator()
 
@@ -432,6 +443,7 @@ public struct SafariToolbarView: View {
                     flowModularLayout
                 }
             }
+            .background(ToolbarAnchorView(box: toolbarRootAnchorBox))
         }
         .frame(height: SafariMetrics.Toolbar.height)
         .contextMenu {
@@ -814,7 +826,22 @@ public struct SafariToolbarView: View {
             }
             .buttonStyle(.plain)
             .help("标签页组")
-            .background(ToolbarAnchorView(box: tabGroupsAnchorBox))
+            .background {
+                GeometryReader { geo in
+                    let frame = geo.frame(in: .named("SafariWindowRoot"))
+                    Color.clear
+                        .onAppear {
+                            if frame.width > 4 && frame.height > 4 {
+                                tabGroupsButtonFrame = frame
+                            }
+                        }
+                        .onChange(of: frame) { _, newFrame in
+                            if newFrame.width > 4 && newFrame.height > 4 {
+                                tabGroupsButtonFrame = newFrame
+                            }
+                        }
+                }
+            }
             .onChange(of: windowState.isTabGroupsPopoverPresented) { _, presented in
                 if presented {
                     windowState.isTabGroupsPopoverPresented = false
@@ -867,7 +894,22 @@ public struct SafariToolbarView: View {
             ) {
                 shareActivePage()
             }
-            .background(ToolbarAnchorView(box: shareAnchorBox))
+            .background {
+                GeometryReader { geo in
+                    let frame = geo.frame(in: .named("SafariWindowRoot"))
+                    Color.clear
+                        .onAppear {
+                            if frame.width > 4 && frame.height > 4 {
+                                shareButtonFrame = frame
+                            }
+                        }
+                        .onChange(of: frame) { _, newFrame in
+                            if newFrame.width > 4 && newFrame.height > 4 {
+                                shareButtonFrame = newFrame
+                            }
+                        }
+                }
+            }
 
         case .newTab:
             ToolbarIconButton(
@@ -951,18 +993,40 @@ public struct SafariToolbarView: View {
         }
     }
 
+    private func resolvedToolbarContentView() -> NSView? {
+        if let win = toolbarRootAnchorBox.view?.window, let cv = win.contentView {
+            return cv
+        }
+        if let cv = NSApp.keyWindow?.contentView {
+            return cv
+        }
+        return NSApp.windows.first(where: { $0 is SafariBrowserWindow })?.contentView
+    }
+
     private func presentTabGroupsMenu() {
-        guard let anchorView = tabGroupsAnchorBox.view ?? NSApp.keyWindow?.contentView else { return }
+        guard let contentView = resolvedToolbarContentView() else { return }
         tabGroupsMenuCoordinator.present(
             appState: appState,
             windowState: windowState,
-            relativeTo: anchorView
+            buttonFrameInRoot: tabGroupsButtonFrame,
+            in: contentView
         )
     }
 
     private func shareActivePage() {
         guard let tab = activeTab, !tab.isStartPage, let url = URL(string: tab.urlString) else { return }
-        guard let anchorView = shareAnchorBox.view ?? NSApp.keyWindow?.contentView else { return }
+        guard let contentView = resolvedToolbarContentView() else { return }
+
+        let fallbackX = max(12, contentView.bounds.width - 118)
+        let rect = (shareButtonFrame.width > 4 && shareButtonFrame.height > 4)
+            ? shareButtonFrame
+            : CGRect(x: fallbackX, y: 8, width: 34, height: 36)
+        let rectInContent = NSRect(
+            x: rect.minX,
+            y: contentView.isFlipped ? rect.minY : (contentView.bounds.height - rect.maxY),
+            width: rect.width,
+            height: rect.height
+        )
 
         let urlString = tab.urlString
         let pageTitle = tab.displayTitle
@@ -970,7 +1034,8 @@ public struct SafariToolbarView: View {
         sharingCoordinator.present(
             url: url,
             urlString: urlString,
-            relativeTo: anchorView,
+            relativeTo: rectInContent,
+            of: contentView,
             onCopyLink: {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
