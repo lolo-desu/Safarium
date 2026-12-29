@@ -84,7 +84,7 @@ private struct TabOverviewGridMetrics: Equatable {
             cardW = max(220, floor(rawW))
             cardH = round(cardW / 1.52)
             headerH = SafariMetrics.TabOverview.cardHeaderHeight
-            searchBarBottomPadding = 15.5
+            searchBarBottomPadding = 14.0
         }
 
         let totalGridW = CGFloat(columns) * cardW + CGFloat(max(0, columns - 1)) * gap
@@ -157,7 +157,7 @@ public struct TabOverviewView: View {
     }
 
     private var searchBarTopPadding: CGFloat {
-        SafariMetrics.Toolbar.height + SafariMetrics.TabOverview.searchFieldTopInset - 2.5
+        SafariMetrics.Toolbar.height + SafariMetrics.TabOverview.searchFieldTopInset
     }
 
     private var searchBarBottomY: CGFloat {
@@ -198,20 +198,14 @@ public struct TabOverviewView: View {
             )
 
             ZStack(alignment: .topLeading) {
-                // Airy frosted Tahoe backdrop: opaque base occludes live CEF (zero ghost double-exposure during Hero shrink)
-                // while behind-window vibrancy adds native p1 frosted desktop depth!
-                ZStack {
-                    SafariColors.startPageBackground
-                    SafariVisualEffectBackdrop(
-                        material: .underWindowBackground,
-                        blendingMode: .behindWindow,
-                        state: .followsWindowActiveState
-                    )
-                }
-                .ignoresSafeArea()
-                .onTapGesture {
-                    dismissWithHero(in: viewportSize, metrics: metrics)
-                }
+                // Opaque heavily Gaussian-blurred Start Page + airy frosted veil (matches native p1 `media_1798524980615_d50e0d50.jpg`!):
+                // 100% opaque to CEF underneath (zero Hero double-exposure) while letting real Start Page colors glow softly through.
+                TabOverviewFrostedStartPageBackdrop(appState: appState)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        dismissWithHero(in: viewportSize, metrics: metrics)
+                    }
 
                 VStack(spacing: 0) {
                     // Top-right Search Tabs pill (matching exact native Safari 182x26pt)
@@ -237,7 +231,7 @@ public struct TabOverviewView: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(.leading, 6)
+                        .padding(.leading, 11)
                         .padding(.trailing, 8)
                         .frame(
                             width: SafariMetrics.TabOverview.searchFieldWidth,
@@ -259,7 +253,7 @@ public struct TabOverviewView: View {
                         }
                     }
                     .padding(.top, searchBarTopPadding)
-                    .padding(.trailing, SafariMetrics.TabOverview.searchFieldRightInset + 4)
+                    .padding(.trailing, SafariMetrics.TabOverview.searchFieldRightInset)
                     .padding(.bottom, metrics.searchBarBottomPadding)
                     .opacity(chromeAndSiblingsOpacity)
                     .offset(y: chromeAndSiblingsOpacity > 0.5 ? 0 : -6)
@@ -314,12 +308,19 @@ public struct TabOverviewView: View {
                                 } label: {
                                     ZStack {
                                         RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous)
-                                            .fill(Color.primary.opacity(isHoveringNewTabCard ? 0.19 : 0.13))
+                                            .fill(.ultraThinMaterial)
+                                        RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous)
+                                            .fill(
+                                                colorScheme == .dark
+                                                    ? Color.white.opacity(isHoveringNewTabCard ? 0.16 : 0.10)
+                                                    : Color.black.opacity(isHoveringNewTabCard ? 0.18 : 0.12)
+                                            )
                                         Image(systemName: "plus")
                                             .font(.system(size: plusSize, weight: .light))
                                             .foregroundStyle(Color.primary.opacity(isHoveringNewTabCard ? 0.72 : 0.56))
                                     }
                                     .frame(width: metrics.cardWidth, height: metrics.cardHeight)
+                                    .clipShape(RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous))
                                     .shadow(
                                         color: .black.opacity(isHoveringNewTabCard ? 0.10 : 0.0),
                                         radius: isHoveringNewTabCard ? 10 : 0,
@@ -482,6 +483,82 @@ private struct TabOverviewCardFramesKey: PreferenceKey {
     static let defaultValue: [UUID: CGRect] = [:]
     static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
         value.merge(nextValue()) { _, new in new }
+    }
+}
+
+/// Opaque heavily Gaussian-blurred Start Page canvas behind frosted glass matching native Safari `p1`
+/// (`media_1798524980615_d50e0d50.jpg`): renders real Favorites squircles + active wallpaper in a single
+/// GPU `.drawingGroup(opaque: true)` pass so blurred colors shine softly through both backdrop & `+` tile
+/// while staying 100% opaque to live CEF webviews underneath.
+private struct TabOverviewFrostedStartPageBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var appState: AppState
+
+    var body: some View {
+        let config = appState.settingsStore.startPageConfig
+        let favs = Array(appState.favoriteBookmarks.prefix(16))
+
+        ZStack {
+            if config.showBackgroundImage && config.backgroundPreset != .minimalSystem {
+                StartPageBackgroundView(config: config)
+            } else {
+                SafariColors.startPageBackground
+            }
+
+            VStack(alignment: .leading, spacing: 36) {
+                if !favs.isEmpty {
+                    let cols = Array(
+                        repeating: GridItem(.fixed(SafariMetrics.StartPage.favoriteTileWidth), spacing: 21.714),
+                        count: SafariMetrics.StartPage.favoriteMaxColumns
+                    )
+                    LazyVGrid(columns: cols, spacing: 26) {
+                        ForEach(favs) { fav in
+                            blurredFavoriteSwatch(for: fav)
+                        }
+                    }
+                }
+
+                RoundedRectangle(cornerRadius: SafariMetrics.StartPage.privacyCardCornerRadius, style: .continuous)
+                    .fill(SafariColors.privacyCardBackground)
+                    .frame(height: 220)
+            }
+            .frame(maxWidth: SafariMetrics.StartPage.maxContentWidth)
+            .padding(.top, 148)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .drawingGroup(opaque: true)
+        .blur(radius: 44, opaque: true)
+        .overlay {
+            Rectangle()
+                .fill(colorScheme == .dark ? Color.black.opacity(0.32) : Color.white.opacity(0.28))
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
+    private func blurredFavoriteSwatch(for fav: BookmarkItem) -> some View {
+        if let img = appState.favicon(for: fav.urlString) {
+            ZStack {
+                RoundedRectangle(cornerRadius: SafariMetrics.StartPage.favoriteIconCornerRadius, style: .continuous)
+                    .fill(Color.white)
+                Image(nsImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .padding(10)
+            }
+            .frame(
+                width: SafariMetrics.StartPage.favoriteIconSize,
+                height: SafariMetrics.StartPage.favoriteIconSize
+            )
+            .clipShape(RoundedRectangle(cornerRadius: SafariMetrics.StartPage.favoriteIconCornerRadius, style: .continuous))
+        } else {
+            RoundedRectangle(cornerRadius: SafariMetrics.StartPage.favoriteIconCornerRadius, style: .continuous)
+                .fill(StartPageColorHelper.color(fromHex: fav.iconColorHex) ?? StartPageColorHelper.deterministicColor(for: fav.urlString))
+                .frame(
+                    width: SafariMetrics.StartPage.favoriteIconSize,
+                    height: SafariMetrics.StartPage.favoriteIconSize
+                )
+        }
     }
 }
 

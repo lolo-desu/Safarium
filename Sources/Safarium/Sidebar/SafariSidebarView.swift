@@ -41,8 +41,17 @@ public struct SafariSidebarView: View {
                 // Native Safari 26 root sidebar layout (no heavy segmented tab bar!)
                 rootSidebarContent
                     .transition(.opacity.combined(with: .move(edge: .leading)))
+            } else if windowState.sidebarSection == .bookmarks {
+                // Native macOS 26 Safari Bookmarks drill-down view owns its own circular "< 书签 •••" header
+                BookmarksTreeView(appState: appState, windowState: windowState) {
+                    withAnimation(SafariAnimation.sidebarToggle) {
+                        windowState.sidebarSection = .tabGroups
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
             } else {
-                // Drilled-in subview (书签 / 阅读列表 / 与你共享 / 历史记录) with crisp native "< 返回" header
+                // Drilled-in subview (阅读列表 / 与你共享 / 历史记录) with native Tahoe circular "<" header
                 VStack(spacing: 0) {
                     subviewNavigationHeader
                     Group {
@@ -50,13 +59,11 @@ public struct SafariSidebarView: View {
                             SharedWithYouPlaceholderView()
                         } else {
                             switch windowState.sidebarSection {
-                            case .bookmarks:
-                                BookmarksTreeView(appState: appState, windowState: windowState)
                             case .readingList:
                                 ReadingListView(appState: appState, windowState: windowState)
                             case .history:
                                 HistoryListView(appState: appState, windowState: windowState)
-                            case .tabGroups:
+                            case .bookmarks, .tabGroups:
                                 EmptyView()
                             }
                         }
@@ -116,6 +123,7 @@ public struct SafariSidebarView: View {
         let headerIconColor = Color.primary.opacity(
             isActiveWindow ? (colorScheme == .dark ? 0.90 : 0.84) : 0.40
         )
+        let bottomPad: CGFloat = (windowState.sidebarSection == .tabGroups && !isShowingSharedWithYou) ? 8.75 : 8.0
 
         return HStack(spacing: 5) {
             Spacer(minLength: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Sidebar.outerInset)
@@ -124,7 +132,7 @@ public struct SafariSidebarView: View {
                 isNewGroupSheetPresented = true
             } label: {
                 Image(systemName: SafariSymbols.newTabGroup)
-                    .font(.system(size: 15.5, weight: .regular))
+                    .font(.system(size: SafariMetrics.ToolbarIcons.sidebarHeaderSize, weight: .regular))
                     .foregroundStyle(headerIconColor)
                     .frame(width: 30.5, height: 28)
                     .contentShape(Rectangle())
@@ -138,7 +146,7 @@ public struct SafariSidebarView: View {
                 }
             } label: {
                 Image(systemName: SafariSymbols.sidebar)
-                    .font(.system(size: 15.5, weight: .regular))
+                    .font(.system(size: SafariMetrics.ToolbarIcons.sidebarHeaderSize, weight: .regular))
                     .foregroundStyle(headerIconColor)
                     .frame(width: 30.5, height: 28)
                     .contentShape(Rectangle())
@@ -148,40 +156,46 @@ public struct SafariSidebarView: View {
         }
         .padding(.trailing, 6.75)
         .frame(height: 37)
-        .padding(.bottom, 8.75)
+        .padding(.bottom, bottomPad)
     }
 
-    // MARK: - Subview Back Header (Native "< 返回" drill-down header for Bookmarks / Reading List / Shared / History)
+    // MARK: - Subview Back Header (Native macOS 26 Tahoe circular "<" button + 15pt Semibold title)
 
     private var subviewNavigationHeader: some View {
         let headerTitle = (isShowingSharedWithYou && windowState.sidebarSection == .tabGroups)
             ? "与你共享"
             : windowState.sidebarSection.displayName
 
-        return HStack(spacing: 4) {
+        return HStack(spacing: 10) {
             Button {
-                withAnimation(SafariAnimation.tabSwitch) {
+                withAnimation(SafariAnimation.sidebarToggle) {
                     isShowingSharedWithYou = false
                     windowState.sidebarSection = .tabGroups
                 }
             } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 11.5, weight: .semibold))
-                    Text(headerTitle)
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.90 : 0.55))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.78 : 0.45))
+                    .frame(width: 28, height: 28)
+                    .background(
+                        Circle()
+                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.065))
+                    )
+                    .contentShape(Circle())
             }
-            .buttonStyle(SidebarIconHoverButtonStyle())
+            .buttonStyle(.plain)
+            .help("返回")
+
+            Text(headerTitle)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.92 : 0.58))
+                .lineLimit(1)
 
             Spacer()
         }
-        .padding(.horizontal, 11)
-        .padding(.bottom, 4)
+        .padding(.horizontal, 12)
+        .frame(height: 28)
+        .padding(.bottom, 10)
     }
 
     // MARK: - Root Sidebar Content (Matches Native macOS 26 Safari 1:1)
@@ -196,7 +210,7 @@ public struct SafariSidebarView: View {
         }()
 
         return ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 // Primary Window / Start Page Row (30pt height, r=8pt pill, cy=67.75pt)
                 // Vivid native #007AFF solid-blue pill with white icon/text when sidebar has focus (Photo B),
                 // softening to translucent gray pill + blue text when unfocused/Start Page (`active/06-sidebar-clean.png`).
@@ -212,7 +226,7 @@ public struct SafariSidebarView: View {
                     appState.selectTabGroup(nil, in: windowState)
                 }
 
-                // Indented open tabs under current window (clean 30pt regular rows — NO heavy second box!)
+                // Indented open tabs under current window (cy=98.75pt, exact -1.0pt metrology lock!)
                 ForEach(ungroupedTabs) { tab in
                     SidebarTabChildRow(
                         tab: tab,
@@ -235,7 +249,7 @@ public struct SafariSidebarView: View {
                         .foregroundStyle(sectionHeaderColor)
                         .frame(height: SafariMetrics.Sidebar.sectionHeaderHeight, alignment: .leading)
                         .padding(.leading, 8.5)
-                        .padding(.top, 12)
+                        .padding(.top, 14)
 
                     ForEach(appState.tabGroups) { group in
                         let groupTabs = windowState.tabs.filter { $0.groupId == group.id }
@@ -300,18 +314,19 @@ public struct SafariSidebarView: View {
                     }
                 }
 
-                // "已保存" section (0.0–0.5pt locked to `active/06-sidebar-clean.png` & Photo B: cy=137.75, rows 164/196/228)
+                // "已保存" section (0.0–0.4pt metrology lock: cy=137.75, rows 163.5/195.0/226.5)
                 Text("已保存")
                     .font(SafariTypography.sidebarSectionHeader)
                     .foregroundStyle(sectionHeaderColor)
                     .frame(height: SafariMetrics.Sidebar.sectionHeaderHeight, alignment: .leading)
                     .padding(.leading, 8.5)
-                    .padding(.top, 12)
+                    .padding(.top, 14)
 
                 SidebarSelectableRow(
                     icon: SafariSymbols.bookmarks,
                     title: "书签",
-                    isSelected: false
+                    isSelected: false,
+                    rowHeight: 30.5
                 ) {
                     isSidebarFocused = true
                     appState.dismissAddressBarFocus(in: windowState)
@@ -323,7 +338,8 @@ public struct SafariSidebarView: View {
                 SidebarSelectableRow(
                     icon: SafariSymbols.readingList,
                     title: "阅读列表",
-                    isSelected: false
+                    isSelected: false,
+                    rowHeight: 30.5
                 ) {
                     isSidebarFocused = true
                     appState.dismissAddressBarFocus(in: windowState)
@@ -336,7 +352,8 @@ public struct SafariSidebarView: View {
                     icon: "shared.with.you",
                     title: "与你共享",
                     isSelected: false,
-                    hierarchicalIcon: true
+                    hierarchicalIcon: true,
+                    rowHeight: 30.5
                 ) {
                     isSidebarFocused = true
                     appState.dismissAddressBarFocus(in: windowState)
@@ -377,6 +394,7 @@ struct SidebarSelectableRow: View {
     let isSelected: Bool
     var isEmphasized: Bool = false
     var hierarchicalIcon: Bool = false
+    var rowHeight: CGFloat = 30
     let action: () -> Void
 
     @Environment(\.controlActiveState) private var controlActiveState
@@ -426,7 +444,7 @@ struct SidebarSelectableRow: View {
     }
 
     private var iconFontSize: CGFloat {
-        if icon == SafariSymbols.readingList { return 14.0 }
+        if icon == SafariSymbols.readingList { return SafariMetrics.ToolbarIcons.sidebarEyeglassesSize }
         return SafariMetrics.ToolbarIcons.sidebarRowSize
     }
 
@@ -455,7 +473,7 @@ struct SidebarSelectableRow: View {
             }
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
-            .frame(height: 30)
+            .frame(height: rowHeight)
             .contentShape(RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous))
             .background(
                 RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)

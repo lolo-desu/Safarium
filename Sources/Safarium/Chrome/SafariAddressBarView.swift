@@ -311,7 +311,7 @@ public struct SafariAddressBarView: View {
             trailingControls
         }
         .padding(.leading, windowState.isAddressBarFocused ? 11 : (isCompactMode ? 8 : 6))
-        .padding(.trailing, windowState.isAddressBarFocused ? 11 : (isCompactMode ? 3.5 : 6))
+        .padding(.trailing, windowState.isAddressBarFocused ? 11 : (isCompactMode ? 8.5 : 6))
         .frame(height: pillHeight)
         .overlay {
             loadingProgressBar
@@ -653,10 +653,11 @@ public struct SafariSearchSuggestionsOverlay: View {
                winGeo.size.width > 120
             {
                 let idealCardWidth = max(pill.width + SafariMetrics.Suggestions.extraHorizontalWidth, SafariMetrics.Suggestions.minWidth)
-                let cardWidth = min(idealCardWidth, min(690, winGeo.size.width - 24))
+                let cardWidth = min(idealCardWidth, winGeo.size.width - 24)
                 let rawLeft = pill.midX - cardWidth / 2.0
                 let clampedLeft = min(max(12, rawLeft), max(12, winGeo.size.width - cardWidth - 12))
-                let topY = pill.maxY + SafariMetrics.Suggestions.verticalOffset
+                // Anchor exact `verticalOffset` (4.5pt) cleanly below the outer edge of the 3.5pt blue focus ring
+                let topY = pill.maxY + SafariMetrics.Toolbar.focusRingWidth + SafariMetrics.Suggestions.verticalOffset
 
                 suggestionCardContent(sections: currentSections, flatItems: flatItems)
                     .frame(width: cardWidth)
@@ -664,7 +665,7 @@ public struct SafariSearchSuggestionsOverlay: View {
                     .overlay {
                         RoundedRectangle(cornerRadius: SafariMetrics.Suggestions.cornerRadius, style: .continuous)
                             .strokeBorder(
-                                Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                                Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10),
                                 lineWidth: 0.5
                             )
                             .allowsHitTesting(false)
@@ -696,7 +697,7 @@ public struct SafariSearchSuggestionsOverlay: View {
         sections: [AddressBarSuggestionSection],
         flatItems: [AddressBarSuggestion]
     ) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(sections.enumerated()), id: \.element.id) { secIdx, section in
                 if secIdx > 0 {
                     Divider()
@@ -710,7 +711,7 @@ public struct SafariSearchSuggestionsOverlay: View {
                     .foregroundStyle(Color.primary.opacity(0.45))
                     .padding(.leading, SafariMetrics.Suggestions.sectionHeaderLeading)
                     .padding(.top, secIdx == 0 ? SafariMetrics.Suggestions.sectionHeaderTopPadding : 4)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, 5)
 
                 ForEach(section.items) { item in
                     let flatIdx = flatItems.firstIndex(where: { $0.id == item.id }) ?? -1
@@ -730,26 +731,27 @@ public struct SafariSearchSuggestionsOverlay: View {
             appState.dismissAddressBarFocus(in: windowState)
             appState.navigateActiveTab(to: item.urlString, in: windowState)
         } label: {
-            HStack(spacing: 12) {
-                // 26×26pt rounded-square icon badge (matches native Safari 26 media_1798472340084_10870c2a.jpg)
+            HStack(spacing: 10) {
+                // 28×28pt icon slot (`6.0pt` from selected blue bar left = `16.5pt` from popover left).
+                // Matches native macOS 26 Safari (`media_1798472340084_10870c2a.jpg`): unselected rows show
+                // a soft rounded-square badge (`r=6.5pt`); selected blue row renders a bare crisp white glyph
+                // with ZERO translucent square box behind it!
                 ZStack {
-                    RoundedRectangle(cornerRadius: SafariMetrics.Suggestions.badgeCornerRadius, style: .continuous)
-                        .fill(
-                            isSelected
-                                ? Color.white.opacity(0.22)
-                                : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08)
-                        )
+                    if !isSelected {
+                        RoundedRectangle(cornerRadius: SafariMetrics.Suggestions.badgeCornerRadius, style: .continuous)
+                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                    }
                     if (item.kind == .bookmark || item.kind == .history || item.kind == .topHit),
                        let fav = appState.favicon(for: item.urlString)
                     {
                         Image(nsImage: fav)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
-                            .frame(width: 16, height: 16)
-                            .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                            .frame(width: 17, height: 17)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     } else {
                         Image(systemName: item.systemImage)
-                            .font(.system(size: 13, weight: .regular))
+                            .font(.system(size: isSelected ? 14.5 : 13.5, weight: .regular))
                             .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.75))
                     }
                 }
@@ -763,7 +765,7 @@ public struct SafariSearchSuggestionsOverlay: View {
                     if !item.subtitle.isEmpty {
                         Text(item.subtitle)
                             .font(.system(size: 11.5, weight: .regular))
-                            .foregroundStyle(isSelected ? Color.white.opacity(0.84) : Color.primary.opacity(0.52))
+                            .foregroundStyle(isSelected ? Color.white.opacity(0.86) : Color.primary.opacity(0.52))
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -771,9 +773,9 @@ public struct SafariSearchSuggestionsOverlay: View {
 
                 Spacer(minLength: 8)
             }
-            .padding(.horizontal, SafariMetrics.Suggestions.rowHorizontalInset)
-            .padding(.vertical, item.subtitle.isEmpty ? 6 : 6.5)
-            .frame(minHeight: item.subtitle.isEmpty ? SafariMetrics.Suggestions.rowHeightSingle : SafariMetrics.Suggestions.rowHeightDouble)
+            .padding(.leading, SafariMetrics.Suggestions.iconFromSelectedLeft)
+            .padding(.trailing, 10)
+            .frame(height: item.subtitle.isEmpty ? SafariMetrics.Suggestions.rowHeightSingle : SafariMetrics.Suggestions.rowHeightDouble)
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: SafariMetrics.Suggestions.rowCornerRadius, style: .continuous)

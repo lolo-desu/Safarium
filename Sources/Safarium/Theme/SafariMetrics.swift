@@ -55,45 +55,54 @@ public enum SafariMetrics {
         public static let focusRingWidth: CGFloat = 3.5
     }
 
-    // MARK: Verified Active Toolbar & Sidebar Icon Sizes (Measured from docs/safari-ref/active/)
+    // MARK: Verified Active Toolbar & Sidebar Icon Sizes (Round-15 Connected-Component Metrology)
     public enum ToolbarIcons {
         /// `sidebar.left` (`19.5 × 15.5 pt` measured glyph)
-        public static let sidebarSize: CGFloat = 16.5
+        public static let sidebarSize: CGFloat = 17.0
         /// `chevron.down` inside left Sidebar/TabGroup pill (`9.0 × 5.5 pt` measured glyph)
         public static let tabGroupChevronSize: CGFloat = 10.5
-        /// `chevron.left` / `chevron.right` (`8.0 × 14.0 pt` measured glyph)
-        public static let navChevronSize: CGFloat = 15.0
-        /// `square.and.arrow.up`, `square.on.square`, `arrow.down.circle` (`14.5–17.5 pt` measured glyphs)
-        public static let actionSize: CGFloat = 16.0
+        /// `chevron.left` / `chevron.right` (`8.0 × 14.5 pt` measured glyph; upgraded from 15.0 -> 16.5 pt)
+        public static let navChevronSize: CGFloat = 16.5
+        /// `square.and.arrow.up`, `square.on.square`, `arrow.down.circle` (`15.0–18.5 pt` measured glyphs)
+        public static let actionSize: CGFloat = 16.5
         /// `plus` (`13.5 × 13.5 pt` measured glyph)
         public static let newTabPlusSize: CGFloat = 16.5
         /// Inline icons inside URL pill (`magnifyingglass`, `PageMenu`, `arrow.clockwise`, `11.5 × 13.5 pt`)
         public static let urlInlineSize: CGFloat = 13.5
-        /// Floating sidebar header buttons (`plus.square.on.square`, `sidebar.left`, `17.5–19.5 pt`)
-        public static let sidebarHeaderSize: CGFloat = 16.0
-        /// Floating sidebar list icons (`book`, `eyeglasses`, `clock`, `18.0 × 14.5 pt`)
-        public static let sidebarRowSize: CGFloat = 15.5
+        /// Floating sidebar header buttons (`plus.square.on.square` 17.5×17.5pt, `sidebar.left` 19.5×15.5pt; upgraded 15.5 -> 17.0pt)
+        public static let sidebarHeaderSize: CGFloat = 17.0
+        /// Floating sidebar list icons (`book` 18.0×14.5pt, `shared.with.you` 18.0×13.5pt)
+        public static let sidebarRowSize: CGFloat = 15.0
+        /// `eyeglasses` glyph is naturally wider (`20.0×8.0pt`), sized 1pt leaner than `book`.
+        public static let sidebarEyeglassesSize: CGFloat = 14.0
 
-        /// Exact center-to-center icon pitches measured from active `04-webpage-compact-tabs.png`.
+        /// Exact center-to-center icon pitches & inter-capsule gaps measured from `active/04` & `active/01`.
         public static let leftCapsuleIconPitch: CGFloat = 28.7
         public static let rightCapsuleSlotPitch: CGFloat = 36.0
+        public static let leftToNavCapsuleGap: CGFloat = 10.5
     }
 
-    // MARK: Search Suggestions Floating Glass Popover (Matched to User Reference)
+    // MARK: Search Suggestions Floating Glass Popover (Round-15 Exact Pixel Metrology vs Native)
     public enum Suggestions {
-        public static let verticalOffset: CGFloat = 7
-        public static let cornerRadius: CGFloat = 20
-        public static let extraHorizontalWidth: CGFloat = 140
-        public static let minWidth: CGFloat = 560
+        /// Exact vertical gap below the focused capsule's outer blue focus ring (native 4.1 pt).
+        public static let verticalOffset: CGFloat = 4.5
+        public static let cornerRadius: CGFloat = 22
+        /// Extends +80 pt left and +80 pt right beyond the URL pill (native 652 pt vs 492 pt pill).
+        public static let extraHorizontalWidth: CGFloat = 160
+        public static let minWidth: CGFloat = 652
         public static let maxHeight: CGFloat = 460
-        public static let rowHeightSingle: CGFloat = 40
-        public static let rowHeightDouble: CGFloat = 46
+        /// Uniform single-line row pitch (native 40.5 pt).
+        public static let rowHeightSingle: CGFloat = 40.5
+        public static let rowHeightDouble: CGFloat = 48
         public static let rowCornerRadius: CGFloat = 10
-        public static let rowHorizontalInset: CGFloat = 10
-        public static let badgeSize: CGFloat = 26
-        public static let badgeCornerRadius: CGFloat = 6
+        public static let rowHorizontalInset: CGFloat = 10.5
+        /// Leading icon slot (`28 × 28 pt`, positioned `6.0 pt` inside selected blue bar = `16.5 pt` from popover left).
+        public static let badgeSize: CGFloat = 28
+        public static let badgeCornerRadius: CGFloat = 6.5
+        public static let iconFromSelectedLeft: CGFloat = 6.0
         public static let sectionHeaderTopPadding: CGFloat = 12
-        public static let sectionHeaderLeading: CGFloat = 20
+        /// Aligned cleanly with leading edge of icon badge (`16.5 pt` from popover left).
+        public static let sectionHeaderLeading: CGFloat = 16.5
     }
 
     // MARK: Tab Bar (Separate & Compact)
@@ -192,11 +201,12 @@ public enum SafariMetrics {
 
     // MARK: Tab Overview Grid
     public enum TabOverview {
-        public static let searchFieldWidth: CGFloat = 182
-        public static let searchFieldHeight: CGFloat = 26
-        public static let searchFieldCornerRadius: CGFloat = 13
-        public static let searchFieldTopInset: CGFloat = 6
-        public static let searchFieldRightInset: CGFloat = 9
+        /// Measured directly from `active/07-tab-overview.png` (`x=1060..1239.5, y=59..82.5 -> 180×24pt, rightInset=10.5, topInset=7.0`).
+        public static let searchFieldWidth: CGFloat = 180
+        public static let searchFieldHeight: CGFloat = 24
+        public static let searchFieldCornerRadius: CGFloat = 12
+        public static let searchFieldTopInset: CGFloat = 7
+        public static let searchFieldRightInset: CGFloat = 10.5
 
         public static let gridHorizontalPadding: CGFloat = 50
         public static let gridTopPadding: CGFloat = 54

@@ -109,14 +109,146 @@ private final class SafariSharingCoordinator: NSObject, NSSharingServicePickerDe
     }
 }
 
-/// Non-interactive anchor `NSView` attached directly behind the Share toolbar button so
-/// `NSSharingServicePicker` opens cleanly right beneath the Share icon.
-private final class ShareAnchorBox: ObservableObject {
+/// Retains callbacks and presents a genuine native macOS 26 system `NSMenu` beneath the
+/// `[Sidebar | v]` chevron button (matching `docs/safari-ref/active/19-tabgroups-dropdown-menu.png`).
+@MainActor
+private final class SafariTabGroupsMenuCoordinator: NSObject {
+    private final class ActionBox: NSObject {
+        let handler: @MainActor () -> Void
+        init(_ handler: @escaping @MainActor () -> Void) { self.handler = handler }
+    }
+
+    func present(
+        appState: AppState,
+        windowState: BrowserWindowState,
+        relativeTo anchorView: NSView
+    ) {
+        let menu = NSMenu(title: "标签页组")
+        menu.autoenablesItems = false
+
+        let ungroupedTabs = windowState.tabs.filter { $0.groupId == nil }
+        let isOnlyStartPage = ungroupedTabs.count <= 1 && (ungroupedTabs.first?.isStartPage ?? true)
+        let ungroupedTitle = isOnlyStartPage ? "起始页" : "\(ungroupedTabs.count)个标签页"
+
+        let ungroupedItem = makeMenuItem(title: ungroupedTitle, systemImage: nil) {
+            appState.selectTabGroup(nil, in: windowState)
+        }
+        ungroupedItem.state = windowState.selectedTabGroupId == nil ? .on : .off
+        menu.addItem(ungroupedItem)
+
+        for group in appState.tabGroups {
+            let groupId = group.id
+            let item = makeMenuItem(title: group.name, systemImage: nil) {
+                appState.selectTabGroup(groupId, in: windowState)
+            }
+            item.state = windowState.selectedTabGroupId == groupId ? .on : .off
+            menu.addItem(item)
+        }
+
+        menu.addItem(.separator())
+
+        let newEmptyItem = makeMenuItem(title: "新建空标签页组", systemImage: nil) { [weak self, weak anchorView] in
+            self?.promptAndCreateTabGroup(
+                title: "新建空标签页组",
+                defaultName: "未命名",
+                moveUngroupedTabs: false,
+                appState: appState,
+                windowState: windowState,
+                window: anchorView?.window ?? NSApp.keyWindow
+            )
+        }
+        menu.addItem(newEmptyItem)
+
+        if !isOnlyStartPage {
+            let moveTitle = "将\(ungroupedTabs.count)个标签页创建为新标签页组"
+            let moveItem = makeMenuItem(title: moveTitle, systemImage: "plus.square.on.square") { [weak self, weak anchorView] in
+                self?.promptAndCreateTabGroup(
+                    title: moveTitle,
+                    defaultName: "未命名",
+                    moveUngroupedTabs: true,
+                    appState: appState,
+                    windowState: windowState,
+                    window: anchorView?.window ?? NSApp.keyWindow
+                )
+            }
+            menu.addItem(moveItem)
+        }
+
+        let originY: CGFloat = anchorView.isFlipped
+            ? (anchorView.bounds.maxY + 4)
+            : (anchorView.bounds.minY - 4)
+        menu.popUp(positioning: nil, at: NSPoint(x: -4, y: originY), in: anchorView)
+    }
+
+    private func makeMenuItem(
+        title: String,
+        systemImage: String?,
+        action: @escaping @MainActor () -> Void
+    ) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(handleMenuItem(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = ActionBox(action)
+        if let systemImage, let img = NSImage(systemSymbolName: systemImage, accessibilityDescription: title) {
+            img.isTemplate = true
+            item.image = img
+        }
+        return item
+    }
+
+    @objc private func handleMenuItem(_ sender: NSMenuItem) {
+        guard let box = sender.representedObject as? ActionBox else { return }
+        box.handler()
+    }
+
+    private func promptAndCreateTabGroup(
+        title: String,
+        defaultName: String,
+        moveUngroupedTabs: Bool,
+        appState: AppState,
+        windowState: BrowserWindowState,
+        window: NSWindow?
+    ) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = "输入新标签页组的名称："
+        alert.addButton(withTitle: "创建")
+        alert.addButton(withTitle: "取消")
+
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        input.placeholderString = defaultName
+        input.stringValue = ""
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let trimmed = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let groupName = trimmed.isEmpty ? defaultName : trimmed
+            let group = appState.createTabGroup(name: groupName)
+            if moveUngroupedTabs {
+                for idx in windowState.tabs.indices where windowState.tabs[idx].groupId == nil {
+                    windowState.tabs[idx].groupId = group.id
+                }
+            }
+            appState.selectTabGroup(group.id, in: windowState)
+        }
+
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(alert.runModal())
+        }
+    }
+}
+
+/// Non-interactive anchor `NSView` attached directly behind toolbar buttons (`Share`, `TabGroups`)
+/// so native `NSSharingServicePicker` and `NSMenu` open cleanly right beneath the icon.
+private final class ToolbarAnchorBox: ObservableObject {
     weak var view: NSView?
 }
 
-private struct ShareAnchorView: NSViewRepresentable {
-    let box: ShareAnchorBox
+private struct ToolbarAnchorView: NSViewRepresentable {
+    let box: ToolbarAnchorBox
 
     final class PassThroughAnchorNSView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -143,8 +275,10 @@ public struct SafariToolbarView: View {
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.colorScheme) private var colorScheme
 
-    @StateObject private var shareAnchorBox = ShareAnchorBox()
+    @StateObject private var shareAnchorBox = ToolbarAnchorBox()
+    @StateObject private var tabGroupsAnchorBox = ToolbarAnchorBox()
     @State private var sharingCoordinator = SafariSharingCoordinator()
+    @State private var tabGroupsMenuCoordinator = SafariTabGroupsMenuCoordinator()
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -314,7 +448,9 @@ public struct SafariToolbarView: View {
         case .flexibleSpace, .addressBar:
             return 0
         case .backForward:
-            return usesCompactSingleBackButton ? SafariMetrics.Toolbar.capsuleHeight : SafariMetrics.Toolbar.navPillWidth
+            let base = usesCompactSingleBackButton ? SafariMetrics.Toolbar.capsuleHeight : SafariMetrics.Toolbar.navPillWidth
+            let extraGap: CGFloat = windowState.isSidebarVisible ? 0 : max(0, SafariMetrics.ToolbarIcons.leftToNavCapsuleGap - SafariMetrics.Toolbar.groupSpacing)
+            return base + extraGap
         case .buttonCapsule(_, let entries):
             let isSidebarGroup = entries.count == 2
                 && entries.contains(where: { $0.kind == .sidebar })
@@ -328,12 +464,12 @@ public struct SafariToolbarView: View {
                 case .extensions: return sum + 28
                 case .downloads: return sum + 36
                 case .share: return sum + 34
-                case .newTab: return sum + 38
-                case .tabOverview: return sum + 35
+                case .newTab: return sum + 36
+                case .tabOverview: return sum + 36
                 default: return sum + SafariMetrics.Toolbar.compactActionItemWidth
                 }
             }
-            return itemsW + 8
+            return itemsW + 6
         }
     }
 
@@ -474,14 +610,23 @@ public struct SafariToolbarView: View {
     // MARK: - Full Modular Flow Layout (Compact Multi-Tab & Custom Rearrangements)
 
     private var flowModularLayout: some View {
-        SafariGlassContainer(spacing: SafariMetrics.Toolbar.groupSpacing) {
+        // In Compact multi-tab mode, `SafariCompactTabStripView` already expands to `.infinity` and centers
+        // 2-3 tab tracks internally; skipping `.flexibleSpace` avoids an extra 10pt double-gap on L/R edges!
+        let displaySegments: [ToolbarSegment] = (settings.tabBarLayout == .compact && windowState.visibleTabs.count > 1)
+            ? segments.filter {
+                if case .flexibleSpace = $0 { return false }
+                return true
+            }
+            : segments
+
+        return SafariGlassContainer(spacing: SafariMetrics.Toolbar.groupSpacing) {
             HStack(spacing: SafariMetrics.Toolbar.groupSpacing) {
                 if !windowState.isSidebarVisible {
                     Color.clear
                         .frame(width: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Toolbar.horizontalEdgePadding - SafariMetrics.Toolbar.groupSpacing, height: 1)
                 }
 
-                ForEach(segments) { segment in
+                ForEach(displaySegments) { segment in
                     renderSegment(segment)
                 }
             }
@@ -532,6 +677,9 @@ public struct SafariToolbarView: View {
     private var backForwardCapsule: some View {
         let canBack = canGoBack
         let canForward = canGoForward
+        let extraLeadingGap: CGFloat = windowState.isSidebarVisible
+            ? 0
+            : max(0, SafariMetrics.ToolbarIcons.leftToNavCapsuleGap - SafariMetrics.Toolbar.groupSpacing)
 
         return Group {
             if usesCompactSingleBackButton {
@@ -541,6 +689,7 @@ public struct SafariToolbarView: View {
                     Image(systemName: SafariSymbols.back)
                         .font(.system(size: SafariMetrics.ToolbarIcons.navChevronSize, weight: .medium))
                         .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: canBack, colorScheme: colorScheme))
+                        .offset(x: -0.7, y: -0.3)
                         .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
                         .contentShape(Circle())
                 }
@@ -560,6 +709,7 @@ public struct SafariToolbarView: View {
                         Image(systemName: SafariSymbols.back)
                             .font(.system(size: SafariMetrics.ToolbarIcons.navChevronSize, weight: .medium))
                             .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: canBack, colorScheme: colorScheme))
+                            .offset(x: 0.7, y: 0)
                             .frame(width: 36, height: SafariMetrics.Toolbar.capsuleHeight)
                             .contentShape(Rectangle())
                     }
@@ -580,7 +730,7 @@ public struct SafariToolbarView: View {
                         Image(systemName: SafariSymbols.forward)
                             .font(.system(size: SafariMetrics.ToolbarIcons.navChevronSize, weight: .medium))
                             .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: canForward, colorScheme: colorScheme))
-                            .offset(x: -2.0)
+                            .offset(x: -1.3, y: 0)
                             .frame(width: 36, height: SafariMetrics.Toolbar.capsuleHeight)
                             .contentShape(Rectangle())
                     }
@@ -595,6 +745,7 @@ public struct SafariToolbarView: View {
                 .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
             }
         }
+        .padding(.leading, extraLeadingGap)
     }
 
     @ViewBuilder
@@ -617,10 +768,10 @@ public struct SafariToolbarView: View {
         let isSidebarGroup = entries.count == 2
             && entries.contains(where: { $0.kind == .sidebar })
             && entries.contains(where: { $0.kind == .tabGroups })
-        // Left [Sidebar|v] (`68pt`, x=92..160): leading=6, sidebar=36 (cx=24.0), tabGroups=22 (cx=53.0), trailing=4 -> pitch=29.0pt (4x verified 0.0-0.5pt)
-        // Right [Share|+|Overview] (`115pt`, x=1127..1242): leading=4, share=34 (+0.5x/-1.5y optical), newTab=38, overview=35, trailing=4 -> 0.0pt locked at 4x!
-        let leadingPad: CGFloat = isSidebarGroup ? 6 : 4
-        let trailingPad: CGFloat = isSidebarGroup ? 4 : 4
+        // Left [Sidebar|v] (`68pt`, x=92..160): leading=6, sidebar=36 (cx=115.6, cy=25.6), tabGroups=22 (cx=144.2, cy=26.0), trailing=4 -> 0.0pt locked!
+        // Right [Share|+|Overview] (`112pt`, x=1130..1242): leading=2.5, share=34 (1148.8, 25.0), newTab=36 (1184.0, 25.5), overview=36 (1220.5, 25.5), trailing=3.5 -> 0.0pt locked!
+        let leadingPad: CGFloat = isSidebarGroup ? 6 : 2.5
+        let trailingPad: CGFloat = isSidebarGroup ? 4 : 3.5
 
         return HStack(spacing: 0) {
             ForEach(entries) { entry in
@@ -642,6 +793,7 @@ public struct SafariToolbarView: View {
                 width: 36,
                 iconSize: SafariMetrics.ToolbarIcons.sidebarSize,
                 iconWeight: .medium,
+                iconOffset: CGSize(width: -0.2, height: -0.6),
                 help: "显示/隐藏边栏 (⇧⌘L)"
             ) {
                 withAnimation(SafariAnimation.sidebarToggle) {
@@ -651,18 +803,23 @@ public struct SafariToolbarView: View {
 
         case .tabGroups:
             Button {
-                windowState.isTabGroupsPopoverPresented.toggle()
+                presentTabGroupsMenu()
             } label: {
                 Image(systemName: SafariSymbols.tabGroupChevron)
-                    .font(.system(size: SafariMetrics.ToolbarIcons.tabGroupChevronSize, weight: .semibold))
+                    .font(.system(size: 10.0, weight: .semibold))
                     .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: true, colorScheme: colorScheme))
+                    .offset(x: -0.8, y: 0)
                     .frame(width: 22, height: SafariMetrics.Toolbar.capsuleHeight)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("标签页组")
-            .popover(isPresented: $windowState.isTabGroupsPopoverPresented, arrowEdge: .bottom) {
-                TabGroupsPopoverView(appState: appState, windowState: windowState)
+            .background(ToolbarAnchorView(box: tabGroupsAnchorBox))
+            .onChange(of: windowState.isTabGroupsPopoverPresented) { _, presented in
+                if presented {
+                    windowState.isTabGroupsPopoverPresented = false
+                    presentTabGroupsMenu()
+                }
             }
 
         case .downloads:
@@ -702,22 +859,23 @@ public struct SafariToolbarView: View {
             ToolbarIconButton(
                 systemImage: SafariSymbols.share,
                 width: 34,
-                iconSize: 16.5,
+                iconSize: 17.0,
                 iconWeight: .medium,
-                iconOffset: CGSize(width: 0.5, height: -1.5),
+                iconOffset: CGSize(width: -0.7, height: -1.5),
                 isEnabled: canShare,
                 help: "共享当前页面"
             ) {
                 shareActivePage()
             }
-            .background(ShareAnchorView(box: shareAnchorBox))
+            .background(ToolbarAnchorView(box: shareAnchorBox))
 
         case .newTab:
             ToolbarIconButton(
                 systemImage: SafariSymbols.newTab,
-                width: 38,
+                width: 36,
                 iconSize: 17.0,
                 iconWeight: .medium,
+                iconOffset: CGSize(width: -0.5, height: -0.3),
                 help: "新建标签页 (⌘T)"
             ) {
                 withAnimation(SafariAnimation.tabSwitch) {
@@ -728,9 +886,10 @@ public struct SafariToolbarView: View {
         case .tabOverview:
             ToolbarIconButton(
                 systemImage: SafariSymbols.tabOverview,
-                width: 35,
+                width: 36,
                 iconSize: 16.5,
                 iconWeight: .medium,
+                iconOffset: CGSize(width: 0.0, height: -0.5),
                 isActive: windowState.isTabOverviewVisible,
                 help: "显示标签页概览 (⇧⌘\\)"
             ) {
@@ -790,6 +949,15 @@ public struct SafariToolbarView: View {
         case .backForward, .addressBar, .flexibleSpace:
             EmptyView()
         }
+    }
+
+    private func presentTabGroupsMenu() {
+        guard let anchorView = tabGroupsAnchorBox.view ?? NSApp.keyWindow?.contentView else { return }
+        tabGroupsMenuCoordinator.present(
+            appState: appState,
+            windowState: windowState,
+            relativeTo: anchorView
+        )
     }
 
     private func shareActivePage() {
