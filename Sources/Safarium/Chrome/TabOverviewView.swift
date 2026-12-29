@@ -82,7 +82,8 @@ public struct TabOverviewView: View {
                     .overlay {
                         if isSearchFocused && controlActiveState != .inactive {
                             Capsule()
-                                .strokeBorder(SafariColors.focusRing, lineWidth: 2)
+                                .stroke(SafariColors.focusRing, lineWidth: SafariMetrics.Toolbar.focusRingWidth)
+                                .padding(-SafariMetrics.Toolbar.focusRingWidth / 2)
                                 .allowsHitTesting(false)
                         }
                     }

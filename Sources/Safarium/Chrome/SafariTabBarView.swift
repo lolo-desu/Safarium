@@ -57,7 +57,7 @@ public struct SafariSeparateTabBarView: View {
                     .frame(width: availableWidth, height: geo.size.height)
             }
         }
-        .padding(2)
+        .padding(SafariMetrics.TabBar.separateTrackEdgeInset)
         .frame(minWidth: 0, maxWidth: .infinity)
         .frame(height: SafariMetrics.TabBar.separateTrackHeight)
         .safariGlass(
@@ -165,8 +165,9 @@ public struct SafariCompactTabStripView: View {
                 }()
                 let trackWidth = min(availableSpan, maxTrackWidth)
 
-                // Concentric flush 0pt edge inset (36pt / r=18pt) matching `SafariAddressBarView.pillHeight` & Photo 4 (zero leaking outer rim!)
-                let edgePad: CGFloat = 0
+                // Concentric 3.0pt gap all around inside the 36pt (r=18pt) Compact track (`30pt` active pill, `r=15pt`),
+                // matching `active/04-webpage-compact-tabs.png` and giving the 3.5pt outer focus ring room to expand concentrically (Photo 4)!
+                let edgePad: CGFloat = SafariMetrics.TabBar.compactTrackEdgeInset
                 let innerWidth = max(0, trackWidth - edgePad * 2)
                 let innerHeight = SafariMetrics.TabBar.compactActiveHeight
 
@@ -662,6 +663,7 @@ private struct TabCellSurfaceModifier: ViewModifier {
                 .background {
                     Capsule()
                         .fill(SafariColors.capsuleHoverBackground)
+                        .padding(.horizontal, 2)
                 }
         } else {
             content

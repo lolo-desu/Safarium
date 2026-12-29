@@ -52,7 +52,7 @@ public enum SafariMetrics {
         public static let addressBarHorizontalPadding: CGFloat = 10
         public static let addressBarInlineButtonWidth: CGFloat = 26
         public static let loadingBarHeight: CGFloat = 2.5
-        public static let focusRingWidth: CGFloat = 3.0
+        public static let focusRingWidth: CGFloat = 3.5
     }
 
     // MARK: Verified Active Toolbar & Sidebar Icon Sizes (Measured from docs/safari-ref/active/)
@@ -104,13 +104,17 @@ public enum SafariMetrics {
         public static let separateTrackCornerRadius: CGFloat = 16
         public static let separateHorizontalInset: CGFloat = 8
         public static let separateBottomPadding: CGFloat = 6
+        /// Concentric 3.0 pt gap between the 32 pt Separate track and the active tab pill inside it.
+        public static let separateTrackEdgeInset: CGFloat = 3.0
 
-        /// Compact Tab Bar shares the 52 pt toolbar (track height = 36 pt).
+        /// Compact Tab Bar shares the 52 pt toolbar (outer track height = 36 pt, r = 18 pt).
         public static let compactTrackHeight: CGFloat = 36
         public static let compactTrackCornerRadius: CGFloat = 18
-        /// Active tab / focused URL pill is concentrically flush with the 36 pt track (0 pt dirty outer rim).
-        public static let compactActiveHeight: CGFloat = 36
-        public static let compactActiveCornerRadius: CGFloat = 18
+        /// Concentric 3.0 pt gap all around inside the 36 pt Compact track (measured from `active/04` y=22..81 inside y=16..87).
+        public static let compactTrackEdgeInset: CGFloat = 3.0
+        /// Active white pill inside the 36 pt Compact track (`30 pt`, `r = 15 pt`, leaving exact 3.0 pt gap all around).
+        public static let compactActiveHeight: CGFloat = 30
+        public static let compactActiveCornerRadius: CGFloat = 15
         /// Graceful centered max track widths on wide displays (Photo 4: 2 tabs centered ~740 pt, expanding smoothly for 3+).
         public static let compactTwoTabMaxTrackWidth: CGFloat = 740
         public static let compactThreeTabMaxTrackWidth: CGFloat = 940
@@ -372,11 +376,9 @@ public enum SafariColors {
     )
 
     public static let loadingBarBlue = Color.accentColor
-    /// Vivid native macOS 26 Tahoe focus ring blue sampled directly from user Photo 4 (replaces washed-out #9DB3CE).
-    public static let focusRing = dynamic(
-        light: NSColor(srgbRed: 0.325, green: 0.588, blue: 0.969, alpha: 0.92), // #5396F7 vivid Tahoe ring
-        dark: NSColor(srgbRed: 0.235, green: 0.600, blue: 1.000, alpha: 0.92)   // #3C99FF vivid Dark ring
-    )
+    /// Genuine macOS 26 system keyboard focus indicator color (`#0067F4 @ 50%` Light -> `#72A6EC`, `#1AA9FF @ 50%` Dark -> `#387FB0`).
+    /// Drawn as a single flat 3.5 pt outer ring strictly OUTSIDE `.glassEffect` (zero inner stroke, zero fuzzy halo).
+    public static let focusRing = Color(nsColor: .keyboardFocusIndicatorColor)
     /// Crisp bright Tahoe insertion cursor / active highlight accent (`#0091FF`).
     public static let focusCursorBlue = Color(red: 0.0, green: 0.569, blue: 1.0)
     /// Clean cool-neutral Compact/Separate tab track fill (Photo 4 `#DBDADB`, prevents warm webpage bleed).

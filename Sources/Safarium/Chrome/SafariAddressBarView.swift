@@ -316,17 +316,6 @@ public struct SafariAddressBarView: View {
         .overlay {
             loadingProgressBar
         }
-        .overlay {
-            // Inner crisp vibrant `#5396F7` focus ring placed INSIDE `.glassEffect` contentView
-            // so macOS 26 `GlassEffectContainer` renders it ON TOP of the bright white glass!
-            Capsule()
-                .strokeBorder(
-                    SafariColors.focusRing.opacity(showActiveFocusRing ? 0.95 : 0.0),
-                    lineWidth: 2.25
-                )
-                .allowsHitTesting(false)
-                .animation(SafariAnimation.focusRing, value: showActiveFocusRing)
-        }
         .modifier(AddressPillGlassModifier(
             isCompactMode: isCompactMode,
             isStartPage: isStartPage,
@@ -335,25 +324,17 @@ public struct SafariAddressBarView: View {
             colorScheme: colorScheme
         ))
         .overlay {
-            // Outer crisp vibrant `#5396F7` focus ring wrapping the outer perimeter of the glass rim (matching Photo 4!)
-            ZStack {
-                Capsule()
-                    .stroke(SafariColors.focusRing.opacity(showActiveFocusRing ? 0.28 : 0.0), lineWidth: 4.5)
-                    .padding(-1.0)
-                Capsule()
-                    .stroke(SafariColors.focusRing.opacity(showActiveFocusRing ? 0.92 : 0.0), lineWidth: 2.25)
-                    .padding(-0.75)
-            }
-            .scaleEffect(showActiveFocusRing ? 1.0 : 0.992)
-            .allowsHitTesting(false)
-            .animation(SafariAnimation.focusRing, value: showActiveFocusRing)
+            // Single flat, zero-blur native macOS 26 `3.5pt` outer keyboard focus ring (`NSColor.keyboardFocusIndicatorColor`)
+            // positioned strictly outside the `30pt`/`36pt` pill rim (0.0pt inner kiss, zero cyan glass streak, zero halo).
+            Capsule()
+                .stroke(
+                    SafariColors.focusRing.opacity(showActiveFocusRing ? 1.0 : 0.0),
+                    lineWidth: SafariMetrics.Toolbar.focusRingWidth
+                )
+                .padding(-SafariMetrics.Toolbar.focusRingWidth / 2)
+                .allowsHitTesting(false)
+                .animation(SafariAnimation.focusRing, value: showActiveFocusRing)
         }
-        .shadow(
-            color: Color.black.opacity(showActiveFocusRing ? (colorScheme == .dark ? 0.28 : 0.09) : 0.0),
-            radius: 9,
-            x: 0,
-            y: 3
-        )
         .animation(SafariAnimation.focusExpand, value: windowState.isAddressBarFocused)
         .contentShape(Capsule())
         .onHover { hovering in
