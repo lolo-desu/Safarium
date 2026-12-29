@@ -375,7 +375,22 @@ public enum SafariColors {
         dark: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.14)
     )
 
-    public static let loadingBarBlue = Color.accentColor
+    /// True macOS 26 control accent blue (`#007AFF`, avoiding SwiftUI `Color.accentColor`'s `#0291FD` cyan shift).
+    public static let controlAccent = Color(nsColor: .controlAccentColor)
+    /// True macOS 26 link accent blue (`#0068DA` Light / `#419CFF` Dark).
+    public static let linkAccent = Color(nsColor: .linkColor)
+
+    /// Soft translucent suggestion-row selection fill matching native Safari 26 (`#5F9DEB` over Light Liquid Glass).
+    public static func suggestionSelectionFill(colorScheme: ColorScheme) -> Color {
+        Color(nsColor: .selectedContentBackgroundColor).opacity(colorScheme == .dark ? 0.72 : 0.62)
+    }
+
+    /// Translucent menu / popover row selection fill using native AppKit `.selectedContentBackgroundColor`.
+    public static func menuSelectionFill(colorScheme: ColorScheme) -> Color {
+        Color(nsColor: .selectedContentBackgroundColor).opacity(colorScheme == .dark ? 0.74 : 0.68)
+    }
+
+    public static let loadingBarBlue = Color(nsColor: .controlAccentColor)
     /// Genuine macOS 26 system keyboard focus indicator color (`#0067F4 @ 50%` Light -> `#72A6EC`, `#1AA9FF @ 50%` Dark -> `#387FB0`).
     /// Drawn as a single flat 3.5 pt outer ring strictly OUTSIDE `.glassEffect` (zero inner stroke, zero fuzzy halo).
     public static let focusRing = Color(nsColor: .keyboardFocusIndicatorColor)
@@ -426,7 +441,7 @@ public enum SafariColors {
         colorScheme: ColorScheme = .light
     ) -> Color {
         if isSelected {
-            return isActiveWindow ? Color.accentColor : Color.primary.opacity(0.55)
+            return isActiveWindow ? SafariColors.controlAccent : Color.primary.opacity(0.55)
         }
         if isActiveWindow {
             return Color.primary.opacity(colorScheme == .dark ? 0.90 : 0.85)

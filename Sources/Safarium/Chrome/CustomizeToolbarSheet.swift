@@ -282,6 +282,7 @@ public struct CustomizeToolbarSheet: View {
         }
         .keyboardShortcut(.defaultAction)
         .buttonStyle(.borderedProminent)
+        .tint(SafariColors.controlAccent)
         .controlSize(.regular)
     }
 }

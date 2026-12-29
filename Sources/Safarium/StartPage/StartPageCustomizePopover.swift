@@ -141,7 +141,7 @@ public struct StartPageCustomizePopover: View {
         .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(draggedSection == section ? Color.accentColor.opacity(0.12) : Color.clear)
+                .fill(draggedSection == section ? SafariColors.controlAccent.opacity(0.12) : Color.clear)
         )
     }
 

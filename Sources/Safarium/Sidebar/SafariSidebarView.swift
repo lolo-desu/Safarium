@@ -393,7 +393,7 @@ struct SidebarSelectableRow: View {
 
     private var selectedPillFill: Color {
         if showsSolidBlueSelection {
-            return Color.accentColor
+            return SafariColors.controlAccent
         }
         if isActiveWindow {
             return colorScheme == .dark ? Color.white.opacity(0.07) : Color.primary.opacity(0.048)
@@ -406,7 +406,7 @@ struct SidebarSelectableRow: View {
             return .white
         }
         if isSelected {
-            return isActiveWindow ? Color.accentColor : Color.accentColor.opacity(0.58)
+            return isActiveWindow ? SafariColors.controlAccent : SafariColors.controlAccent.opacity(0.58)
         }
         return SafariColors.sidebarIcon(
             isActiveWindow: isActiveWindow,
@@ -420,7 +420,7 @@ struct SidebarSelectableRow: View {
             return .white
         }
         if isSelected {
-            return isActiveWindow ? Color.accentColor : Color.accentColor.opacity(0.58)
+            return isActiveWindow ? SafariColors.controlAccent : SafariColors.controlAccent.opacity(0.58)
         }
         return Color.primary.opacity(isActiveWindow ? 0.92 : 0.70)
     }
@@ -497,7 +497,7 @@ private struct SidebarGroupHeaderRow: View {
 
     private var selectedPillFill: Color {
         if showsSolidBlueSelection {
-            return Color.accentColor
+            return SafariColors.controlAccent
         }
         if isActiveWindow {
             return colorScheme == .dark ? Color.white.opacity(0.07) : Color.primary.opacity(0.048)
@@ -510,7 +510,7 @@ private struct SidebarGroupHeaderRow: View {
             return .white
         }
         if isSelected {
-            return isActiveWindow ? Color.accentColor : Color.accentColor.opacity(0.58)
+            return isActiveWindow ? SafariColors.controlAccent : SafariColors.controlAccent.opacity(0.58)
         }
         return SafariColors.sidebarIcon(
             isActiveWindow: isActiveWindow,
@@ -524,7 +524,7 @@ private struct SidebarGroupHeaderRow: View {
             return .white
         }
         if isSelected {
-            return isActiveWindow ? Color.accentColor : Color.accentColor.opacity(0.58)
+            return isActiveWindow ? SafariColors.controlAccent : SafariColors.controlAccent.opacity(0.58)
         }
         return Color.primary.opacity(isActiveWindow ? 0.92 : 0.70)
     }
@@ -772,7 +772,7 @@ private struct TabGroupEditorSheet: View {
                             } label: {
                                 Image(systemName: symbol)
                                     .font(.system(size: 14))
-                                    .foregroundStyle(iconName == symbol ? Color.accentColor : SafariColors.secondaryText)
+                                    .foregroundStyle(iconName == symbol ? SafariColors.controlAccent : SafariColors.secondaryText)
                                     .frame(width: 28, height: 28)
                                     .background(
                                         RoundedRectangle(cornerRadius: 7)

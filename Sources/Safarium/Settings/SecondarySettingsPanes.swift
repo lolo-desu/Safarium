@@ -103,6 +103,7 @@ public struct SecuritySettingsPane: View {
 
 public struct WebsitesSettingsPane: View {
     @ObservedObject var settingsStore: SettingsStore
+    @Environment(\.controlActiveState) private var controlActiveState
     @State private var selectedCategory: String = "弹出式窗口"
 
     private let categories = ["阅读器", "内容拦截器", "自动播放", "页面缩放", "摄像头", "麦克风", "位置", "通知", "下载", "弹出式窗口"]
@@ -123,15 +124,17 @@ public struct WebsitesSettingsPane: View {
                         .padding(.bottom, 4)
 
                     ForEach(categories, id: \.self) { category in
+                        let isSelected = selectedCategory == category
+                        let isActive = controlActiveState != .inactive
                         HStack {
                             Text(category)
                                 .font(.system(size: 13))
-                                .foregroundStyle(selectedCategory == category ? .white : SafariColors.primaryText)
+                                .foregroundStyle(isSelected && isActive ? .white : SafariColors.primaryText)
                             Spacer()
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(selectedCategory == category ? Color.accentColor : Color.clear)
+                        .background(isSelected ? (isActive ? SafariColors.controlAccent : Color.primary.opacity(0.12)) : Color.clear)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             selectedCategory = category

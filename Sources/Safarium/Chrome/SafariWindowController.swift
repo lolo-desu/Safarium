@@ -556,6 +556,28 @@ public struct SafariRootWindowView: View {
         return h
     }
 
+    private var isShowingWebpage: Bool {
+        !(activeTab?.isStartPage ?? true) && !windowState.isTabOverviewVisible
+    }
+
+    /// Unified window canvas matching native macOS 26 Safari (`active/17-sidebar-white-webpage.png` & `18-sidebar-colored-webpage.png`):
+    /// - Start Page & Tab Overview use `SafariColors.startPageBackground` (`#EAEAEA` Light / dark gray Dark).
+    /// - Webpages use unified pure `#FFFFFF` (Light) / `#1E1E1E` (Dark) (`NSColor.textBackgroundColor`) seamlessly behind the
+    ///   floating sidebar's 7pt insets, the 8pt sidebar-to-webpage breathing gutter, and the 52pt toolbar (zero gray strip or seam!).
+    @ViewBuilder
+    private var windowCanvasBackground: some View {
+        if isShowingWebpage {
+            ZStack {
+                Color(nsColor: .textBackgroundColor)
+                if windowState.isPrivate {
+                    SafariColors.privateModeChromeTint
+                }
+            }
+        } else {
+            SafariColors.startPageBackground
+        }
+    }
+
     public var body: some View {
         ZStack(alignment: .topLeading) {
             HStack(spacing: 0) {
@@ -692,7 +714,7 @@ public struct SafariRootWindowView: View {
             .zIndex(12)
         }
         .coordinateSpace(name: "SafariWindowRoot")
-        .background(SafariColors.startPageBackground)
+        .background(windowCanvasBackground)
         .ignoresSafeArea(.all)
         .animation(SafariAnimation.sidebarToggle, value: windowState.isSidebarVisible)
         .animation(SafariAnimation.tabSwitch, value: showSeparateTabBar)
@@ -768,7 +790,8 @@ public struct SafariRootWindowView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            // Crisp 8pt breathing gutter between floating sidebar right edge and webpage content (Photo B!)
+            // Unified 8pt breathing gutter between floating sidebar right edge and webpage content
+            // (matches native Safari 26 `active/17` & `18` over unified `#FFFFFF`/`#1E1E1E` windowCanvasBackground).
             .padding(.leading, windowState.isSidebarVisible ? 8 : 0)
             .transaction { $0.animation = nil }
         }
@@ -776,15 +799,14 @@ public struct SafariRootWindowView: View {
 
     @ViewBuilder
     private var topChromeBackdrop: some View {
-        let isOnStartPage = (activeTab?.isStartPage ?? true) || windowState.isTabOverviewVisible
-        if isOnStartPage {
+        if !isShowingWebpage {
             // 100% seamless transparent chrome over Start Page & Tab Overview
             Color.clear
                 .allowsHitTesting(false)
         } else {
+            // 100% opaque match to `windowCanvasBackground` so sidebar inset, 8pt gutter & toolbar share one seamless surface
             ZStack {
                 Color(nsColor: .textBackgroundColor)
-                    .opacity(0.96)
                 if windowState.isPrivate {
                     SafariColors.privateModeChromeTint
                 }

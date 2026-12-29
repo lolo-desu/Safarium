@@ -126,7 +126,7 @@ public struct SafariFindBarView: View {
                         .overlay {
                             Capsule()
                                 .strokeBorder(
-                                    showFocusRing ? Color.accentColor.opacity(0.68) : SafariColors.divider.opacity(0.55),
+                                    showFocusRing ? SafariColors.focusRing : SafariColors.divider.opacity(0.55),
                                     lineWidth: showFocusRing ? 2.25 : 0.5
                                 )
                         }
@@ -305,7 +305,7 @@ public struct DownloadsPopoverView: View {
                 if item.state == .inProgress {
                     ProgressView(value: item.progress)
                         .progressViewStyle(.linear)
-                        .tint(Color.accentColor)
+                        .tint(SafariColors.controlAccent)
                 }
 
                 Text(item.formattedStatus)
@@ -447,6 +447,7 @@ public struct SiteInfoPopoverView: View {
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .tint(SafariColors.controlAccent)
 
                 Toggle(isOn: Binding(
                     get: { appState.settingsStore.settings.httpsOnlyMode },
@@ -457,6 +458,7 @@ public struct SiteInfoPopoverView: View {
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .tint(SafariColors.controlAccent)
             }
 
             Divider().opacity(0.5)
@@ -578,6 +580,7 @@ public struct ExtensionsPopoverView: View {
                     appState.openSettings(pane: .extensions)
                 }
                 .buttonStyle(.link)
+                .foregroundStyle(SafariColors.linkAccent)
                 .font(.system(size: 12))
             }
 
@@ -607,7 +610,7 @@ public struct ExtensionsPopoverView: View {
                             HStack(spacing: 10) {
                                 Image(systemName: SafariSymbols.extensions)
                                     .font(.system(size: 15))
-                                    .foregroundStyle(ext.isEnabled ? Color.accentColor : .secondary)
+                                    .foregroundStyle(ext.isEnabled ? SafariColors.controlAccent : .secondary)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(ext.name)
                                         .font(.system(size: 12.5, weight: .medium))
@@ -624,6 +627,7 @@ public struct ExtensionsPopoverView: View {
                                 .labelsHidden()
                                 .toggleStyle(.switch)
                                 .controlSize(.mini)
+                                .tint(SafariColors.controlAccent)
                             }
                             .padding(.vertical, 2)
                         }
@@ -648,6 +652,7 @@ public struct TabGroupsPopoverView: View {
     @State private var hoveredRowId: String?
     @FocusState private var isNewGroupFieldFocused: Bool
     @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -686,6 +691,7 @@ public struct TabGroupsPopoverView: View {
                         createGroup()
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(SafariColors.controlAccent)
                     .controlSize(.small)
                 }
                 .padding(.horizontal, 6)
@@ -723,6 +729,7 @@ public struct TabGroupsPopoverView: View {
     private func groupRow(title: String, icon: String, groupId: UUID?) -> some View {
         let rowKey = groupId?.uuidString ?? "default"
         let isSelected = windowState.selectedTabGroupId == groupId
+        let isActiveSelection = isSelected && controlActiveState != .inactive
         let isHovered = hoveredRowId == rowKey
         let count = appState.tabsCount(inGroup: groupId, window: windowState)
         return Button {
@@ -732,23 +739,27 @@ public struct TabGroupsPopoverView: View {
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(.system(size: 13))
-                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                    .foregroundStyle(isActiveSelection ? Color.white : (isSelected ? SafariColors.controlAccent : Color.secondary))
                     .frame(width: 18)
                 Text(title)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isActiveSelection ? Color.white : Color.primary)
                     .lineLimit(1)
                 Spacer()
                 Text("\(count)")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isActiveSelection ? Color.white.opacity(0.82) : Color.secondary)
                     .monospacedDigit()
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background {
-                if isSelected {
+                if isActiveSelection {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(controlActiveState != .inactive ? SafariColors.sidebarSelectedRow : Color.primary.opacity(0.08))
+                        .fill(SafariColors.menuSelectionFill(colorScheme: colorScheme))
+                } else if isSelected {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
                 } else if isHovered {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(SafariColors.capsuleHoverBackground)
@@ -805,7 +816,7 @@ public struct JSDialogSheetView: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "safari.fill")
                     .font(.system(size: 32))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(SafariColors.controlAccent)
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(headerTitle)
@@ -843,6 +854,7 @@ public struct JSDialogSheetView: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
+                .tint(SafariColors.controlAccent)
             }
         }
         .padding(20)
@@ -889,7 +901,7 @@ public struct HTTPAuthSheetView: View {
             HStack(spacing: 10) {
                 Image(systemName: "key.fill")
                     .font(.system(size: 26))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(SafariColors.controlAccent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(request.isProxy ? "代理服务器身份验证" : "登录到 \(request.host)")
                         .font(.system(size: 14, weight: .semibold))
@@ -922,6 +934,7 @@ public struct HTTPAuthSheetView: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
+                .tint(SafariColors.controlAccent)
             }
         }
         .padding(20)

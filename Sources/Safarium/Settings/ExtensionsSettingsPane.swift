@@ -18,7 +18,7 @@ public struct ExtensionsSettingsPane: View {
     }
 
     private var activeSelectionFill: Color {
-        isWindowActive ? Color.accentColor : Color.primary.opacity(0.12)
+        isWindowActive ? SafariColors.controlAccent : Color.primary.opacity(0.12)
     }
 
     private var activeSelectionForeground: Color {
@@ -263,7 +263,7 @@ public struct ExtensionsSettingsPane: View {
                 extensionBadgeTile(symbol: "character.book.closed.fill", color: .pink, size: 62)
                 extensionBadgeTile(symbol: "shield.lefthalf.filled", color: .red, size: 74)
                     .zIndex(2)
-                extensionBadgeTile(symbol: "puzzlepiece.extension.fill", color: .accentColor, size: 62)
+                extensionBadgeTile(symbol: "puzzlepiece.extension.fill", color: SafariColors.controlAccent, size: 62)
                     .zIndex(1)
                 extensionBadgeTile(symbol: "sparkles", color: .orange, size: 52)
             }

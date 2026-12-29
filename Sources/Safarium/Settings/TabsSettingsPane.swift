@@ -185,7 +185,7 @@ private struct TabLayoutPreviewCard: View {
                     if isSelected {
                         RoundedRectangle(cornerRadius: SafariMetrics.Settings.tabLayoutCardCornerRadius + 4.5, style: .continuous)
                             .strokeBorder(
-                                controlActiveState == .inactive ? SafariColors.primaryText.opacity(0.28) : Color.accentColor,
+                                controlActiveState == .inactive ? SafariColors.primaryText.opacity(0.28) : SafariColors.controlAccent,
                                 lineWidth: 2.5
                             )
                     }

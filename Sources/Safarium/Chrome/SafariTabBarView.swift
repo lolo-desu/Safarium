@@ -520,7 +520,7 @@ private struct SafariTabCellView: View {
             if tab.isAudioPlaying || tab.isMuted {
                 Image(systemName: tab.isMuted ? SafariSymbols.audioMuted : SafariSymbols.audioPlaying)
                     .font(.system(size: 8))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(SafariColors.controlAccent)
                     .offset(x: 9, y: -6)
             }
         }
@@ -603,7 +603,7 @@ private struct SafariTabCellView: View {
                 } label: {
                     Image(systemName: tab.isMuted ? SafariSymbols.audioMuted : SafariSymbols.audioPlaying)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(tab.isMuted ? .secondary : Color.accentColor)
+                        .foregroundStyle(tab.isMuted ? .secondary : SafariColors.controlAccent)
                         .frame(width: 18, height: 18)
                         .contentShape(Circle())
                 }

@@ -542,7 +542,7 @@ struct StartPageWallpaperSwatch: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
-                        isSelected ? Color.accentColor : SafariColors.capsuleBorder,
+                        isSelected ? SafariColors.controlAccent : SafariColors.capsuleBorder,
                         lineWidth: isSelected ? 2.5 : 0.5
                     )
             }
@@ -550,7 +550,7 @@ struct StartPageWallpaperSwatch: View {
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white, Color.accentColor)
+                        .foregroundStyle(.white, SafariColors.controlAccent)
                         .padding(5)
                 }
             }

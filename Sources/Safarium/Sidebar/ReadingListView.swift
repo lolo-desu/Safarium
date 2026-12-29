@@ -160,7 +160,7 @@ private struct ReadingListRow: View {
                         HStack(spacing: 5) {
                             if !item.isRead {
                                 Circle()
-                                    .fill(Color.accentColor)
+                                    .fill(SafariColors.controlAccent)
                                     .frame(width: 6, height: 6)
                             }
                             Text(item.title)

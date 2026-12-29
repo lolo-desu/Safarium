@@ -260,7 +260,7 @@ private struct BookmarkNodeView: View {
 
                             Image(systemName: item.title == "个人收藏" ? SafariSymbols.favorites : SafariSymbols.bookmarkFolder)
                                 .font(.system(size: 13))
-                                .foregroundStyle(item.title == "个人收藏" ? .orange : Color.accentColor)
+                                .foregroundStyle(item.title == "个人收藏" ? .orange : SafariColors.controlAccent)
                                 .frame(width: 16)
 
                             Text(item.title)

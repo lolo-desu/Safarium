@@ -340,7 +340,7 @@ public struct StartPageView: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(SafariColors.linkAccent)
                         .padding(.leading, 40.5)
                         .padding(.bottom, 21.5)
                     }
@@ -373,7 +373,7 @@ public struct StartPageView: View {
                             }
                             .buttonStyle(.plain)
                             .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(SafariColors.linkAccent)
                             .padding(.leading, 24)
                             .padding(.bottom, 4)
                         }
@@ -978,7 +978,7 @@ private struct FavoriteEditorSheet: View {
 
                         HStack(spacing: 8) {
                             ForEach(StartPageColorHelper.presetSwatches, id: \.hex) { swatch in
-                                let swatchColor = StartPageColorHelper.color(fromHex: swatch.hex) ?? .accentColor
+                                let swatchColor = StartPageColorHelper.color(fromHex: swatch.hex) ?? SafariColors.controlAccent
                                 Button {
                                     selectedColorHex = swatch.hex
                                 } label: {

@@ -171,11 +171,12 @@ public struct SafariToolbarView: View {
         (activeTab?.canGoForward ?? false) || (activeTab?.isStartPage == true && activeTab?.engineHandle != nil)
     }
 
-    /// Native macOS 26 Safari Compact multi-tab mode renders a single `36×36pt` circular Back `<` capsule
-    /// when there is no forward history (`docs/safari-ref/active/04-webpage-compact-tabs.png`),
-    /// whereas single-tab Start Page (`active/01`, `02`) & Separate mode (`active/05`) show paired `[< | >]`.
+    /// Native macOS 26 Safari Compact mode collapses `[< | >]` to a single `36×36pt` circular Back `<` capsule
+    /// on ANY webpage tab (including single-tab!) whenever there is no forward history (`!canGoForward`),
+    /// smoothly expanding back to paired `[< | >]` when forward history exists (`canGoForward == true`),
+    /// on a fresh single-tab Start Page (`active/01`, `02`), or in Separate tab bar mode (`active/05`).
     private var usesCompactSingleBackButton: Bool {
-        settings.tabBarLayout == .compact && windowState.visibleTabs.count > 1 && !canGoForward
+        settings.tabBarLayout == .compact && !canGoForward && !isSingleStartPage
     }
 
     private var isSingleStartPage: Bool {
@@ -675,7 +676,7 @@ public struct SafariToolbarView: View {
                             .frame(width: 22, height: 22)
                         Circle()
                             .trim(from: 0, to: CGFloat(progress))
-                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .stroke(SafariColors.controlAccent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                             .frame(width: 22, height: 22)
                     }
@@ -683,7 +684,7 @@ public struct SafariToolbarView: View {
                         .font(.system(size: 16.5, weight: .medium))
                         .foregroundStyle(
                             appState.activeDownloadsProgress != nil
-                                ? Color.accentColor
+                                ? SafariColors.controlAccent
                                 : SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: true, colorScheme: colorScheme)
                         )
                 }
@@ -859,7 +860,7 @@ private struct ToolbarIconButton: View {
                 .font(.system(size: iconSize, weight: iconWeight))
                 .foregroundStyle(
                     isActive
-                        ? (isActiveWindow ? Color.accentColor : SafariColors.toolbarIcon(isActiveWindow: false, isEnabled: true, colorScheme: colorScheme))
+                        ? (isActiveWindow ? SafariColors.controlAccent : SafariColors.toolbarIcon(isActiveWindow: false, isEnabled: true, colorScheme: colorScheme))
                         : SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: isEnabled, colorScheme: colorScheme)
                 )
                 .offset(iconOffset)

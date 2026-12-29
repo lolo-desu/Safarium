@@ -168,14 +168,14 @@ private struct SettingsToolbarTabButton: View {
 
     private var iconForeground: Color {
         if isSelected {
-            return isWindowActive ? Color.accentColor : SafariColors.primaryText.opacity(0.64)
+            return isWindowActive ? SafariColors.controlAccent : SafariColors.primaryText.opacity(0.64)
         }
         return SafariColors.primaryText.opacity(isWindowActive ? 0.54 : 0.36)
     }
 
     private var labelForeground: Color {
         if isSelected {
-            return isWindowActive ? Color.accentColor : SafariColors.primaryText.opacity(0.68)
+            return isWindowActive ? SafariColors.controlAccent : SafariColors.primaryText.opacity(0.68)
         }
         return SafariColors.primaryText.opacity(isWindowActive ? 0.56 : 0.32)
     }

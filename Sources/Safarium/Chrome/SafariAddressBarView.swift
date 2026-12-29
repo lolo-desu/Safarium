@@ -501,7 +501,7 @@ public struct SafariAddressBarView: View {
                     } label: {
                         Image(systemName: tab.isMuted ? SafariSymbols.audioMuted : SafariSymbols.audioPlaying)
                             .font(.system(size: 11.5))
-                            .foregroundStyle(tab.isMuted ? .secondary : Color.accentColor)
+                            .foregroundStyle(tab.isMuted ? .secondary : SafariColors.controlAccent)
                             .frame(width: 20, height: 22)
                     }
                     .buttonStyle(.plain)
@@ -777,7 +777,7 @@ public struct SafariSearchSuggestionsOverlay: View {
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: SafariMetrics.Suggestions.rowCornerRadius, style: .continuous)
-                        .fill(Color.accentColor)
+                        .fill(SafariColors.suggestionSelectionFill(colorScheme: colorScheme))
                 }
             }
             .padding(.horizontal, SafariMetrics.Suggestions.rowHorizontalInset)

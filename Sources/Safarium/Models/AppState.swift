@@ -169,6 +169,7 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
 
     private var handleToLocation: [BrowserTabHandle: (windowId: UUID, tabId: UUID)] = [:]
     private var liveSuggestTasks: [UUID: Task<Void, Never>] = [:]
+    private var thumbnailCaptureTasks: [UUID: Task<Void, Never>] = [:]
     private var cancellables: Set<AnyCancellable> = []
 
     public init(
@@ -452,6 +453,8 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
             handleToLocation.removeValue(forKey: handle)
             engine.destroyTab(handle)
         }
+        thumbnailCaptureTasks[tabId]?.cancel()
+        thumbnailCaptureTasks.removeValue(forKey: tabId)
         tabThumbnails.removeValue(forKey: tabId)
 
         let sameGroupBefore = targetWindow.visibleTabs
@@ -1386,13 +1389,11 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
               let handle = tab.engineHandle
         else { return }
 
-        // Primary path: GPU-composited CDP Page.captureScreenshot (works for Metal/Video/WebGL with zero TCC)
+        // Primary path: GPU-composited CDP Page.captureScreenshot (works for Metal/Video/WebGL/light Google pages with zero TCC)
         engine.captureSnapshot(handle) { [weak self] image in
-            guard let self, let image else { return }
-            let scaled = Self.downscaleThumbnail(image, maxWidth: 546, maxHeight: 360)
-            if Self.imageHasNonTrivialContent(scaled) {
-                self.tabThumbnails[tabId] = scaled
-            }
+            guard let self, let image, image.size.width >= 16, image.size.height >= 16 else { return }
+            let scaled = Self.downscaleThumbnail(image, maxWidth: 1200, maxHeight: 800)
+            self.tabThumbnails[tabId] = scaled
         }
 
         // Fast synchronous fallback if host view already has cached AppKit content
@@ -1400,6 +1401,26 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
            let fallback = captureSynchronousFallbackThumbnail(for: tab)
         {
             tabThumbnails[tabId] = fallback
+        }
+    }
+
+    public func scheduleThumbnailCapture(
+        for tabId: UUID,
+        in window: BrowserWindowState,
+        delayMs: Int = 350,
+        alsoRefreshLate: Bool = false
+    ) {
+        thumbnailCaptureTasks[tabId]?.cancel()
+        thumbnailCaptureTasks[tabId] = Task { @MainActor [weak self, weak window] in
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard !Task.isCancelled, let self, let window, window.activeTabId == tabId else { return }
+            self.captureThumbnail(for: tabId, in: window)
+
+            if alsoRefreshLate {
+                try? await Task.sleep(for: .milliseconds(1050))
+                guard !Task.isCancelled, window.activeTabId == tabId else { return }
+                self.captureThumbnail(for: tabId, in: window)
+            }
         }
     }
 
@@ -1513,13 +1534,16 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
             recordHistoryVisit(urlString: state.urlString, title: state.title, faviconURL: state.faviconURL)
         }
 
-        // Capture a fresh GPU webpage thumbnail once an active tab finishes loading
-        if wasLoading && !state.isLoading && win.activeTabId == loc.tabId && !win.tabs[idx].isStartPage {
-            let capturedTabId = loc.tabId
-            Task { @MainActor [weak self, weak win] in
-                try? await Task.sleep(for: .milliseconds(350))
-                guard let self, let win, win.activeTabId == capturedTabId else { return }
-                self.captureThumbnail(for: capturedTabId, in: win)
+        // Automatically trigger throttled GPU thumbnail capture once active webpage finishes loading or updates
+        if win.activeTabId == loc.tabId && !win.tabs[idx].isStartPage {
+            if wasLoading && !state.isLoading {
+                scheduleThumbnailCapture(for: loc.tabId, in: win, delayMs: 350, alsoRefreshLate: true)
+            } else if !state.isLoading,
+                      (tabThumbnails[loc.tabId] == nil
+                       || state.urlString != previousURL
+                       || (!state.title.isEmpty && state.title != previousTitle))
+            {
+                scheduleThumbnailCapture(for: loc.tabId, in: win, delayMs: 350, alsoRefreshLate: false)
             }
         }
     }

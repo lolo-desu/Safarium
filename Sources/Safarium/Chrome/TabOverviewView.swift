@@ -1,9 +1,121 @@
 import SwiftUI
 
-/// Pixel-accurate macOS 26 Tahoe Tab Overview Grid (`Shift+Cmd+\`) matching `07-tab-overview.png`:
-/// Clean Start Page backdrop, top-right 182x26pt "搜索标签页" pill, 273x180pt rounded cards
-/// with 24pt header (`×` left + centered bold title), flat `+` New Tab card, and true native
-/// Hero Card shrink-into-grid / expand-to-viewport spring geometry animations.
+/// Shared dynamic grid geometry helper matching native macOS 26 Tahoe Safari Tab Overview:
+/// - `<= 2` items: 2 huge centered columns (~82% width, matching user's `p1` reference)
+/// - `3` items: 3 spacious centered columns (~86% width)
+/// - `4+` items: dynamic 2..4 columns scaling across available width (`273×180pt` @ `1250×760pt` matching `07-tab-overview.png`)
+private struct TabOverviewGridMetrics: Equatable {
+    let columns: Int
+    let spacing: CGFloat
+    let cardWidth: CGFloat
+    let cardHeight: CGFloat
+    let gridStartX: CGFloat
+    let gridOriginY: CGFloat
+    let headerHeight: CGFloat
+    let searchBarBottomPadding: CGFloat
+    let scrollTopPadding: CGFloat
+
+    static func compute(
+        viewportSize: CGSize,
+        totalItems: Int,
+        searchBarBottomY: CGFloat
+    ) -> TabOverviewGridMetrics {
+        let W = max(320, viewportSize.width)
+        let H = max(320, viewportSize.height)
+        let scrollTopPadding: CGFloat = 18
+        let aspect: CGFloat = min(1.65, max(1.48, W / max(1, H)))
+
+        let columns: Int
+        let padX: CGFloat
+        let gap: CGFloat
+        let cardW: CGFloat
+        let cardH: CGFloat
+        let headerH: CGFloat
+        let searchBarBottomPadding: CGFloat
+
+        if totalItems <= 2 {
+            // Native p1: 2 spacious centered columns (~82% width, generous margins & gap)
+            columns = max(1, min(2, totalItems == 0 ? 1 : 2))
+            padX = min(160, max(56, round(W * 0.08)))
+            gap = min(64, max(36, round(W * 0.048)))
+            let rawW = (W - padX * 2 - CGFloat(columns - 1) * gap) / CGFloat(columns)
+            let availH = max(220, H - searchBarBottomY - scrollTopPadding - 48)
+            let maxH = availH * 0.62
+            let hFromW = rawW / aspect
+            if hFromW > maxH {
+                cardH = round(maxH)
+                cardW = round(cardH * aspect)
+            } else {
+                cardW = round(rawW)
+                cardH = round(hFromW)
+            }
+            headerH = 26
+            searchBarBottomPadding = 14
+        } else if totalItems == 3 {
+            // 3 spacious centered columns (~86% width, zero awkward void on wide displays)
+            columns = W < 680 ? 2 : 3
+            padX = min(120, max(44, round(W * 0.06)))
+            gap = min(40, max(24, round(W * 0.025)))
+            let rawW = (W - padX * 2 - CGFloat(columns - 1) * gap) / CGFloat(columns)
+            let availH = max(200, H - searchBarBottomY - scrollTopPadding - 48)
+            let maxH = availH * 0.50
+            let hFromW = rawW / aspect
+            if hFromW > maxH {
+                cardH = round(maxH)
+                cardW = round(cardH * aspect)
+            } else {
+                cardW = round(rawW)
+                cardH = round(hFromW)
+            }
+            headerH = 25
+            searchBarBottomPadding = 14
+        } else {
+            // 4+ items: dynamic 2..4 columns scaling smoothly (`273×180pt` @ 1250w, spacious on wide displays)
+            if W < 720 {
+                columns = 2
+            } else if W < 980 {
+                columns = 3
+            } else {
+                columns = 4
+            }
+            padX = max(SafariMetrics.TabOverview.gridHorizontalPadding, round(W * 0.04))
+            gap = max(SafariMetrics.TabOverview.gridSpacing, min(30, round(W * 0.015)))
+            let rawW = (W - padX * 2 - CGFloat(columns - 1) * gap) / CGFloat(columns)
+            cardW = max(220, floor(rawW))
+            cardH = round(cardW / 1.52)
+            headerH = SafariMetrics.TabOverview.cardHeaderHeight
+            searchBarBottomPadding = 15.5
+        }
+
+        let totalGridW = CGFloat(columns) * cardW + CGFloat(max(0, columns - 1)) * gap
+        let gridStartX = floor((W - totalGridW) / 2.0)
+        let gridOriginY = searchBarBottomY + searchBarBottomPadding + scrollTopPadding
+
+        return TabOverviewGridMetrics(
+            columns: columns,
+            spacing: gap,
+            cardWidth: cardW,
+            cardHeight: cardH,
+            gridStartX: gridStartX,
+            gridOriginY: gridOriginY,
+            headerHeight: headerH,
+            searchBarBottomPadding: searchBarBottomPadding,
+            scrollTopPadding: scrollTopPadding
+        )
+    }
+
+    func cardRect(at index: Int) -> CGRect {
+        let row = index / max(1, columns)
+        let col = index % max(1, columns)
+        let x = gridStartX + CGFloat(col) * (cardWidth + spacing)
+        let y = gridOriginY + CGFloat(row) * (cardHeight + spacing)
+        return CGRect(x: x, y: y, width: cardWidth, height: cardHeight)
+    }
+}
+
+/// Pixel-accurate macOS 26 Tahoe Tab Overview Grid (`Shift+Cmd+\`):
+/// Airy frosted Tahoe backdrop, top-right 182x26pt "搜索标签页" pill, dynamic responsive cards
+/// with hover-only `×` close button, flat `+` New Tab card, and true native Hero Card shrink/expand animations.
 public struct TabOverviewView: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
@@ -15,6 +127,7 @@ public struct TabOverviewView: View {
     @State private var heroPhase: HeroPhase = .enteringExpanded
     @State private var heroTab: TabItem? = nil
     @State private var heroCardRect: CGRect = .zero
+    @State private var heroHeaderHeight: CGFloat = SafariMetrics.TabOverview.cardHeaderHeight
     @State private var capturedCardFrames: [UUID: CGRect] = [:]
     @State private var isExiting: Bool = false
     @FocusState private var isSearchFocused: Bool
@@ -43,14 +156,12 @@ public struct TabOverviewView: View {
         }
     }
 
-    private let gridColumns: [GridItem] = [
-        GridItem(.adaptive(minimum: SafariMetrics.TabOverview.cardWidth, maximum: SafariMetrics.TabOverview.cardWidth), spacing: SafariMetrics.TabOverview.gridSpacing)
-    ]
+    private var searchBarTopPadding: CGFloat {
+        SafariMetrics.Toolbar.height + SafariMetrics.TabOverview.searchFieldTopInset - 2.5
+    }
 
-    private var gridOriginY: CGFloat {
-        (SafariMetrics.Toolbar.height + SafariMetrics.TabOverview.searchFieldTopInset - 2.5)
-            + SafariMetrics.TabOverview.searchFieldHeight
-            + 33.5
+    private var searchBarBottomY: CGFloat {
+        searchBarTopPadding + SafariMetrics.TabOverview.searchFieldHeight
     }
 
     private var chromeAndSiblingsOpacity: Double {
@@ -74,13 +185,33 @@ public struct TabOverviewView: View {
     public var body: some View {
         GeometryReader { rootGeo in
             let viewportSize = rootGeo.size
+            let showsNewTabCard = searchText.isEmpty
+            let totalItems = filteredTabs.count + (showsNewTabCard ? 1 : 0)
+            let metrics = TabOverviewGridMetrics.compute(
+                viewportSize: viewportSize,
+                totalItems: totalItems,
+                searchBarBottomY: searchBarBottomY
+            )
+            let columns = Array(
+                repeating: GridItem(.fixed(metrics.cardWidth), spacing: metrics.spacing),
+                count: metrics.columns
+            )
+
             ZStack(alignment: .topLeading) {
-                // Solid opaque overview backdrop from frame 0 through final exit frame so live CEF never ghosts underneath the hero card
-                SafariColors.startPageBackground
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        dismissWithHero(in: viewportSize)
-                    }
+                // Airy frosted Tahoe backdrop: opaque base occludes live CEF (zero ghost double-exposure during Hero shrink)
+                // while behind-window vibrancy adds native p1 frosted desktop depth!
+                ZStack {
+                    SafariColors.startPageBackground
+                    SafariVisualEffectBackdrop(
+                        material: .underWindowBackground,
+                        blendingMode: .behindWindow,
+                        state: .followsWindowActiveState
+                    )
+                }
+                .ignoresSafeArea()
+                .onTapGesture {
+                    dismissWithHero(in: viewportSize, metrics: metrics)
+                }
 
                 VStack(spacing: 0) {
                     // Top-right Search Tabs pill (matching exact native Safari 182x26pt)
@@ -127,23 +258,26 @@ public struct TabOverviewView: View {
                             }
                         }
                     }
-                    .padding(.top, SafariMetrics.Toolbar.height + SafariMetrics.TabOverview.searchFieldTopInset - 2.5)
+                    .padding(.top, searchBarTopPadding)
                     .padding(.trailing, SafariMetrics.TabOverview.searchFieldRightInset + 4)
-                    .padding(.bottom, 33.5)
+                    .padding(.bottom, metrics.searchBarBottomPadding)
                     .opacity(chromeAndSiblingsOpacity)
                     .offset(y: chromeAndSiblingsOpacity > 0.5 ? 0 : -6)
 
-                    // Tab Grid
+                    // Dynamic Responsive Tab Grid (generous 18pt top padding inside ScrollView prevents shadow/corner clipping!)
                     ScrollView {
-                        LazyVGrid(columns: gridColumns, spacing: SafariMetrics.TabOverview.gridSpacing) {
+                        LazyVGrid(columns: columns, spacing: metrics.spacing) {
                             ForEach(filteredTabs) { tab in
                                 let isHiddenUnderHero = showHeroOverlay && heroTab?.id == tab.id
                                 TabOverviewCard(
                                     appState: appState,
                                     windowState: windowState,
                                     tab: tab,
+                                    cardWidth: metrics.cardWidth,
+                                    cardHeight: metrics.cardHeight,
+                                    headerHeight: metrics.headerHeight,
                                     onSelect: {
-                                        selectTabWithHero(tab, in: viewportSize)
+                                        selectTabWithHero(tab, in: viewportSize, metrics: metrics)
                                     },
                                     onClose: {
                                         withAnimation(SafariAnimation.tabSwitch) {
@@ -163,8 +297,9 @@ public struct TabOverviewView: View {
                                 .scaleEffect(isHiddenUnderHero ? 1.0 : siblingsScale)
                             }
 
-                            // New Tab `+` Card (matching 07-tab-overview.png muted rounded rectangle)
-                            if searchText.isEmpty {
+                            // New Tab `+` Card (no scale/offset jump so top corners are NEVER clipped by ScrollView!)
+                            if showsNewTabCard {
+                                let plusSize = min(64, max(36, metrics.cardHeight * 0.22))
                                 Button {
                                     guard !isExiting else { return }
                                     isExiting = true
@@ -179,35 +314,37 @@ public struct TabOverviewView: View {
                                 } label: {
                                     ZStack {
                                         RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous)
-                                            .fill(Color.primary.opacity(isHoveringNewTabCard ? 0.19 : 0.14))
+                                            .fill(Color.primary.opacity(isHoveringNewTabCard ? 0.19 : 0.13))
                                         Image(systemName: "plus")
-                                            .font(.system(size: 36, weight: .light))
-                                            .foregroundStyle(Color.primary.opacity(0.58))
+                                            .font(.system(size: plusSize, weight: .light))
+                                            .foregroundStyle(Color.primary.opacity(isHoveringNewTabCard ? 0.72 : 0.56))
                                     }
-                                    .frame(
-                                        width: SafariMetrics.TabOverview.cardWidth,
-                                        height: SafariMetrics.TabOverview.cardHeight
+                                    .frame(width: metrics.cardWidth, height: metrics.cardHeight)
+                                    .shadow(
+                                        color: .black.opacity(isHoveringNewTabCard ? 0.10 : 0.0),
+                                        radius: isHoveringNewTabCard ? 10 : 0,
+                                        x: 0,
+                                        y: isHoveringNewTabCard ? 3 : 0
                                     )
-                                    .scaleEffect(isHoveringNewTabCard ? 1.018 : 1.0)
-                                    .offset(y: isHoveringNewTabCard ? -2 : 0)
                                 }
                                 .buttonStyle(.plain)
                                 .help("新建标签页")
                                 .opacity(chromeAndSiblingsOpacity)
                                 .scaleEffect(siblingsScale)
                                 .onHover { hovering in
-                                    withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                                    withAnimation(SafariAnimation.hover) {
                                         isHoveringNewTabCard = hovering
                                     }
                                 }
                             }
                         }
-                        .padding(.horizontal, SafariMetrics.TabOverview.gridHorizontalPadding)
+                        .padding(.top, metrics.scrollTopPadding)
+                        .padding(.horizontal, max(16, metrics.gridStartX))
                         .padding(.bottom, 40)
                     }
                 }
 
-                // True Native Safari Hero Card Layer: shrinks from full viewport -> exact card slot on enter,
+                // True Native Safari Hero Card Layer: shrinks from full viewport -> exact dynamic card slot on enter,
                 // and expands from clicked card slot -> full viewport on exit!
                 if showHeroOverlay, let activeHeroTab = heroTab {
                     let isExpanded = (heroPhase == .enteringExpanded || heroPhase == .exitingExpanded)
@@ -220,6 +357,7 @@ public struct TabOverviewView: View {
                     TabOverviewHeroCard(
                         appState: appState,
                         tab: activeHeroTab,
+                        headerHeight: heroHeaderHeight,
                         headerProgress: headerProgress,
                         cornerRadius: cornerRadius,
                         isExpanded: isExpanded
@@ -235,33 +373,19 @@ public struct TabOverviewView: View {
                 capturedCardFrames.merge(frames) { _, new in new }
             }
             .onAppear {
-                startHeroEnter(in: viewportSize)
+                startHeroEnter(in: viewportSize, metrics: metrics)
             }
             .onExitCommand {
-                dismissWithHero(in: viewportSize)
+                dismissWithHero(in: viewportSize, metrics: metrics)
             }
         }
     }
 
     // MARK: - Deterministic Card Geometry & Hero Transitions
 
-    private func deterministicCardRect(for tab: TabItem, in viewportSize: CGSize) -> CGRect {
-        let tabs = filteredTabs
-        let index = tabs.firstIndex(where: { $0.id == tab.id }) ?? 0
-        let padX = SafariMetrics.TabOverview.gridHorizontalPadding
-        let cardW = SafariMetrics.TabOverview.cardWidth
-        let cardH = SafariMetrics.TabOverview.cardHeight
-        let gap = SafariMetrics.TabOverview.gridSpacing
-        let usableW = max(cardW, viewportSize.width - padX * 2)
-        let cols = max(1, Int(floor((usableW + gap) / (cardW + gap))))
-        let totalGridW = CGFloat(cols) * cardW + CGFloat(cols - 1) * gap
-        let gridStartX = padX + floor((usableW - totalGridW) / 2.0)
-
-        let row = index / cols
-        let col = index % cols
-        let x = gridStartX + CGFloat(col) * (cardW + gap)
-        let y = gridOriginY + CGFloat(row) * (cardH + gap)
-        return CGRect(x: x, y: y, width: cardW, height: cardH)
+    private func deterministicCardRect(for tab: TabItem, metrics: TabOverviewGridMetrics) -> CGRect {
+        let index = filteredTabs.firstIndex(where: { $0.id == tab.id }) ?? 0
+        return metrics.cardRect(at: index)
     }
 
     private func expandedViewportRect(for tab: TabItem, in viewportSize: CGSize) -> CGRect {
@@ -282,13 +406,14 @@ public struct TabOverviewView: View {
         )
     }
 
-    private func startHeroEnter(in viewportSize: CGSize) {
+    private func startHeroEnter(in viewportSize: CGSize, metrics: TabOverviewGridMetrics) {
         appState.captureActiveTabThumbnail(in: windowState)
         isExiting = false
         let entryTab = windowState.activeTab ?? filteredTabs.first
         heroTab = entryTab
+        heroHeaderHeight = metrics.headerHeight
         if let entryTab {
-            heroCardRect = deterministicCardRect(for: entryTab, in: viewportSize)
+            heroCardRect = deterministicCardRect(for: entryTab, metrics: metrics)
         }
         heroPhase = .enteringExpanded
 
@@ -304,12 +429,13 @@ public struct TabOverviewView: View {
         }
     }
 
-    private func selectTabWithHero(_ tab: TabItem, in viewportSize: CGSize) {
+    private func selectTabWithHero(_ tab: TabItem, in viewportSize: CGSize, metrics: TabOverviewGridMetrics) {
         guard !isExiting else { return }
         isExiting = true
-        let startRect = capturedCardFrames[tab.id] ?? deterministicCardRect(for: tab, in: viewportSize)
+        let startRect = capturedCardFrames[tab.id] ?? deterministicCardRect(for: tab, metrics: metrics)
         heroTab = tab
         heroCardRect = startRect
+        heroHeaderHeight = metrics.headerHeight
         heroPhase = .exitingStart
 
         DispatchQueue.main.async {
@@ -323,13 +449,14 @@ public struct TabOverviewView: View {
         }
     }
 
-    private func dismissWithHero(in viewportSize: CGSize) {
+    private func dismissWithHero(in viewportSize: CGSize, metrics: TabOverviewGridMetrics) {
         guard !isExiting else { return }
         isExiting = true
         if let active = windowState.activeTab ?? filteredTabs.first {
-            let startRect = capturedCardFrames[active.id] ?? deterministicCardRect(for: active, in: viewportSize)
+            let startRect = capturedCardFrames[active.id] ?? deterministicCardRect(for: active, metrics: metrics)
             heroTab = active
             heroCardRect = startRect
+            heroHeaderHeight = metrics.headerHeight
             heroPhase = .exitingStart
 
             DispatchQueue.main.async {
@@ -363,6 +490,7 @@ private struct TabOverviewHeroCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var appState: AppState
     let tab: TabItem
+    let headerHeight: CGFloat
     let headerProgress: CGFloat
     let cornerRadius: CGFloat
     let isExpanded: Bool
@@ -373,36 +501,23 @@ private struct TabOverviewHeroCard: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Card 24pt header smoothly collapses to 0pt when expanded full-viewport
+            // Card header smoothly collapses to 0pt when expanded full-viewport (no static `×`, matching p1)
             if headerProgress > 0.01 {
-                ZStack {
-                    HStack(spacing: 5) {
-                        TabOverviewCardHeaderIcon(
-                            appState: appState,
-                            tab: tab,
-                            isActiveWindow: isActiveWindow,
-                            colorScheme: colorScheme
-                        )
-                        Text(tab.displayTitle)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.88 : 0.52))
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 28)
-
-                    HStack {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.56 : 0.35))
-                            .frame(
-                                width: SafariMetrics.TabOverview.closeButtonSize,
-                                height: SafariMetrics.TabOverview.closeButtonSize
-                            )
-                            .padding(.leading, 4)
-                        Spacer()
-                    }
+                HStack(spacing: 5) {
+                    TabOverviewCardHeaderIcon(
+                        appState: appState,
+                        tab: tab,
+                        isActiveWindow: isActiveWindow,
+                        colorScheme: colorScheme
+                    )
+                    Text(tab.displayTitle)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.88 : 0.52))
+                        .lineLimit(1)
                 }
-                .frame(height: SafariMetrics.TabOverview.cardHeaderHeight * headerProgress)
+                .padding(.horizontal, 28)
+                .frame(maxWidth: .infinity)
+                .frame(height: headerHeight * headerProgress)
                 .opacity(Double(headerProgress))
                 .background(Color(nsColor: .textBackgroundColor))
                 .clipped()
@@ -448,11 +563,11 @@ private struct TabOverviewHeroCard: View {
         .overlay {
             if !isExpanded {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(SafariColors.capsuleBorder.opacity(0.6), lineWidth: 0.5)
+                    .strokeBorder(SafariColors.capsuleBorder.opacity(0.55), lineWidth: 0.5)
             }
         }
         .shadow(
-            color: .black.opacity(isExpanded ? 0.0 : 0.14),
+            color: .black.opacity(isExpanded ? 0.0 : 0.12),
             radius: isExpanded ? 0 : 12,
             x: 0,
             y: isExpanded ? 0 : 4
@@ -466,6 +581,9 @@ private struct TabOverviewCard: View {
     @ObservedObject var appState: AppState
     @ObservedObject var windowState: BrowserWindowState
     let tab: TabItem
+    let cardWidth: CGFloat
+    let cardHeight: CGFloat
+    let headerHeight: CGFloat
     let onSelect: () -> Void
     let onClose: () -> Void
 
@@ -478,7 +596,7 @@ private struct TabOverviewCard: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 24pt clean header: `×` on far left, centered favicon/star + bold 12pt title (matching active/07-tab-overview.png)
+            // Clean header: centered favicon/star + bold title at rest; top-left `×` appears ONLY on hover (p1 match!)
             ZStack {
                 HStack(spacing: 5) {
                     TabOverviewCardHeaderIcon(
@@ -488,7 +606,7 @@ private struct TabOverviewCard: View {
                         colorScheme: colorScheme
                     )
                     Text(tab.displayTitle)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: headerHeight > 24 ? 12.5 : 12, weight: .semibold))
                         .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.88 : 0.52))
                         .lineLimit(1)
                 }
@@ -511,6 +629,8 @@ private struct TabOverviewCard: View {
                     }
                     .buttonStyle(.plain)
                     .padding(.leading, 4)
+                    .opacity(isHovering ? 1.0 : 0.0)
+                    .allowsHitTesting(isHovering)
                     .onHover { hovering in
                         isHoveringClose = hovering
                     }
@@ -518,7 +638,7 @@ private struct TabOverviewCard: View {
                     Spacer()
                 }
             }
-            .frame(height: SafariMetrics.TabOverview.cardHeaderHeight)
+            .frame(height: headerHeight)
             .background(Color(nsColor: .textBackgroundColor))
 
             // Preview body: live captured webpage thumbnail, miniature Start Page preview, or clean domain fallback
@@ -532,8 +652,8 @@ private struct TabOverviewCard: View {
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                         .frame(
-                            width: SafariMetrics.TabOverview.cardWidth,
-                            height: SafariMetrics.TabOverview.cardHeight - SafariMetrics.TabOverview.cardHeaderHeight,
+                            width: cardWidth,
+                            height: max(1, cardHeight - headerHeight),
                             alignment: .top
                         )
                         .clipped()
@@ -560,30 +680,28 @@ private struct TabOverviewCard: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(
-            width: SafariMetrics.TabOverview.cardWidth,
-            height: SafariMetrics.TabOverview.cardHeight
-        )
+        .frame(width: cardWidth, height: cardHeight)
         .clipShape(RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous)
                 .strokeBorder(
-                    isHovering ? Color.accentColor.opacity(0.65) : SafariColors.capsuleBorder.opacity(0.6),
+                    isHovering ? SafariColors.controlAccent.opacity(0.60) : SafariColors.capsuleBorder.opacity(0.55),
                     lineWidth: isHovering ? 1.5 : 0.5
                 )
         }
         .shadow(
-            color: .black.opacity(isHovering ? 0.14 : 0.05),
-            radius: isHovering ? 12 : 3,
+            color: .black.opacity(isHovering ? 0.14 : 0.06),
+            radius: isHovering ? 12 : 4,
             x: 0,
-            y: isHovering ? 5 : 1.5
+            y: isHovering ? 4 : 1.5
         )
-        .scaleEffect(isHovering ? 1.022 : 1.0)
-        .offset(y: isHovering ? -2 : 0)
         .contentShape(RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous))
         .onHover { hovering in
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+            withAnimation(SafariAnimation.hover) {
                 isHovering = hovering
+            }
+            if !hovering {
+                isHoveringClose = false
             }
         }
         .onTapGesture(perform: onSelect)
@@ -603,59 +721,67 @@ private struct TabOverviewCard: View {
     }
 }
 
-/// Shared crisp scaled miniature Start Page preview matching `active/07-tab-overview.png` Card 1.
+/// Shared crisp scaled miniature Start Page preview scaling smoothly across 2-col, 3-col, and 4-col card sizes.
 private struct TabOverviewStartPageMiniPreview: View {
     @ObservedObject var appState: AppState
 
     var body: some View {
         let favs = Array(appState.favoriteBookmarks.prefix(16))
-        ZStack {
-            SafariColors.startPageBackground
+        GeometryReader { geo in
+            let scale = max(0.9, min(1.85, geo.size.width / 273.0))
+            let tileSize = round(15 * scale)
+            let tileGap = round(5 * scale)
+            let gridW = tileSize * 8 + tileGap * 7
 
-            VStack(alignment: .leading, spacing: 8) {
-                if !favs.isEmpty {
-                    let cols = Array(repeating: GridItem(.fixed(15), spacing: 5), count: 8)
-                    LazyVGrid(columns: cols, spacing: 6) {
-                        ForEach(favs) { fav in
-                            miniFavoriteTile(for: fav)
+            ZStack {
+                SafariColors.startPageBackground
+
+                VStack(alignment: .leading, spacing: round(8 * scale)) {
+                    if !favs.isEmpty {
+                        let cols = Array(repeating: GridItem(.fixed(tileSize), spacing: tileGap), count: 8)
+                        LazyVGrid(columns: cols, spacing: round(6 * scale)) {
+                            ForEach(favs) { fav in
+                                miniFavoriteTile(for: fav, size: tileSize)
+                            }
                         }
                     }
-                }
 
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(SafariColors.privacyCardBackground)
-                    .frame(height: 36)
-                    .overlay(alignment: .leading) {
-                        Image(systemName: SafariSymbols.privacyShield)
-                            .font(.system(size: 10))
-                            .foregroundStyle(SafariColors.privacyShieldGreen)
-                            .padding(.leading, 8)
-                    }
+                    RoundedRectangle(cornerRadius: round(4 * scale), style: .continuous)
+                        .fill(SafariColors.privacyCardBackground)
+                        .frame(height: round(36 * scale))
+                        .overlay(alignment: .leading) {
+                            Image(systemName: SafariSymbols.privacyShield)
+                                .font(.system(size: round(10 * scale)))
+                                .foregroundStyle(SafariColors.privacyShieldGreen)
+                                .padding(.leading, round(8 * scale))
+                        }
+                }
+                .frame(width: gridW)
+                .padding(.top, round(12 * scale))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .frame(width: 155)
-            .padding(.top, 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 
     @ViewBuilder
-    private func miniFavoriteTile(for fav: BookmarkItem) -> some View {
+    private func miniFavoriteTile(for fav: BookmarkItem, size: CGFloat) -> some View {
+        let radius = max(3, round(size * 0.23))
         if let img = appState.favicon(for: fav.urlString) {
             Image(nsImage: img)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(width: 15, height: 15)
+                .frame(width: size, height: size)
                 .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         } else {
             ZStack {
-                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(StartPageColorHelper.color(fromHex: fav.iconColorHex) ?? StartPageColorHelper.deterministicColor(for: fav.urlString))
                 Text(String(fav.title.prefix(1)).uppercased())
-                    .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: max(7, round(size * 0.48)), weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
             }
-            .frame(width: 15, height: 15)
+            .frame(width: size, height: size)
         }
     }
 }
