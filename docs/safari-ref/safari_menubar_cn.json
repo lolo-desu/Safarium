@@ -1,0 +1,1889 @@
+{
+  "locale" : "zh-Hans-CN",
+  "menu_count" : 9,
+  "menus" : [
+    {
+      "items" : [
+        {
+          "enabled" : true,
+          "title" : "关于Safari浏览器"
+        },
+        {
+          "enabled" : true,
+          "title" : "Safari浏览器扩展…"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : ",",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+,",
+          "title" : "设置…"
+        },
+        {
+          "enabled" : true,
+          "title" : "隐私报告…"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "127.0.0.1设置…"
+        },
+        {
+          "enabled" : false,
+          "title" : "连接安全性详细信息…"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "清除历史记录…"
+        },
+        {
+          "enabled" : true,
+          "title" : "清除历史记录但保留网站数据…"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "创建用户场景…"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : false,
+              "title" : "没有服务可应用"
+            },
+            {
+              "enabled" : true,
+              "title" : "服务设置…"
+            }
+          ],
+          "title" : "服务"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "H",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+H",
+          "title" : "隐藏Safari浏览器"
+        },
+        {
+          "cmd_char" : "H",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+H",
+          "title" : "隐藏其他"
+        },
+        {
+          "enabled" : false,
+          "title" : "全部显示"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "Q",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+Q",
+          "title" : "退出Safari浏览器"
+        },
+        {
+          "cmd_char" : "Q",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+Q",
+          "title" : "退出并保留窗口"
+        }
+      ],
+      "title" : "Safari浏览器"
+    },
+    {
+      "items" : [
+        {
+          "cmd_char" : "N",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+N",
+          "title" : "新建窗口"
+        },
+        {
+          "cmd_char" : "N",
+          "cmd_modifiers" : 1,
+          "enabled" : true,
+          "shortcut" : "Shift+Cmd+N",
+          "title" : "新建无痕浏览窗口"
+        },
+        {
+          "cmd_char" : "T",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+T",
+          "title" : "新建标签页"
+        },
+        {
+          "cmd_char" : "T",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+T",
+          "title" : "在末尾新建标签页"
+        },
+        {
+          "cmd_char" : "N",
+          "cmd_modifiers" : 4,
+          "enabled" : true,
+          "shortcut" : "Ctrl+Cmd+N",
+          "title" : "新建空标签页组"
+        },
+        {
+          "enabled" : true,
+          "title" : "新建含此标签页的标签页组"
+        },
+        {
+          "cmd_char" : "O",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+O",
+          "title" : "打开文件…"
+        },
+        {
+          "cmd_char" : "L",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+L",
+          "title" : "打开位置…"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "W",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+W",
+          "title" : "关闭窗口"
+        },
+        {
+          "cmd_char" : "W",
+          "cmd_modifiers" : 1,
+          "enabled" : true,
+          "shortcut" : "Shift+Cmd+W",
+          "title" : "关闭窗口"
+        },
+        {
+          "cmd_char" : "W",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+W",
+          "title" : "关闭所有窗口"
+        },
+        {
+          "cmd_char" : "W",
+          "cmd_modifiers" : 3,
+          "enabled" : true,
+          "shortcut" : "Opt+Shift+Cmd+W",
+          "title" : "关闭所有窗口"
+        },
+        {
+          "enabled" : false,
+          "title" : "关闭标签页"
+        },
+        {
+          "enabled" : false,
+          "title" : "关闭其他标签页"
+        },
+        {
+          "cmd_char" : "W",
+          "cmd_modifiers" : 4,
+          "enabled" : false,
+          "shortcut" : "Ctrl+Cmd+W",
+          "title" : "删除标签页组"
+        },
+        {
+          "cmd_char" : "S",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+S",
+          "title" : "保存为…"
+        },
+        {
+          "cmd_char" : "S",
+          "cmd_modifiers" : 1,
+          "enabled" : true,
+          "shortcut" : "Shift+Cmd+S",
+          "title" : "保存为…"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "共享…"
+        },
+        {
+          "enabled" : true,
+          "title" : "导出为PDF…"
+        },
+        {
+          "enabled" : true,
+          "title" : "添加到程序坞…"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "从文件或文件夹导入浏览数据…"
+        },
+        {
+          "enabled" : true,
+          "title" : "将浏览数据导出到文件…"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "P",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+P",
+          "title" : "打印…"
+        }
+      ],
+      "title" : "文件"
+    },
+    {
+      "items" : [
+        {
+          "cmd_char" : "Z",
+          "cmd_modifiers" : 0,
+          "enabled" : false,
+          "shortcut" : "Cmd+Z",
+          "title" : "撤销"
+        },
+        {
+          "cmd_char" : "Z",
+          "cmd_modifiers" : 1,
+          "enabled" : false,
+          "shortcut" : "Shift+Cmd+Z",
+          "title" : "重做"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "X",
+          "cmd_modifiers" : 0,
+          "enabled" : false,
+          "shortcut" : "Cmd+X",
+          "title" : "剪切"
+        },
+        {
+          "cmd_char" : "C",
+          "cmd_modifiers" : 0,
+          "enabled" : false,
+          "shortcut" : "Cmd+C",
+          "title" : "拷贝"
+        },
+        {
+          "cmd_char" : "C",
+          "cmd_modifiers" : 4,
+          "enabled" : true,
+          "shortcut" : "Ctrl+Cmd+C",
+          "title" : "拷贝搜索词"
+        },
+        {
+          "cmd_char" : "V",
+          "cmd_modifiers" : 0,
+          "enabled" : false,
+          "shortcut" : "Cmd+V",
+          "title" : "粘贴"
+        },
+        {
+          "cmd_char" : "V",
+          "cmd_modifiers" : 2,
+          "enabled" : false,
+          "shortcut" : "Opt+Cmd+V",
+          "title" : "不阻止并粘贴"
+        },
+        {
+          "cmd_char" : "V",
+          "cmd_modifiers" : 3,
+          "enabled" : false,
+          "shortcut" : "Opt+Shift+Cmd+V",
+          "title" : "粘贴并匹配样式"
+        },
+        {
+          "enabled" : false,
+          "title" : "删除"
+        },
+        {
+          "cmd_char" : "A",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+A",
+          "title" : "全选"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "A",
+          "cmd_modifiers" : 1,
+          "enabled" : true,
+          "shortcut" : "Shift+Cmd+A",
+          "title" : "自动填充表单"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : true,
+              "title" : "隐藏干扰项目…"
+            },
+            {
+              "enabled" : false,
+              "title" : "显示隐藏项目"
+            },
+            {
+              "enabled" : false,
+              "title" : "报告问题…"
+            }
+          ],
+          "title" : "干扰控制"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "cmd_char" : "F",
+              "cmd_modifiers" : 2,
+              "enabled" : true,
+              "shortcut" : "Opt+Cmd+F",
+              "title" : "百度搜索…"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "cmd_char" : "F",
+              "cmd_modifiers" : 0,
+              "enabled" : true,
+              "shortcut" : "Cmd+F",
+              "title" : "查找…"
+            },
+            {
+              "cmd_char" : "G",
+              "cmd_modifiers" : 0,
+              "enabled" : false,
+              "shortcut" : "Cmd+G",
+              "title" : "查找下一个"
+            },
+            {
+              "cmd_char" : "G",
+              "cmd_modifiers" : 1,
+              "enabled" : false,
+              "shortcut" : "Shift+Cmd+G",
+              "title" : "查找上一个"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "cmd_char" : "F",
+              "cmd_modifiers" : 1,
+              "enabled" : false,
+              "shortcut" : "Shift+Cmd+F",
+              "title" : "隐藏查找横幅"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "cmd_char" : "E",
+              "cmd_modifiers" : 0,
+              "enabled" : false,
+              "shortcut" : "Cmd+E",
+              "title" : "用所选内容查找"
+            },
+            {
+              "cmd_char" : "J",
+              "cmd_modifiers" : 0,
+              "enabled" : false,
+              "shortcut" : "Cmd+J",
+              "title" : "跳到所选内容"
+            }
+          ],
+          "title" : "查找"
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "cmd_char" : ":",
+              "cmd_modifiers" : 0,
+              "enabled" : false,
+              "shortcut" : "Cmd+:",
+              "title" : "显示拼写和语法"
+            },
+            {
+              "cmd_char" : ";",
+              "cmd_modifiers" : 0,
+              "enabled" : false,
+              "shortcut" : "Cmd+;",
+              "title" : "立即检查文稿"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "mark" : "✓",
+              "title" : "键入时检查拼写"
+            },
+            {
+              "enabled" : true,
+              "mark" : "✓",
+              "title" : "检查拼写和语法"
+            },
+            {
+              "enabled" : false,
+              "title" : "自动纠正拼写"
+            }
+          ],
+          "title" : "拼写和语法"
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : false,
+              "title" : "显示替换"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : false,
+              "mark" : "✓",
+              "title" : "智能拷贝\/粘贴"
+            },
+            {
+              "enabled" : false,
+              "title" : "智能引号"
+            },
+            {
+              "enabled" : false,
+              "title" : "智能破折号"
+            },
+            {
+              "enabled" : false,
+              "title" : "智能链接"
+            },
+            {
+              "enabled" : false,
+              "mark" : "✓",
+              "title" : "文本替换"
+            }
+          ],
+          "title" : "替换"
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : false,
+              "title" : "变为大写"
+            },
+            {
+              "enabled" : false,
+              "title" : "变为小写"
+            },
+            {
+              "enabled" : false,
+              "title" : "首字母大写"
+            }
+          ],
+          "title" : "转换"
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : true,
+              "title" : "开始朗读"
+            },
+            {
+              "enabled" : false,
+              "title" : "停止朗读"
+            }
+          ],
+          "title" : "语音"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : false,
+              "title" : "通讯录…"
+            },
+            {
+              "enabled" : false,
+              "title" : "密码…"
+            },
+            {
+              "enabled" : false,
+              "title" : "信用卡…"
+            }
+          ],
+          "title" : "自动填充"
+        },
+        {
+          "cmd_char" : "D",
+          "cmd_modifiers" : 24,
+          "enabled" : true,
+          "shortcut" : "D",
+          "title" : "开始听写…"
+        },
+        {
+          "cmd_char" : "E",
+          "cmd_modifiers" : 24,
+          "enabled" : true,
+          "shortcut" : "E",
+          "title" : "表情与符号"
+        }
+      ],
+      "title" : "编辑"
+    },
+    {
+      "items" : [
+        {
+          "enabled" : false,
+          "mark" : "✓",
+          "title" : "始终在全屏幕中显示工具栏"
+        },
+        {
+          "enabled" : true,
+          "title" : "自定义工具栏…"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "始终显示标签页栏"
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : true,
+              "mark" : "✓",
+              "title" : "单独"
+            },
+            {
+              "enabled" : true,
+              "title" : "紧凑"
+            },
+            {
+              "enabled" : true,
+              "title" : "垂直"
+            }
+          ],
+          "title" : "标签页布局"
+        },
+        {
+          "cmd_char" : "B",
+          "cmd_modifiers" : 1,
+          "enabled" : true,
+          "shortcut" : "Shift+Cmd+B",
+          "title" : "显示个人收藏栏"
+        },
+        {
+          "cmd_char" : "\/",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+\/",
+          "title" : "显示状态栏"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "L",
+          "cmd_modifiers" : 1,
+          "enabled" : true,
+          "shortcut" : "Shift+Cmd+L",
+          "title" : "显示边栏"
+        },
+        {
+          "cmd_char" : "1",
+          "cmd_modifiers" : 4,
+          "enabled" : true,
+          "shortcut" : "Ctrl+Cmd+1",
+          "title" : "显示书签边栏"
+        },
+        {
+          "cmd_char" : "2",
+          "cmd_modifiers" : 4,
+          "enabled" : true,
+          "shortcut" : "Ctrl+Cmd+2",
+          "title" : "显示阅读列表边栏"
+        },
+        {
+          "enabled" : true,
+          "title" : "显示“与你共享”"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "R",
+          "cmd_modifiers" : 1,
+          "enabled" : true,
+          "shortcut" : "Shift+Cmd+R",
+          "title" : "显示阅读器"
+        },
+        {
+          "cmd_char" : "\\",
+          "cmd_modifiers" : 1,
+          "enabled" : true,
+          "shortcut" : "Shift+Cmd+\\",
+          "title" : "显示标签页概览"
+        },
+        {
+          "cmd_char" : "L",
+          "cmd_modifiers" : 2,
+          "enabled" : false,
+          "shortcut" : "Opt+Cmd+L",
+          "title" : "显示下载项"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : ".",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+.",
+          "title" : "停止"
+        },
+        {
+          "cmd_char" : "R",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+R",
+          "title" : "重新加载页面"
+        },
+        {
+          "cmd_char" : "R",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+R",
+          "title" : "从来源重新加载页面"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : true,
+              "title" : "翻译成简体中文"
+            },
+            {
+              "enabled" : false,
+              "title" : "翻译成英语"
+            },
+            {
+              "enabled" : true,
+              "title" : "首选语言…"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : false,
+              "title" : "显示原始网页"
+            },
+            {
+              "enabled" : false,
+              "title" : "报告翻译问题"
+            }
+          ],
+          "title" : "翻译"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "0",
+          "cmd_modifiers" : 0,
+          "enabled" : false,
+          "shortcut" : "Cmd+0",
+          "title" : "实际大小"
+        },
+        {
+          "cmd_char" : "+",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd++",
+          "title" : "放大"
+        },
+        {
+          "cmd_char" : "+",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd++",
+          "title" : "使文本变大"
+        },
+        {
+          "cmd_char" : "-",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+-",
+          "title" : "缩小"
+        },
+        {
+          "cmd_char" : "-",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+-",
+          "title" : "使文本变小"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : true,
+              "mark" : "✓",
+              "title" : "默认"
+            },
+            {
+              "enabled" : true,
+              "title" : "简体中文(GB 2312)"
+            },
+            {
+              "enabled" : true,
+              "title" : "简体中文(HZ GB 2312)"
+            },
+            {
+              "enabled" : true,
+              "title" : "中文(GB 18030)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "Unicode (UTF-8)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "西文(ISO Latin 1)"
+            },
+            {
+              "enabled" : true,
+              "title" : "西文(Mac OS Roman)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "日文(Shift JIS)"
+            },
+            {
+              "enabled" : true,
+              "title" : "日文(ISO 2022-JP)"
+            },
+            {
+              "enabled" : true,
+              "title" : "日文(EUC)"
+            },
+            {
+              "enabled" : true,
+              "title" : "日文(Shift JIS X0213)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "繁体中文(Big 5)"
+            },
+            {
+              "enabled" : true,
+              "title" : "繁体中文(Big 5 HKSCS)"
+            },
+            {
+              "enabled" : true,
+              "title" : "繁体中文(Windows, DOS)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "韩文(ISO 2022-KR)"
+            },
+            {
+              "enabled" : true,
+              "title" : "韩文(Mac OS)"
+            },
+            {
+              "enabled" : true,
+              "title" : "韩文(Windows, DOS)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "阿拉伯文(ISO 8859-6)"
+            },
+            {
+              "enabled" : true,
+              "title" : "阿拉伯文(Windows)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "希伯来文(ISO 8859-8)"
+            },
+            {
+              "enabled" : true,
+              "title" : "希伯来文(Windows)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "希腊文(ISO 8859-7)"
+            },
+            {
+              "enabled" : true,
+              "title" : "希腊文(Windows)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "西里尔文(ISO 8859-5)"
+            },
+            {
+              "enabled" : true,
+              "title" : "西里尔文(Mac OS)"
+            },
+            {
+              "enabled" : true,
+              "title" : "西里尔文(KOI8-R)"
+            },
+            {
+              "enabled" : true,
+              "title" : "西里尔文(Windows)"
+            },
+            {
+              "enabled" : true,
+              "title" : "乌克兰文(KOI8-U)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "泰文(Windows, DOS)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "中欧语系(ISO Latin 2)"
+            },
+            {
+              "enabled" : true,
+              "title" : "中欧语系(Mac OS)"
+            },
+            {
+              "enabled" : true,
+              "title" : "中欧语系(Windows Latin 2)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "越南文(Windows)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "土耳其文(ISO Latin 5)"
+            },
+            {
+              "enabled" : true,
+              "title" : "土耳其文(Windows Latin 5)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "中欧语系(ISO Latin 4)"
+            },
+            {
+              "enabled" : true,
+              "title" : "波罗的海文(Windows)"
+            }
+          ],
+          "title" : "文本编码"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "F",
+          "cmd_modifiers" : 24,
+          "enabled" : true,
+          "shortcut" : "F",
+          "title" : "进入全屏幕"
+        }
+      ],
+      "title" : "显示"
+    },
+    {
+      "items" : [
+        {
+          "cmd_char" : "Y",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+Y",
+          "title" : "显示所有历史记录"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "[",
+          "cmd_modifiers" : 0,
+          "enabled" : false,
+          "shortcut" : "Cmd+[",
+          "title" : "返回"
+        },
+        {
+          "cmd_char" : "]",
+          "cmd_modifiers" : 0,
+          "enabled" : false,
+          "shortcut" : "Cmd+]",
+          "title" : "前进"
+        },
+        {
+          "cmd_char" : "H",
+          "cmd_modifiers" : 1,
+          "enabled" : true,
+          "shortcut" : "Shift+Cmd+H",
+          "title" : "主页"
+        },
+        {
+          "cmd_char" : "S",
+          "cmd_modifiers" : 2,
+          "enabled" : false,
+          "shortcut" : "Opt+Cmd+S",
+          "title" : "返回搜索结果"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : false,
+          "title" : "最近关闭"
+        },
+        {
+          "cmd_char" : "T",
+          "cmd_modifiers" : 1,
+          "enabled" : false,
+          "shortcut" : "Shift+Cmd+T",
+          "title" : "重新打开上次关闭的窗口或标签页"
+        },
+        {
+          "enabled" : true,
+          "title" : "重新打开上次的所有窗口"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "Apple — Test"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "清除历史记录…"
+        },
+        {
+          "enabled" : true,
+          "title" : "清除历史记录但保留网站数据…"
+        }
+      ],
+      "title" : "历史记录"
+    },
+    {
+      "items" : [
+        {
+          "enabled" : true,
+          "title" : "显示起始页"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "显示书签"
+        },
+        {
+          "cmd_char" : "B",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+B",
+          "title" : "编辑书签"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "D",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+D",
+          "title" : "添加书签…"
+        },
+        {
+          "enabled" : false,
+          "title" : "为打开的标签页添加书签…"
+        },
+        {
+          "enabled" : true,
+          "title" : "添加书签文件夹"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "D",
+          "cmd_modifiers" : 1,
+          "enabled" : true,
+          "shortcut" : "Shift+Cmd+D",
+          "title" : "添加到阅读列表"
+        },
+        {
+          "enabled" : false,
+          "title" : "将打开的标签页添加到阅读列表"
+        },
+        {
+          "enabled" : false,
+          "title" : "选择阅读列表中的上一个项目"
+        },
+        {
+          "enabled" : false,
+          "title" : "选择阅读列表中的下一个项目"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "cmd_char" : "1",
+              "cmd_modifiers" : 2,
+              "enabled" : true,
+              "shortcut" : "Opt+Cmd+1",
+              "title" : "Apple"
+            },
+            {
+              "cmd_char" : "2",
+              "cmd_modifiers" : 2,
+              "enabled" : true,
+              "shortcut" : "Opt+Cmd+2",
+              "title" : "iCloud"
+            },
+            {
+              "cmd_char" : "3",
+              "cmd_modifiers" : 2,
+              "enabled" : true,
+              "shortcut" : "Opt+Cmd+3",
+              "title" : "百度"
+            },
+            {
+              "cmd_char" : "4",
+              "cmd_modifiers" : 2,
+              "enabled" : true,
+              "shortcut" : "Opt+Cmd+4",
+              "title" : "搜狗"
+            },
+            {
+              "cmd_char" : "5",
+              "cmd_modifiers" : 2,
+              "enabled" : true,
+              "shortcut" : "Opt+Cmd+5",
+              "title" : "360搜索"
+            },
+            {
+              "cmd_char" : "6",
+              "cmd_modifiers" : 2,
+              "enabled" : true,
+              "shortcut" : "Opt+Cmd+6",
+              "title" : "必应"
+            },
+            {
+              "cmd_char" : "7",
+              "cmd_modifiers" : 2,
+              "enabled" : true,
+              "shortcut" : "Opt+Cmd+7",
+              "title" : "百度百科"
+            },
+            {
+              "cmd_char" : "8",
+              "cmd_modifiers" : 2,
+              "enabled" : true,
+              "shortcut" : "Opt+Cmd+8",
+              "title" : "QQ空间"
+            },
+            {
+              "cmd_char" : "9",
+              "cmd_modifiers" : 2,
+              "enabled" : true,
+              "shortcut" : "Opt+Cmd+9",
+              "title" : "新浪微博"
+            },
+            {
+              "enabled" : true,
+              "title" : "领英"
+            },
+            {
+              "enabled" : true,
+              "title" : "大众点评"
+            },
+            {
+              "enabled" : true,
+              "title" : "猫途鹰"
+            },
+            {
+              "enabled" : true,
+              "title" : "新浪网"
+            },
+            {
+              "enabled" : true,
+              "title" : "优酷"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "在新标签页中打开"
+            },
+            {
+              "enabled" : true,
+              "title" : "替换标签页"
+            }
+          ],
+          "title" : "个人收藏"
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : false,
+              "title" : "文件夹中没有书签"
+            }
+          ],
+          "title" : "标签页组个人收藏"
+        }
+      ],
+      "title" : "书签"
+    },
+    {
+      "items" : [
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : true,
+              "title" : "夸克网盘 (7.7.0.839)"
+            },
+            {
+              "enabled" : true,
+              "title" : "Google Chrome (159.0.8154.113)"
+            },
+            {
+              "enabled" : true,
+              "title" : "Helium (0.23.4.1)"
+            },
+            {
+              "enabled" : true,
+              "title" : "Safarium (26.0)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "iPhone 17"
+            },
+            {
+              "enabled" : true,
+              "title" : "iPhone 17 Pro"
+            },
+            {
+              "enabled" : true,
+              "title" : "iPhone 17 Pro Max"
+            },
+            {
+              "enabled" : true,
+              "title" : "iPhone 17e"
+            },
+            {
+              "enabled" : true,
+              "title" : "iPhone Air"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "iPad (A16)"
+            },
+            {
+              "enabled" : true,
+              "title" : "iPad Air 11-inch (M4)"
+            },
+            {
+              "enabled" : true,
+              "title" : "iPad Air 13-inch (M4)"
+            },
+            {
+              "enabled" : true,
+              "title" : "iPad mini (A17 Pro)"
+            },
+            {
+              "enabled" : true,
+              "title" : "iPad Pro 11-inch (M5)"
+            },
+            {
+              "enabled" : true,
+              "title" : "iPad Pro 13-inch (M5)"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "添加模拟器…"
+            }
+          ],
+          "title" : "页面打开方式"
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : true,
+              "mark" : "✓",
+              "title" : "默认（自动选取）"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "Safari浏览器 27.3.1"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "Safari浏览器 — iOS 26.4 — iPhone"
+            },
+            {
+              "enabled" : true,
+              "title" : "Safari浏览器 — iPadOS 26.4 — iPad mini"
+            },
+            {
+              "enabled" : true,
+              "title" : "Safari浏览器 — iPadOS 26.4 — iPad"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "Microsoft Edge — macOS"
+            },
+            {
+              "enabled" : true,
+              "title" : "Microsoft Edge — Windows"
+            },
+            {
+              "enabled" : true,
+              "title" : "Microsoft Edge — Android"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "Google Chrome — macOS"
+            },
+            {
+              "enabled" : true,
+              "title" : "Google Chrome — Windows"
+            },
+            {
+              "enabled" : true,
+              "title" : "Google Chrome — Android"
+            },
+            {
+              "enabled" : true,
+              "title" : "Google Chrome — ChromeOS"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "Firefox — macOS"
+            },
+            {
+              "enabled" : true,
+              "title" : "Firefox — Windows"
+            },
+            {
+              "enabled" : true,
+              "title" : "Firefox — Android"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : true,
+              "title" : "其他…"
+            }
+          ],
+          "title" : "用户代理"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : false,
+              "title" : "无可检查的应用程序"
+            },
+            {
+              "separator" : true
+            }
+          ],
+          "title" : "milo’s iMac\nmacOS 26.7.5"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "检查App和设备"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : false,
+              "title" : "没有服务工作线程"
+            }
+          ],
+          "title" : "服务工作线程"
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : false,
+              "title" : "无网页扩展背景内容"
+            }
+          ],
+          "title" : "网页扩展背景内容"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "R",
+          "cmd_modifiers" : 4,
+          "enabled" : true,
+          "shortcut" : "Ctrl+Cmd+R",
+          "title" : "进入响应式设计模式"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "I",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+I",
+          "title" : "显示网页检查器"
+        },
+        {
+          "cmd_char" : "I",
+          "cmd_modifiers" : 3,
+          "enabled" : true,
+          "shortcut" : "Opt+Shift+Cmd+I",
+          "title" : "连接网页检查器"
+        },
+        {
+          "cmd_char" : "C",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+C",
+          "title" : "显示JavaScript控制台"
+        },
+        {
+          "cmd_char" : "U",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+U",
+          "title" : "显示页面源文件"
+        },
+        {
+          "cmd_char" : "A",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+A",
+          "title" : "显示页面资源"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "T",
+          "cmd_modifiers" : 3,
+          "enabled" : true,
+          "shortcut" : "Opt+Shift+Cmd+T",
+          "title" : "开始时间线录制"
+        },
+        {
+          "cmd_char" : "C",
+          "cmd_modifiers" : 1,
+          "enabled" : true,
+          "shortcut" : "Shift+Cmd+C",
+          "title" : "开始选择元素"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "cmd_char" : "E",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+E",
+          "title" : "清空缓存"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "获取Safari Technology Preview"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "开发者设置…"
+        },
+        {
+          "enabled" : true,
+          "title" : "功能开关…"
+        }
+      ],
+      "title" : "开发"
+    },
+    {
+      "items" : [
+        {
+          "cmd_char" : "M",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+M",
+          "title" : "最小化"
+        },
+        {
+          "cmd_char" : "M",
+          "cmd_modifiers" : 2,
+          "enabled" : true,
+          "shortcut" : "Opt+Cmd+M",
+          "title" : "全部最小化"
+        },
+        {
+          "enabled" : true,
+          "title" : "缩放"
+        },
+        {
+          "enabled" : true,
+          "title" : "全部缩放"
+        },
+        {
+          "cmd_char" : "F",
+          "cmd_modifiers" : 28,
+          "enabled" : true,
+          "shortcut" : "Ctrl+F",
+          "title" : "填充"
+        },
+        {
+          "cmd_char" : "C",
+          "cmd_modifiers" : 28,
+          "enabled" : true,
+          "shortcut" : "Ctrl+C",
+          "title" : "居中"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : false,
+              "title" : "二等分"
+            },
+            {
+              "cmd_modifiers" : 28,
+              "cmd_virtual_key" : 123,
+              "enabled" : true,
+              "shortcut" : "Ctrl+Left",
+              "title" : "左侧"
+            },
+            {
+              "cmd_modifiers" : 28,
+              "cmd_virtual_key" : 124,
+              "enabled" : true,
+              "shortcut" : "Ctrl+Right",
+              "title" : "右侧"
+            },
+            {
+              "cmd_modifiers" : 28,
+              "cmd_virtual_key" : 126,
+              "enabled" : true,
+              "shortcut" : "Ctrl+Up",
+              "title" : "顶部"
+            },
+            {
+              "cmd_modifiers" : 28,
+              "cmd_virtual_key" : 125,
+              "enabled" : true,
+              "shortcut" : "Ctrl+Down",
+              "title" : "底部"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : false,
+              "title" : "四等分"
+            },
+            {
+              "enabled" : true,
+              "title" : "左上"
+            },
+            {
+              "enabled" : true,
+              "title" : "右上"
+            },
+            {
+              "enabled" : true,
+              "title" : "左下"
+            },
+            {
+              "enabled" : true,
+              "title" : "右下"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "enabled" : false,
+              "title" : "排列"
+            },
+            {
+              "cmd_modifiers" : 29,
+              "cmd_virtual_key" : 123,
+              "enabled" : true,
+              "shortcut" : "Ctrl+Shift+Left",
+              "title" : "左侧与右侧"
+            },
+            {
+              "cmd_modifiers" : 31,
+              "cmd_virtual_key" : 123,
+              "enabled" : true,
+              "shortcut" : "Ctrl+Opt+Shift+Left",
+              "title" : "左侧与四等分"
+            },
+            {
+              "cmd_modifiers" : 29,
+              "cmd_virtual_key" : 124,
+              "enabled" : true,
+              "shortcut" : "Ctrl+Shift+Right",
+              "title" : "右侧与左侧"
+            },
+            {
+              "cmd_modifiers" : 31,
+              "cmd_virtual_key" : 124,
+              "enabled" : true,
+              "shortcut" : "Ctrl+Opt+Shift+Right",
+              "title" : "右侧与四等分"
+            },
+            {
+              "cmd_modifiers" : 29,
+              "cmd_virtual_key" : 126,
+              "enabled" : true,
+              "shortcut" : "Ctrl+Shift+Up",
+              "title" : "顶部与底部"
+            },
+            {
+              "cmd_modifiers" : 31,
+              "cmd_virtual_key" : 126,
+              "enabled" : true,
+              "shortcut" : "Ctrl+Opt+Shift+Up",
+              "title" : "顶部与四等分"
+            },
+            {
+              "cmd_modifiers" : 29,
+              "cmd_virtual_key" : 125,
+              "enabled" : true,
+              "shortcut" : "Ctrl+Shift+Down",
+              "title" : "底部与顶部"
+            },
+            {
+              "cmd_modifiers" : 31,
+              "cmd_virtual_key" : 125,
+              "enabled" : true,
+              "shortcut" : "Ctrl+Opt+Shift+Down",
+              "title" : "底部与四等分"
+            },
+            {
+              "enabled" : true,
+              "title" : "四等分"
+            },
+            {
+              "separator" : true
+            },
+            {
+              "cmd_char" : "R",
+              "cmd_modifiers" : 28,
+              "enabled" : false,
+              "shortcut" : "Ctrl+R",
+              "title" : "恢复上一个大小"
+            }
+          ],
+          "title" : "移动与调整大小"
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : true,
+              "title" : "屏幕左侧"
+            },
+            {
+              "enabled" : true,
+              "title" : "屏幕右侧"
+            }
+          ],
+          "title" : "全屏幕平铺"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : false,
+          "title" : "从组中移除窗口"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "移到“内建视网膜显示器(1)”"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "submenu" : [
+            {
+              "enabled" : true,
+              "title" : "按标题"
+            },
+            {
+              "enabled" : true,
+              "title" : "按网站"
+            }
+          ],
+          "title" : "标签页排列方式"
+        },
+        {
+          "cmd_char" : "\t",
+          "cmd_modifiers" : 13,
+          "cmd_virtual_key" : 48,
+          "enabled" : false,
+          "shortcut" : "Ctrl+Shift+\t",
+          "title" : "显示上一个标签页"
+        },
+        {
+          "cmd_char" : "\t",
+          "cmd_modifiers" : 12,
+          "cmd_virtual_key" : 48,
+          "enabled" : false,
+          "shortcut" : "Ctrl+\t",
+          "title" : "显示下一个标签页"
+        },
+        {
+          "cmd_char" : "",
+          "cmd_modifiers" : 1,
+          "cmd_virtual_key" : 126,
+          "enabled" : false,
+          "shortcut" : "Shift+Cmd+",
+          "title" : "前往上一个标签页组"
+        },
+        {
+          "cmd_char" : "",
+          "cmd_modifiers" : 1,
+          "cmd_virtual_key" : 125,
+          "enabled" : false,
+          "shortcut" : "Shift+Cmd+",
+          "title" : "前往下一个标签页组"
+        },
+        {
+          "enabled" : true,
+          "title" : "固定标签页"
+        },
+        {
+          "enabled" : true,
+          "title" : "复制标签页"
+        },
+        {
+          "enabled" : false,
+          "title" : "将标签页移到新窗口"
+        },
+        {
+          "enabled" : false,
+          "title" : "合并所有窗口"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "静音此标签页"
+        },
+        {
+          "enabled" : false,
+          "title" : "静音其他标签页"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "前置全部窗口"
+        },
+        {
+          "enabled" : true,
+          "title" : "排在前面"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "mark" : "✓",
+          "title" : "Apple — Test"
+        }
+      ],
+      "title" : "窗口"
+    },
+    {
+      "items" : [
+        {
+          "cmd_char" : "?",
+          "cmd_modifiers" : 0,
+          "enabled" : true,
+          "shortcut" : "Cmd+?",
+          "title" : "Safari浏览器帮助"
+        },
+        {
+          "separator" : true
+        },
+        {
+          "enabled" : true,
+          "title" : "版权声明"
+        }
+      ],
+      "title" : "帮助"
+    }
+  ],
+  "os_version" : "Version 26.7.5 (Build 25G450)",
+  "source_app" : "com.apple.Safari"
+}

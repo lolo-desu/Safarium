@@ -143,15 +143,38 @@ public struct SafariCompactTabStripView: View {
         let tabs = windowState.visibleTabs
         let isFocused = windowState.isAddressBarFocused
         if tabs.count <= 1 {
-            // Native macOS 26 Safari single-tab compact look: 512pt centered floating URL pill, zero outer track
+            // Photo A: Single-tab Compact wraps the 30pt (r=15pt) active URL pill inside the 512x36pt (r=18pt, 3pt concentric inset)
+            // adaptive soft outer track so unfocused shows Photo A's 3pt outer border and focusing fills it with zero outer frame jump!
             let targetWidth: CGFloat = SafariMetrics.Toolbar.addressBarIdealWidth
             SafariAddressBarView(
                 appState: appState,
                 windowState: windowState,
-                isCompactMode: false
+                isCompactMode: true
             )
+            .frame(height: SafariMetrics.TabBar.compactActiveHeight)
+            .padding(SafariMetrics.TabBar.compactTrackEdgeInset)
             .frame(minWidth: 160, idealWidth: targetWidth, maxWidth: targetWidth)
-            .frame(height: SafariMetrics.Toolbar.addressBarHeight)
+            .frame(height: SafariMetrics.TabBar.compactTrackHeight)
+            .background {
+                Capsule()
+                    .fill(
+                        colorScheme == .dark
+                            ? Color.white.opacity(0.085)
+                            : Color.black.opacity(0.058)
+                    )
+                    .overlay {
+                        if windowState.isPrivate {
+                            Capsule()
+                                .fill(SafariColors.privateModeChromeTint.opacity(0.22))
+                        }
+                    }
+            }
+            .shadow(
+                color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.04),
+                radius: 6,
+                x: 0,
+                y: 1.5
+            )
         } else {
             GeometryReader { geo in
                 let availableSpan = max(0, geo.size.width)

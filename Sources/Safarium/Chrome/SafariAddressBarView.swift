@@ -354,9 +354,9 @@ public struct SafariAddressBarView: View {
     private var leadingControls: some View {
         if windowState.isAddressBarFocused {
             EmptyView()
-        } else if isCompactMode {
-            // Compact active tab: hover close button on far left
-            if isHovering, let onCloseTab, windowState.visibleTabs.count > 1 {
+        } else if isCompactMode, windowState.visibleTabs.count > 1 {
+            // Compact multi-tab active pill: hover close button on far left
+            if isHovering, let onCloseTab {
                 Button(action: onCloseTab) {
                     Image(systemName: "xmark")
                         .font(.system(size: 8.5, weight: .bold))
@@ -369,7 +369,7 @@ public struct SafariAddressBarView: View {
             } else {
                 Color.clear.frame(width: 16, height: 1)
             }
-        } else if let tab = activeTab, !tab.isStartPage {
+        } else if !isCompactMode, let tab = activeTab, !tab.isStartPage {
             // Separate mode on webpage: native macOS 26 Page Menu / Site Info button on left
             Button {
                 windowState.isSiteInfoPopoverPresented.toggle()

@@ -13,9 +13,14 @@ public struct SafariSidebarView: View {
     @State private var isNewGroupSheetPresented: Bool = false
     @State private var renamingGroup: TabGroup? = nil
     @State private var isShowingSharedWithYou: Bool = false
+    @State private var isSidebarFocused: Bool = false
 
     private var isActiveWindow: Bool {
         controlActiveState != .inactive
+    }
+
+    private var isEmphasizedSelection: Bool {
+        isSidebarFocused && isActiveWindow && !windowState.isAddressBarFocused
     }
 
     private var sectionHeaderColor: Color {
@@ -77,6 +82,19 @@ public struct SafariSidebarView: View {
             if newSection != .tabGroups {
                 isShowingSharedWithYou = false
             }
+        }
+        .onChange(of: windowState.isAddressBarFocused) { _, focused in
+            if focused {
+                isSidebarFocused = false
+            }
+        }
+        .onChange(of: windowState.isSidebarVisible) { _, visible in
+            if !visible {
+                isSidebarFocused = false
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .safariumWebViewDidReceiveFocus)) { _ in
+            isSidebarFocused = false
         }
         .sheet(isPresented: $isNewGroupSheetPresented) {
             TabGroupEditorSheet(mode: .create, initialName: "", initialIcon: "square.on.square") { name, icon in
@@ -179,24 +197,33 @@ public struct SafariSidebarView: View {
 
         return ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 2) {
-                // Primary Window / Start Page Row (28pt height, r=8pt pill, cy=67.5pt)
+                // Primary Window / Start Page Row (30pt height, r=8pt pill, cy=67.75pt)
+                // Vivid native #007AFF solid-blue pill with white icon/text when sidebar has focus (Photo B),
+                // softening to translucent gray pill + blue text when unfocused/Start Page (`active/06-sidebar-clean.png`).
                 SidebarSelectableRow(
                     icon: "desktopcomputer",
                     title: primaryRowTitle,
                     isSelected: windowState.selectedTabGroupId == nil,
+                    isEmphasized: isEmphasizedSelection,
                     hierarchicalIcon: true
                 ) {
+                    isSidebarFocused = true
+                    appState.dismissAddressBarFocus(in: windowState)
                     appState.selectTabGroup(nil, in: windowState)
                 }
 
-                // Indented open tabs under current window (clean 28pt regular rows — NO heavy second box!)
+                // Indented open tabs under current window (clean 30pt regular rows — NO heavy second box!)
                 ForEach(ungroupedTabs) { tab in
                     SidebarTabChildRow(
                         tab: tab,
                         favicon: appState.favicon(for: tab.urlString),
                         isActive: windowState.activeTabId == tab.id,
                         hasSiblings: ungroupedTabs.count > 1,
-                        onSelect: { appState.selectTab(tab.id, in: windowState) },
+                        onSelect: {
+                            isSidebarFocused = true
+                            appState.dismissAddressBarFocus(in: windowState)
+                            appState.selectTab(tab.id, in: windowState)
+                        },
                         onClose: { appState.closeTab(tab.id, in: windowState) }
                     )
                 }
@@ -219,8 +246,11 @@ public struct SafariSidebarView: View {
                             title: group.name,
                             count: groupTabs.count,
                             isSelected: windowState.selectedTabGroupId == group.id,
+                            isEmphasized: isEmphasizedSelection,
                             isExpanded: isExpanded,
                             onSelect: {
+                                isSidebarFocused = true
+                                appState.dismissAddressBarFocus(in: windowState)
                                 appState.selectTabGroup(group.id, in: windowState)
                                 expandedGroupIds.insert(group.id)
                             },
@@ -236,6 +266,8 @@ public struct SafariSidebarView: View {
                         )
                         .contextMenu {
                             Button("切换到此组") {
+                                isSidebarFocused = true
+                                appState.dismissAddressBarFocus(in: windowState)
                                 appState.selectTabGroup(group.id, in: windowState)
                             }
                             Button("在此组中新建标签页") {
@@ -256,7 +288,11 @@ public struct SafariSidebarView: View {
                                     favicon: appState.favicon(for: tab.urlString),
                                     isActive: windowState.activeTabId == tab.id,
                                     hasSiblings: groupTabs.count > 1,
-                                    onSelect: { appState.selectTab(tab.id, in: windowState) },
+                                    onSelect: {
+                                        isSidebarFocused = true
+                                        appState.dismissAddressBarFocus(in: windowState)
+                                        appState.selectTab(tab.id, in: windowState)
+                                    },
                                     onClose: { appState.closeTab(tab.id, in: windowState) }
                                 )
                             }
@@ -264,7 +300,7 @@ public struct SafariSidebarView: View {
                     }
                 }
 
-                // "已保存" section (0.0–0.5pt locked to `active/06-sidebar-clean.png` & Photo 2: cy=137.75, rows 164/196/228)
+                // "已保存" section (0.0–0.5pt locked to `active/06-sidebar-clean.png` & Photo B: cy=137.75, rows 164/196/228)
                 Text("已保存")
                     .font(SafariTypography.sidebarSectionHeader)
                     .foregroundStyle(sectionHeaderColor)
@@ -277,6 +313,8 @@ public struct SafariSidebarView: View {
                     title: "书签",
                     isSelected: false
                 ) {
+                    isSidebarFocused = true
+                    appState.dismissAddressBarFocus(in: windowState)
                     withAnimation(SafariAnimation.sidebarToggle) {
                         windowState.sidebarSection = .bookmarks
                     }
@@ -287,6 +325,8 @@ public struct SafariSidebarView: View {
                     title: "阅读列表",
                     isSelected: false
                 ) {
+                    isSidebarFocused = true
+                    appState.dismissAddressBarFocus(in: windowState)
                     withAnimation(SafariAnimation.sidebarToggle) {
                         windowState.sidebarSection = .readingList
                     }
@@ -298,6 +338,8 @@ public struct SafariSidebarView: View {
                     isSelected: false,
                     hierarchicalIcon: true
                 ) {
+                    isSidebarFocused = true
+                    appState.dismissAddressBarFocus(in: windowState)
                     withAnimation(SafariAnimation.sidebarToggle) {
                         isShowingSharedWithYou = true
                     }
@@ -333,6 +375,7 @@ struct SidebarSelectableRow: View {
     let title: String
     var badgeCount: Int? = nil
     let isSelected: Bool
+    var isEmphasized: Bool = false
     var hierarchicalIcon: Bool = false
     let action: () -> Void
 
@@ -344,7 +387,14 @@ struct SidebarSelectableRow: View {
         controlActiveState != .inactive
     }
 
+    private var showsSolidBlueSelection: Bool {
+        isSelected && isEmphasized && isActiveWindow
+    }
+
     private var selectedPillFill: Color {
+        if showsSolidBlueSelection {
+            return Color.accentColor
+        }
         if isActiveWindow {
             return colorScheme == .dark ? Color.white.opacity(0.07) : Color.primary.opacity(0.048)
         }
@@ -352,6 +402,9 @@ struct SidebarSelectableRow: View {
     }
 
     private var iconColor: Color {
+        if showsSolidBlueSelection {
+            return .white
+        }
         if isSelected {
             return isActiveWindow ? Color.accentColor : Color.accentColor.opacity(0.58)
         }
@@ -363,6 +416,9 @@ struct SidebarSelectableRow: View {
     }
 
     private var labelColor: Color {
+        if showsSolidBlueSelection {
+            return .white
+        }
         if isSelected {
             return isActiveWindow ? Color.accentColor : Color.accentColor.opacity(0.58)
         }
@@ -384,7 +440,7 @@ struct SidebarSelectableRow: View {
                     .frame(width: 18, alignment: .center)
 
                 Text(title)
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.system(size: 13, weight: showsSolidBlueSelection ? .medium : .regular))
                     .foregroundStyle(labelColor)
                     .lineLimit(1)
 
@@ -393,7 +449,7 @@ struct SidebarSelectableRow: View {
                 if let badgeCount, badgeCount > 0 {
                     Text("\(badgeCount)")
                         .font(.system(size: 11))
-                        .foregroundStyle(SafariColors.secondaryText)
+                        .foregroundStyle(showsSolidBlueSelection ? Color.white.opacity(0.85) : SafariColors.secondaryText)
                         .monospacedDigit()
                 }
             }
@@ -412,6 +468,7 @@ struct SidebarSelectableRow: View {
         }
         .buttonStyle(.plain)
         .animation(SafariAnimation.hover, value: isHovered)
+        .animation(SafariAnimation.hover, value: showsSolidBlueSelection)
         .onHover { isHovered = $0 }
     }
 }
@@ -421,6 +478,7 @@ private struct SidebarGroupHeaderRow: View {
     let title: String
     let count: Int
     let isSelected: Bool
+    let isEmphasized: Bool
     let isExpanded: Bool
     let onSelect: () -> Void
     let onToggleExpand: () -> Void
@@ -433,7 +491,14 @@ private struct SidebarGroupHeaderRow: View {
         controlActiveState != .inactive
     }
 
+    private var showsSolidBlueSelection: Bool {
+        isSelected && isEmphasized && isActiveWindow
+    }
+
     private var selectedPillFill: Color {
+        if showsSolidBlueSelection {
+            return Color.accentColor
+        }
         if isActiveWindow {
             return colorScheme == .dark ? Color.white.opacity(0.07) : Color.primary.opacity(0.048)
         }
@@ -441,6 +506,9 @@ private struct SidebarGroupHeaderRow: View {
     }
 
     private var iconColor: Color {
+        if showsSolidBlueSelection {
+            return .white
+        }
         if isSelected {
             return isActiveWindow ? Color.accentColor : Color.accentColor.opacity(0.58)
         }
@@ -452,6 +520,9 @@ private struct SidebarGroupHeaderRow: View {
     }
 
     private var labelColor: Color {
+        if showsSolidBlueSelection {
+            return .white
+        }
         if isSelected {
             return isActiveWindow ? Color.accentColor : Color.accentColor.opacity(0.58)
         }
@@ -463,7 +534,11 @@ private struct SidebarGroupHeaderRow: View {
             Button(action: onToggleExpand) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.55 : 0.35))
+                    .foregroundStyle(
+                        showsSolidBlueSelection
+                            ? Color.white.opacity(0.90)
+                            : Color.primary.opacity(isActiveWindow ? 0.55 : 0.35)
+                    )
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .frame(width: 12, height: 24)
                     .contentShape(Rectangle())
@@ -478,7 +553,7 @@ private struct SidebarGroupHeaderRow: View {
                         .frame(width: 18, alignment: .center)
 
                     Text(title)
-                        .font(.system(size: 13, weight: .regular))
+                        .font(.system(size: 13, weight: showsSolidBlueSelection ? .medium : .regular))
                         .foregroundStyle(labelColor)
                         .lineLimit(1)
 
@@ -487,7 +562,7 @@ private struct SidebarGroupHeaderRow: View {
                     if count > 0 {
                         Text("\(count)")
                             .font(.system(size: 11))
-                            .foregroundStyle(SafariColors.secondaryText)
+                            .foregroundStyle(showsSolidBlueSelection ? Color.white.opacity(0.85) : SafariColors.secondaryText)
                             .monospacedDigit()
                     }
                 }
@@ -506,6 +581,7 @@ private struct SidebarGroupHeaderRow: View {
                 )
         )
         .animation(SafariAnimation.hover, value: isHovered)
+        .animation(SafariAnimation.hover, value: showsSolidBlueSelection)
         .onHover { isHovered = $0 }
     }
 }

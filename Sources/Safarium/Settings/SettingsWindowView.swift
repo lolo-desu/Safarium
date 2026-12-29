@@ -7,6 +7,7 @@ public struct SettingsWindowView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var settingsStore: SettingsStore
     @Environment(\.controlActiveState) private var controlActiveState
+    @Namespace private var tabSelectionNamespace
     @State private var isHelpAlertPresented: Bool = false
 
     public init(appState: AppState, settingsStore: SettingsStore) {
@@ -16,10 +17,6 @@ public struct SettingsWindowView: View {
 
     private var titleForeground: Color {
         SafariColors.primaryText.opacity(controlActiveState == .inactive ? 0.28 : 0.64)
-    }
-
-    private var targetWindowSize: NSSize {
-        Self.nativeWindowSize(for: appState.selectedSettingsPane)
     }
 
     /// Exact native macOS 26.7.5 Safari Settings dimensions measured from `docs/safari-ref/active/11..16`.
@@ -45,35 +42,15 @@ public struct SettingsWindowView: View {
 
             Divider()
 
-            // Active Settings Pane
+            // Active Settings Pane with clean 0.18s opacity crossfade
             ZStack(alignment: .bottomTrailing) {
-                Group {
-                    switch appState.selectedSettingsPane {
-                    case .general:
-                        GeneralSettingsPane(appState: appState, settingsStore: settingsStore)
-                    case .tabs:
-                        TabsSettingsPane(settingsStore: settingsStore)
-                    case .autoFill:
-                        AutoFillSettingsPane(settingsStore: settingsStore)
-                    case .passwords:
-                        PasswordsSettingsPane()
-                    case .search:
-                        SearchSettingsPane(settingsStore: settingsStore)
-                    case .security:
-                        SecuritySettingsPane(settingsStore: settingsStore)
-                    case .privacy:
-                        PrivacySettingsPane(appState: appState, settingsStore: settingsStore)
-                    case .websites:
-                        WebsitesSettingsPane(settingsStore: settingsStore)
-                    case .profiles:
-                        ProfilesSettingsPane(appState: appState)
-                    case .extensions:
-                        ExtensionsSettingsPane(settingsStore: settingsStore)
-                    case .advanced:
-                        AdvancedSettingsPane(appState: appState, settingsStore: settingsStore)
-                    }
+                ZStack(alignment: .top) {
+                    activePaneView
+                        .id(appState.selectedSettingsPane)
+                        .transition(.opacity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .animation(.easeInOut(duration: 0.18), value: appState.selectedSettingsPane)
 
                 // Genuine AppKit macOS 26 circular "?" help button (center at right=32pt, bottom=32pt -> 0.2pt locked)
                 NativeSafariHelpButton {
@@ -88,12 +65,39 @@ public struct SettingsWindowView: View {
         .frame(width: SafariMetrics.Settings.windowWidth)
         .frame(maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
-        .background(SettingsWindowFrameSynchronizer(targetSize: targetWindowSize))
         .ignoresSafeArea(.all)
         .alert("Safarium \(appState.selectedSettingsPane.displayName)设置", isPresented: $isHelpAlertPresented) {
             Button("好", role: .cancel) {}
         } message: {
             Text(helpMessage(for: appState.selectedSettingsPane))
+        }
+    }
+
+    @ViewBuilder
+    private var activePaneView: some View {
+        switch appState.selectedSettingsPane {
+        case .general:
+            GeneralSettingsPane(appState: appState, settingsStore: settingsStore)
+        case .tabs:
+            TabsSettingsPane(settingsStore: settingsStore)
+        case .autoFill:
+            AutoFillSettingsPane(settingsStore: settingsStore)
+        case .passwords:
+            PasswordsSettingsPane()
+        case .search:
+            SearchSettingsPane(settingsStore: settingsStore)
+        case .security:
+            SecuritySettingsPane(settingsStore: settingsStore)
+        case .privacy:
+            PrivacySettingsPane(appState: appState, settingsStore: settingsStore)
+        case .websites:
+            WebsitesSettingsPane(settingsStore: settingsStore)
+        case .profiles:
+            ProfilesSettingsPane(appState: appState)
+        case .extensions:
+            ExtensionsSettingsPane(settingsStore: settingsStore)
+        case .advanced:
+            AdvancedSettingsPane(appState: appState, settingsStore: settingsStore)
         }
     }
 
@@ -103,9 +107,10 @@ public struct SettingsWindowView: View {
                 ForEach(SettingsPaneKind.allCases) { pane in
                     SettingsToolbarTabButton(
                         pane: pane,
-                        isSelected: appState.selectedSettingsPane == pane
+                        isSelected: appState.selectedSettingsPane == pane,
+                        namespace: tabSelectionNamespace
                     ) {
-                        withAnimation(SafariAnimation.hover) {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                             appState.selectedSettingsPane = pane
                         }
                     }
@@ -144,60 +149,20 @@ public struct SettingsWindowView: View {
     }
 }
 
-// MARK: - Native Top-Pinned Per-Pane NSWindow Resizer (836pt x Exact Pane Height)
-
-private struct SettingsWindowFrameSynchronizer: NSViewRepresentable {
-    let targetSize: NSSize
-
-    func makeNSView(context: Context) -> FrameSyncView {
-        let view = FrameSyncView()
-        view.targetSize = targetSize
-        return view
-    }
-
-    func updateNSView(_ nsView: FrameSyncView, context: Context) {
-        nsView.targetSize = targetSize
-        nsView.syncWindowFrameIfNeeded(animated: true)
-    }
-
-    final class FrameSyncView: NSView {
-        var targetSize: NSSize = NSSize(width: 836, height: 509)
-        private var hasAppliedInitialFrame = false
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard window != nil else { return }
-            syncWindowFrameIfNeeded(animated: false)
-            hasAppliedInitialFrame = true
-        }
-
-        func syncWindowFrameIfNeeded(animated: Bool) {
-            guard let win = window else { return }
-            let current = win.frame
-            if abs(current.width - targetSize.width) < 0.5 && abs(current.height - targetSize.height) < 0.5 {
-                return
-            }
-            let newOriginY = current.maxY - targetSize.height
-            let newFrame = NSRect(
-                x: current.origin.x,
-                y: newOriginY,
-                width: targetSize.width,
-                height: targetSize.height
-            )
-            win.setFrame(newFrame, display: true, animate: animated && hasAppliedInitialFrame)
-        }
-    }
-}
-
-// MARK: - Native macOS 26 Liquid Glass Selected Tab Button (56.2pt Exact Uniform Pitch)
+// MARK: - Native macOS 26 Gliding Liquid Glass Selected Tab Button (56.2pt Exact Uniform Pitch)
 
 private struct SettingsToolbarTabButton: View {
     let pane: SettingsPaneKind
     let isSelected: Bool
+    let namespace: Namespace.ID
     let action: () -> Void
 
     @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
+
+    private static let selectedCardCornerRadius: CGFloat = 14
+    private static let selectedTabGlassID = "settingsSelectedTab"
 
     private var isWindowActive: Bool {
         controlActiveState != .inactive
@@ -218,50 +183,79 @@ private struct SettingsToolbarTabButton: View {
     }
 
     private var cardShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: SafariMetrics.Settings.tabButtonCornerRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: Self.selectedCardCornerRadius, style: .continuous)
     }
 
     var body: some View {
         Button(action: action) {
-            tabContent
-                .modifier(SelectedTabGlassModifier(isSelected: isSelected, isHovered: isHovered, shape: cardShape))
-                .contentShape(cardShape)
+            ZStack {
+                if isSelected {
+                    selectedTabCard
+                        .matchedGeometryEffect(id: Self.selectedTabGlassID, in: namespace)
+                } else if isHovered {
+                    cardShape
+                        .fill(SafariColors.capsuleHoverBackground)
+                        .frame(width: 55, height: 53)
+                }
+
+                VStack(spacing: 2.5) {
+                    Image(systemName: pane.systemImage)
+                        .font(.system(size: 21, weight: .light))
+                        .foregroundStyle(iconForeground)
+                        .frame(height: 25)
+
+                    Text(pane.displayName)
+                        .font(SafariTypography.settingsTabLabel)
+                        .foregroundStyle(labelForeground)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .frame(width: 55, height: 53)
+            }
+            .contentShape(cardShape)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .frame(width: 56.2, height: 54)
     }
 
-    private var tabContent: some View {
-        VStack(spacing: 2.5) {
-            Image(systemName: pane.systemImage)
-                .font(.system(size: 21, weight: .light))
-                .foregroundStyle(iconForeground)
-                .frame(height: 25)
-
-            Text(pane.displayName)
-                .font(SafariTypography.settingsTabLabel)
-                .foregroundStyle(labelForeground)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-        }
-        .frame(width: 55, height: 53)
-    }
-}
-
-private struct SelectedTabGlassModifier: ViewModifier {
-    let isSelected: Bool
-    let isHovered: Bool
-    let shape: RoundedRectangle
-
     @ViewBuilder
-    func body(content: Content) -> some View {
-        if isSelected {
-            content.safariGlass(.regular, in: shape)
-        } else if isHovered {
-            content.background(SafariColors.capsuleHoverBackground, in: shape)
+    private var selectedTabCard: some View {
+        if #available(macOS 26.0, *) {
+            if isWindowActive {
+                // Active macOS 26 Tahoe elevated pure-white floating Liquid Glass card matching active/11..12
+                cardShape
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.white)
+                    .glassEffect(
+                        .regular.tint(colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.75)),
+                        in: cardShape
+                    )
+                    .glassEffectID(Self.selectedTabGlassID, in: namespace)
+                    .shadow(
+                        color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.085),
+                        radius: 9,
+                        x: 0,
+                        y: 3
+                    )
+                    .frame(width: 55, height: 53)
+            } else {
+                // Inactive macOS 26 subtle soft-gray selected card matching inactive/11..16
+                cardShape
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.045))
+                    .glassEffect(.identity, in: cardShape)
+                    .glassEffectID(Self.selectedTabGlassID, in: namespace)
+                    .frame(width: 55, height: 53)
+            }
         } else {
-            content
+            cardShape
+                .fill(isWindowActive ? SafariColors.settingsSelectedTabBackground : SafariColors.capsuleHoverBackground)
+                .shadow(
+                    color: Color.black.opacity(isWindowActive ? (colorScheme == .dark ? 0.26 : 0.085) : 0),
+                    radius: 8,
+                    x: 0,
+                    y: 2.5
+                )
+                .frame(width: 55, height: 53)
         }
     }
 }

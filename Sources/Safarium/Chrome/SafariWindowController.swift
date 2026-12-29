@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import QuartzCore
 import SwiftUI
 
 // MARK: - Display Placement Helper (Supports SAFARIUM_LAUNCH_DISPLAY=secondary)
@@ -457,8 +458,21 @@ public final class SettingsWindowController: NSWindowController {
         let topY = newFrame.maxY
         newFrame.size = target
         newFrame.origin.y = topY - target.height
-        if abs(win.frame.width - newFrame.width) > 0.5 || abs(win.frame.height - newFrame.height) > 0.5 {
-            win.setFrame(newFrame, display: true, animate: animated)
+        guard abs(win.frame.width - newFrame.width) > 0.5 || abs(win.frame.height - newFrame.height) > 0.5 else {
+            return
+        }
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                win.animator().setFrame(newFrame, display: true)
+            } completionHandler: { [weak win] in
+                Task { @MainActor in
+                    (win as? SafariSettingsWindow)?.positionSettingsTrafficLights()
+                }
+            }
+        } else {
+            win.setFrame(newFrame, display: true, animate: false)
             (win as? SafariSettingsWindow)?.positionSettingsTrafficLights()
         }
     }
@@ -501,6 +515,12 @@ public struct SafariRootWindowView: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
     public var onSuggestionsFrameChanged: (CGRect) -> Void
+
+    // Lightweight 1-screen GPU-composited horizontal tab-switch slide state
+    @State private var slideActiveToken: UUID? = nil
+    @State private var outgoingOffsetX: CGFloat = 0
+    @State private var incomingOffsetX: CGFloat = 0
+    @State private var slideCleanupTask: Task<Void, Never>? = nil
 
     public init(
         appState: AppState,
@@ -548,16 +568,57 @@ public struct SafariRootWindowView: View {
 
                 // Main Content + Top Liquid Glass Chrome
                 ZStack(alignment: .top) {
-                    mainViewport
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    GeometryReader { vpGeo in
+                        let vpWidth = vpGeo.size.width
+                        ZStack(alignment: .topLeading) {
+                            // Live incoming tab viewport (GPU-transformed horizontally during 1-screen tab slide; zero CEF resize!)
+                            mainViewport
+                                .frame(width: vpGeo.size.width, height: vpGeo.size.height)
+                                .offset(x: incomingOffsetX)
 
-                    // Tab Overview Overlay (Shift+Cmd+\) — native Safari zoom-out/zoom-in spring transition
+                            // Lightweight outgoing tab snapshot overlay sliding out 1 screen width
+                            if slideActiveToken != nil,
+                               let outgoingImg = windowState.outgoingTabSnapshot
+                            {
+                                let isOutgoingStart = windowState.outgoingTabWasStartPage
+                                let topInset: CGFloat = isOutgoingStart ? 0 : topChromeHeight
+                                let leadingGutter: CGFloat = (!isOutgoingStart && windowState.isSidebarVisible) ? 8 : 0
+                                Image(nsImage: outgoingImg)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(
+                                        width: max(1, vpGeo.size.width - leadingGutter),
+                                        height: max(1, vpGeo.size.height - topInset),
+                                        alignment: .topLeading
+                                    )
+                                    .clipped()
+                                    .padding(.top, topInset)
+                                    .padding(.leading, leadingGutter)
+                                    .offset(x: outgoingOffsetX)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .frame(width: vpGeo.size.width, height: vpGeo.size.height)
+                        .clipped()
+                        .onChange(of: windowState.tabSwitchID) { _, newToken in
+                            triggerTabSwitchSlide(token: newToken, viewportWidth: vpWidth)
+                        }
+                        .onChange(of: windowState.isTabOverviewVisible) { _, visible in
+                            if visible {
+                                slideCleanupTask?.cancel()
+                                slideCleanupTask = nil
+                                slideActiveToken = nil
+                                outgoingOffsetX = 0
+                                incomingOffsetX = 0
+                                windowState.clearTabSwitchTransition()
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    // Tab Overview Overlay (Shift+Cmd+\) — TabOverviewView owns 100% of native Hero card shrink/expand motion!
                     if windowState.isTabOverviewVisible {
                         TabOverviewView(appState: appState, windowState: windowState)
-                            .transition(.asymmetric(
-                                insertion: .opacity.combined(with: .scale(scale: 1.05)),
-                                removal: .opacity.combined(with: .scale(scale: 0.96))
-                            ))
                             .zIndex(3.5)
                     }
 
@@ -634,7 +695,6 @@ public struct SafariRootWindowView: View {
         .background(SafariColors.startPageBackground)
         .ignoresSafeArea(.all)
         .animation(SafariAnimation.sidebarToggle, value: windowState.isSidebarVisible)
-        .animation(SafariAnimation.tabOverview, value: windowState.isTabOverviewVisible)
         .animation(SafariAnimation.tabSwitch, value: showSeparateTabBar)
         .animation(SafariAnimation.popover, value: windowState.isFindBarVisible)
         .sheet(item: $windowState.pendingJSDialog) { request in
@@ -646,6 +706,49 @@ public struct SafariRootWindowView: View {
             HTTPAuthSheetView(request: request) {
                 windowState.pendingHTTPAuth = nil
             }
+        }
+    }
+
+    private func triggerTabSwitchSlide(token: UUID, viewportWidth: CGFloat) {
+        let dir = windowState.tabSwitchDirection
+        guard dir != 0,
+              !windowState.isTabOverviewVisible,
+              windowState.outgoingTabSnapshot != nil,
+              viewportWidth > 40
+        else {
+            slideCleanupTask?.cancel()
+            slideCleanupTask = nil
+            slideActiveToken = nil
+            outgoingOffsetX = 0
+            incomingOffsetX = 0
+            windowState.clearTabSwitchTransition()
+            return
+        }
+
+        // Always strictly 1 screen width even when jumping across multiple tabs
+        let travel = viewportWidth
+        slideCleanupTask?.cancel()
+        slideActiveToken = token
+
+        var snapTx = Transaction()
+        snapTx.disablesAnimations = true
+        withTransaction(snapTx) {
+            outgoingOffsetX = 0
+            incomingOffsetX = CGFloat(dir) * travel
+        }
+
+        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.24)) {
+            outgoingOffsetX = -CGFloat(dir) * travel
+            incomingOffsetX = 0
+        }
+
+        slideCleanupTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(260))
+            guard !Task.isCancelled, slideActiveToken == token else { return }
+            slideActiveToken = nil
+            outgoingOffsetX = 0
+            incomingOffsetX = 0
+            windowState.clearTabSwitchTransition()
         }
     }
 
@@ -665,6 +768,8 @@ public struct SafariRootWindowView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            // Crisp 8pt breathing gutter between floating sidebar right edge and webpage content (Photo B!)
+            .padding(.leading, windowState.isSidebarVisible ? 8 : 0)
             .transaction { $0.animation = nil }
         }
     }

@@ -23,6 +23,101 @@ struct SafariWindowDragBackground: NSViewRepresentable {
     }
 }
 
+/// Retains the active `NSSharingServicePicker` and injects Safari's native custom share actions
+/// (`拷贝链接`, `添加书签`, `添加到阅读列表`) alongside macOS system sharing services without ever
+/// overwriting the clipboard unless the user explicitly clicks `拷贝链接`.
+@MainActor
+private final class SafariSharingCoordinator: NSObject, NSSharingServicePickerDelegate {
+    private var activePicker: NSSharingServicePicker?
+    private var shareURLString: String = ""
+    private var onCopyLink: (() -> Void)?
+    private var onAddBookmark: (() -> Void)?
+    private var onAddToReadingList: (() -> Void)?
+
+    func present(
+        url: URL,
+        urlString: String,
+        relativeTo anchorView: NSView,
+        onCopyLink: @escaping () -> Void,
+        onAddBookmark: @escaping () -> Void,
+        onAddToReadingList: @escaping () -> Void
+    ) {
+        self.shareURLString = urlString
+        self.onCopyLink = onCopyLink
+        self.onAddBookmark = onAddBookmark
+        self.onAddToReadingList = onAddToReadingList
+
+        let picker = NSSharingServicePicker(items: [url])
+        picker.delegate = self
+        self.activePicker = picker
+
+        // Anchor directly beneath the Share toolbar button regardless of flippedness
+        let edge: NSRectEdge = anchorView.isFlipped ? .maxY : .minY
+        picker.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: edge)
+    }
+
+    nonisolated func sharingServicePicker(
+        _ sharingServicePicker: NSSharingServicePicker,
+        sharingServicesForItems items: [Any],
+        proposedSharingServices proposedServices: [NSSharingService]
+    ) -> [NSSharingService] {
+        var custom: [NSSharingService] = []
+
+        let copyIcon = NSImage(systemSymbolName: "link", accessibilityDescription: "拷贝链接") ?? NSImage()
+        let copyService = NSSharingService(title: "拷贝链接", image: copyIcon, alternateImage: nil) { [weak self] in
+            Task { @MainActor in self?.onCopyLink?() }
+        }
+        custom.append(copyService)
+
+        let bookmarkIcon = NSImage(systemSymbolName: "book", accessibilityDescription: "添加书签") ?? NSImage()
+        let bookmarkService = NSSharingService(title: "添加书签", image: bookmarkIcon, alternateImage: nil) { [weak self] in
+            Task { @MainActor in self?.onAddBookmark?() }
+        }
+        custom.append(bookmarkService)
+
+        let rlIcon = NSImage(systemSymbolName: "eyeglasses", accessibilityDescription: "添加到阅读列表") ?? NSImage()
+        let rlService = NSSharingService(title: "添加到阅读列表", image: rlIcon, alternateImage: nil) { [weak self] in
+            Task { @MainActor in self?.onAddToReadingList?() }
+        }
+        custom.append(rlService)
+
+        return custom + proposedServices
+    }
+
+    nonisolated func sharingServicePicker(
+        _ sharingServicePicker: NSSharingServicePicker,
+        didChoose service: NSSharingService?
+    ) {
+        Task { @MainActor [weak self] in
+            self?.activePicker = nil
+        }
+    }
+}
+
+/// Non-interactive anchor `NSView` attached directly behind the Share toolbar button so
+/// `NSSharingServicePicker` opens cleanly right beneath the Share icon.
+private final class ShareAnchorBox: ObservableObject {
+    weak var view: NSView?
+}
+
+private struct ShareAnchorView: NSViewRepresentable {
+    let box: ShareAnchorBox
+
+    final class PassThroughAnchorNSView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> PassThroughAnchorNSView {
+        let v = PassThroughAnchorNSView()
+        box.view = v
+        return v
+    }
+
+    func updateNSView(_ nsView: PassThroughAnchorNSView, context: Context) {
+        box.view = nsView
+    }
+}
+
 /// Pixel-accurate macOS 26 Tahoe 52pt Modular Liquid Glass Toolbar.
 /// Matches native Safari 26 exact capsule geometry, centered URL pill alignment (window-centered on Start Page
 /// and Separate mode!), pure `.glassEffect(.regular, in: Capsule())` capsules, and full modular customization.
@@ -32,6 +127,9 @@ public struct SafariToolbarView: View {
 
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.colorScheme) private var colorScheme
+
+    @StateObject private var shareAnchorBox = ShareAnchorBox()
+    @State private var sharingCoordinator = SafariSharingCoordinator()
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -312,12 +410,47 @@ public struct SafariToolbarView: View {
                 .padding(.horizontal, SafariMetrics.Toolbar.horizontalEdgePadding)
 
                 // Dead-center Unified Address / Search Pill (centered in the viewport just like Safari 26!)
-                SafariAddressBarView(
-                    appState: appState,
-                    windowState: windowState,
-                    isCompactMode: false
-                )
-                .frame(width: addressBarWidth)
+                if settings.tabBarLayout == .compact {
+                    // Single-tab Compact outer track capsule (`36pt`, `r=18pt`, `3.0pt` concentric gap around `30pt` pill — Photo A!)
+                    // Zero outer frame size jump when focusing/unfocusing on Start Page or single webpage!
+                    let trackFill = colorScheme == .dark
+                        ? Color.white.opacity(0.085)
+                        : Color.black.opacity(0.058)
+                    let edgePad = SafariMetrics.TabBar.compactTrackEdgeInset
+
+                    SafariAddressBarView(
+                        appState: appState,
+                        windowState: windowState,
+                        isCompactMode: true
+                    )
+                    .frame(height: SafariMetrics.TabBar.compactActiveHeight)
+                    .padding(edgePad)
+                    .frame(width: addressBarWidth, height: SafariMetrics.TabBar.compactTrackHeight)
+                    .background {
+                        ZStack {
+                            Capsule()
+                                .fill(trackFill)
+                            if windowState.isPrivate {
+                                Capsule()
+                                    .fill(SafariColors.privateModeChromeTint.opacity(0.28))
+                            }
+                        }
+                        .shadow(
+                            color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.04),
+                            radius: 6,
+                            x: 0,
+                            y: 1.5
+                        )
+                        .allowsHitTesting(false)
+                    }
+                } else {
+                    SafariAddressBarView(
+                        appState: appState,
+                        windowState: windowState,
+                        isCompactMode: false
+                    )
+                    .frame(width: addressBarWidth)
+                }
             }
         }
     }
@@ -561,6 +694,7 @@ public struct SafariToolbarView: View {
             ) {
                 shareActivePage()
             }
+            .background(ShareAnchorView(box: shareAnchorBox))
 
         case .newTab:
             ToolbarIconButton(
@@ -587,9 +721,8 @@ public struct SafariToolbarView: View {
                 if !windowState.isTabOverviewVisible {
                     appState.captureActiveTabThumbnail(in: windowState)
                 }
-                withAnimation(SafariAnimation.tabOverview) {
-                    windowState.isTabOverviewVisible.toggle()
-                }
+                // Let TabOverviewView's Hero card geometry animation drive enter/exit motion cleanly
+                windowState.isTabOverviewVisible.toggle()
             }
 
         case .extensions:
@@ -644,22 +777,30 @@ public struct SafariToolbarView: View {
     }
 
     private func shareActivePage() {
-        guard let tab = activeTab else { return }
-        let shareText = tab.isStartPage ? "Safarium" : tab.urlString
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(shareText, forType: .string)
+        guard let tab = activeTab, !tab.isStartPage, let url = URL(string: tab.urlString) else { return }
+        guard let anchorView = shareAnchorBox.view ?? NSApp.keyWindow?.contentView else { return }
 
-        if let url = URL(string: tab.urlString),
-           !tab.isStartPage,
-           let contentView = NSApp.keyWindow?.contentView
-        {
-            let picker = NSSharingServicePicker(items: [url])
-            let rect = NSRect(x: contentView.bounds.width - 140, y: contentView.bounds.height - 52, width: 1, height: 1)
-            picker.show(relativeTo: rect, of: contentView, preferredEdge: .minY)
-        } else {
-            windowState.showToast("已复制链接到剪贴板")
-        }
+        let urlString = tab.urlString
+        let pageTitle = tab.displayTitle
+
+        sharingCoordinator.present(
+            url: url,
+            urlString: urlString,
+            relativeTo: anchorView,
+            onCopyLink: {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(urlString, forType: .string)
+                windowState.showToast("已拷贝链接")
+            },
+            onAddBookmark: {
+                appState.addBookmark(title: pageTitle, urlString: urlString)
+                windowState.showToast("已添加到书签")
+            },
+            onAddToReadingList: {
+                appState.addCurrentPageToReadingList(in: windowState)
+            }
+        )
     }
 }
 

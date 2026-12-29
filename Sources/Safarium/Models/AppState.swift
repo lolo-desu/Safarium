@@ -46,6 +46,18 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
     // Transient UI toast
     @Published public var statusToastMessage: String?
 
+    // Lightweight 1-screen horizontal tab-switch slide transition state
+    @Published public var tabSwitchDirection: Int = 0
+    @Published public var outgoingTabSnapshot: NSImage? = nil
+    @Published public var outgoingTabWasStartPage: Bool = false
+    @Published public var tabSwitchID: UUID = UUID()
+
+    public func clearTabSwitchTransition() {
+        tabSwitchDirection = 0
+        outgoingTabSnapshot = nil
+        outgoingTabWasStartPage = false
+    }
+
     public init(id: UUID = UUID(), isPrivate: Bool = false, appState: AppState) {
         self.id = id
         self.isPrivate = isPrivate
@@ -307,16 +319,40 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         guard let targetWindow = window ?? primaryWindow else { return }
         guard let idx = targetWindow.tabs.firstIndex(where: { $0.id == tabId }) else { return }
 
-        // Hide previous engine tab (capturing thumbnail first for Tab Overview)
+        let wasOverviewVisible = targetWindow.isTabOverviewVisible
+        let prevVisible = targetWindow.visibleTabs
+        let oldVisibleIdx = targetWindow.activeTabId.flatMap { aid in
+            prevVisible.firstIndex(where: { $0.id == aid })
+        }
+        let newVisibleIdx = prevVisible.firstIndex(where: { $0.id == tabId })
+
+        // Hide previous engine tab (capturing thumbnail first for Tab Overview & 1-screen slide)
         if let prevId = targetWindow.activeTabId,
            prevId != tabId,
-           let prevTab = targetWindow.tabs.first(where: { $0.id == prevId }),
-           let prevHandle = prevTab.engineHandle
+           let prevTab = targetWindow.tabs.first(where: { $0.id == prevId })
         {
-            if !prevTab.isStartPage {
-                captureThumbnail(for: prevId, in: targetWindow)
+            if !wasOverviewVisible, let oIdx = oldVisibleIdx, let nIdx = newVisibleIdx, oIdx != nIdx {
+                let dir = nIdx > oIdx ? 1 : -1
+                let cachedSnap: NSImage?
+                if prevTab.isStartPage {
+                    cachedSnap = nil
+                } else {
+                    cachedSnap = tabThumbnails[prevId] ?? captureSynchronousFallbackThumbnail(for: prevTab)
+                }
+                targetWindow.outgoingTabSnapshot = cachedSnap
+                targetWindow.outgoingTabWasStartPage = prevTab.isStartPage
+                targetWindow.tabSwitchDirection = dir
+                targetWindow.tabSwitchID = UUID()
+            } else {
+                targetWindow.clearTabSwitchTransition()
             }
-            engine.hideTab(prevHandle)
+
+            if let prevHandle = prevTab.engineHandle {
+                if !prevTab.isStartPage {
+                    captureThumbnail(for: prevId, in: targetWindow)
+                }
+                engine.hideTab(prevHandle)
+            }
         }
 
         targetWindow.tabs[idx].lastAccessedAt = Date()
@@ -1361,22 +1397,27 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
 
         // Fast synchronous fallback if host view already has cached AppKit content
         if tabThumbnails[tabId] == nil,
-           let hostView = engine.view(for: handle),
-           hostView.window != nil
+           let fallback = captureSynchronousFallbackThumbnail(for: tab)
         {
-            let bounds = hostView.bounds
-            if bounds.width > 40, bounds.height > 40,
-               let rep = hostView.bitmapImageRepForCachingDisplay(in: bounds)
-            {
-                hostView.cacheDisplay(in: bounds, to: rep)
-                let raw = NSImage(size: bounds.size)
-                raw.addRepresentation(rep)
-                let scaled = Self.downscaleThumbnail(raw, maxWidth: 546, maxHeight: 360)
-                if Self.imageHasNonTrivialContent(scaled) {
-                    tabThumbnails[tabId] = scaled
-                }
-            }
+            tabThumbnails[tabId] = fallback
         }
+    }
+
+    private func captureSynchronousFallbackThumbnail(for tab: TabItem) -> NSImage? {
+        guard !tab.isStartPage,
+              let handle = tab.engineHandle,
+              let hostView = engine.view(for: handle),
+              hostView.window != nil
+        else { return nil }
+        let bounds = hostView.bounds
+        guard bounds.width > 40, bounds.height > 40,
+              let rep = hostView.bitmapImageRepForCachingDisplay(in: bounds)
+        else { return nil }
+        hostView.cacheDisplay(in: bounds, to: rep)
+        let raw = NSImage(size: bounds.size)
+        raw.addRepresentation(rep)
+        let scaled = Self.downscaleThumbnail(raw, maxWidth: 546, maxHeight: 360)
+        return Self.imageHasNonTrivialContent(scaled) ? scaled : nil
     }
 
     private static func downscaleThumbnail(_ image: NSImage, maxWidth: CGFloat, maxHeight: CGFloat) -> NSImage {
