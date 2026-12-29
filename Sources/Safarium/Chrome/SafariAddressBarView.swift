@@ -516,6 +516,7 @@ public struct SafariAddressBarView: View {
                 .frame(maxWidth: .infinity, maxHeight: 20)
             }
             .frame(maxWidth: .infinity)
+            .transition(.identity)
         } else {
             // Pure SwiftUI Button exposes genuine AXButton and passes full-capsule hit-testing
             // over SafariWindowDragBackground without NSViewRepresentable glass portal interference!
@@ -571,6 +572,7 @@ public struct SafariAddressBarView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("地址和搜索栏")
+            .transition(.identity)
         }
     }
 
@@ -744,16 +746,20 @@ public struct SafariSearchSuggestionsOverlay: View {
                 // Anchor exact `verticalOffset` (4.5pt) cleanly below the outer edge of the 3.5pt blue focus ring
                 let topY = pill.maxY + SafariMetrics.Toolbar.focusRingWidth + SafariMetrics.Suggestions.verticalOffset
                 let maxCardHeight = min(SafariMetrics.Suggestions.maxHeight, max(180, winGeo.size.height - topY - 16))
+                let needsScroll = estimatedSuggestionsHeight(for: currentSections) > maxCardHeight
 
-                ViewThatFits(in: .vertical) {
-                    suggestionCardContent(sections: currentSections, flatItems: flatItems)
-                    ScrollView(.vertical, showsIndicators: false) {
+                Group {
+                    if needsScroll {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            suggestionCardContent(sections: currentSections, flatItems: flatItems)
+                        }
+                        .frame(height: maxCardHeight)
+                    } else {
                         suggestionCardContent(sections: currentSections, flatItems: flatItems)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(height: maxCardHeight)
                 }
                 .frame(width: cardWidth)
-                .frame(maxHeight: maxCardHeight)
                 .clipShape(RoundedRectangle(cornerRadius: SafariMetrics.Suggestions.cornerRadius, style: .continuous))
                 .safariGlassCard(cornerRadius: SafariMetrics.Suggestions.cornerRadius, style: .popover)
                     .overlay {
@@ -783,6 +789,22 @@ public struct SafariSearchSuggestionsOverlay: View {
                     .onAppear { onDropdownFrameChanged(.zero) }
             }
         }
+    }
+
+    private func estimatedSuggestionsHeight(for sections: [AddressBarSuggestionSection]) -> CGFloat {
+        var total: CGFloat = 10
+        for (secIdx, section) in sections.enumerated() {
+            if secIdx > 0 {
+                total += 9
+            }
+            total += (secIdx == 0 ? SafariMetrics.Suggestions.sectionHeaderTopPadding : 4) + 16 + 5
+            for item in section.items {
+                total += item.subtitle.isEmpty
+                    ? SafariMetrics.Suggestions.rowHeightSingle
+                    : SafariMetrics.Suggestions.rowHeightDouble
+            }
+        }
+        return total
     }
 
     private func suggestionCardContent(
