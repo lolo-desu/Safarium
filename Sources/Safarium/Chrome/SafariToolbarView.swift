@@ -81,7 +81,22 @@ private final class SafariSharingCoordinator: NSObject, NSSharingServicePickerDe
         }
         custom.append(rlService)
 
-        return custom + proposedServices
+        // Filter out macOS's built-in "Add to Reading List" service so our Safarium Reading List action isn't duplicated
+        var excludedTitles: Set<String> = [
+            "添加到阅读列表",
+            "添加到“阅读列表”",
+            "加入阅读列表",
+            "Add to Reading List",
+        ]
+        if let builtInReadingList = NSSharingService(named: .addToSafariReadingList) {
+            excludedTitles.insert(builtInReadingList.title)
+            excludedTitles.insert(builtInReadingList.menuItemTitle)
+        }
+        let filteredProposed = proposedServices.filter { service in
+            !excludedTitles.contains(service.title) && !excludedTitles.contains(service.menuItemTitle)
+        }
+
+        return custom + filteredProposed
     }
 
     nonisolated func sharingServicePicker(

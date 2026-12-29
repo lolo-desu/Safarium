@@ -102,17 +102,15 @@ public struct SettingsWindowView: View {
     }
 
     private var settingsToolbarStrip: some View {
-        SafariGlassContainer(spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(SettingsPaneKind.allCases) { pane in
-                    SettingsToolbarTabButton(
-                        pane: pane,
-                        isSelected: appState.selectedSettingsPane == pane,
-                        namespace: tabSelectionNamespace
-                    ) {
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-                            appState.selectedSettingsPane = pane
-                        }
+        HStack(spacing: 0) {
+            ForEach(SettingsPaneKind.allCases) { pane in
+                SettingsToolbarTabButton(
+                    pane: pane,
+                    isSelected: appState.selectedSettingsPane == pane,
+                    namespace: tabSelectionNamespace
+                ) {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                        appState.selectedSettingsPane = pane
                     }
                 }
             }
@@ -188,29 +186,27 @@ private struct SettingsToolbarTabButton: View {
 
     var body: some View {
         Button(action: action) {
-            ZStack {
+            VStack(spacing: 2.5) {
+                Image(systemName: pane.systemImage)
+                    .font(.system(size: 21, weight: .light))
+                    .foregroundStyle(iconForeground)
+                    .frame(height: 25)
+
+                Text(pane.displayName)
+                    .font(SafariTypography.settingsTabLabel)
+                    .foregroundStyle(labelForeground)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .frame(width: 55, height: 50)
+            .background {
                 if isSelected {
                     selectedTabCard
                         .matchedGeometryEffect(id: Self.selectedTabGlassID, in: namespace)
                 } else if isHovered {
                     cardShape
                         .fill(SafariColors.capsuleHoverBackground)
-                        .frame(width: 55, height: 53)
                 }
-
-                VStack(spacing: 2.5) {
-                    Image(systemName: pane.systemImage)
-                        .font(.system(size: 21, weight: .light))
-                        .foregroundStyle(iconForeground)
-                        .frame(height: 25)
-
-                    Text(pane.displayName)
-                        .font(SafariTypography.settingsTabLabel)
-                        .foregroundStyle(labelForeground)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .frame(width: 55, height: 53)
             }
             .contentShape(cardShape)
         }
@@ -221,41 +217,20 @@ private struct SettingsToolbarTabButton: View {
 
     @ViewBuilder
     private var selectedTabCard: some View {
-        if #available(macOS 26.0, *) {
-            if isWindowActive {
-                // Active macOS 26 Tahoe elevated pure-white floating Liquid Glass card matching active/11..12
-                cardShape
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.white)
-                    .glassEffect(
-                        .regular.tint(colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.75)),
-                        in: cardShape
-                    )
-                    .glassEffectID(Self.selectedTabGlassID, in: namespace)
-                    .shadow(
-                        color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.085),
-                        radius: 9,
-                        x: 0,
-                        y: 3
-                    )
-                    .frame(width: 55, height: 53)
-            } else {
-                // Inactive macOS 26 subtle soft-gray selected card matching inactive/11..16
-                cardShape
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.045))
-                    .glassEffect(.identity, in: cardShape)
-                    .glassEffectID(Self.selectedTabGlassID, in: namespace)
-                    .frame(width: 55, height: 53)
-            }
-        } else {
+        if isWindowActive {
+            // Pure floating white/elevated card with soft ambient drop shadow (matches active/11..12 without occluding foreground icon/text)
             cardShape
-                .fill(isWindowActive ? SafariColors.settingsSelectedTabBackground : SafariColors.capsuleHoverBackground)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.white)
                 .shadow(
-                    color: Color.black.opacity(isWindowActive ? (colorScheme == .dark ? 0.26 : 0.085) : 0),
+                    color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.085),
                     radius: 8,
                     x: 0,
-                    y: 2.5
+                    y: 2
                 )
-                .frame(width: 55, height: 53)
+        } else {
+            // Inactive subtle soft-gray selected card matching inactive/11..16
+            cardShape
+                .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.045))
         }
     }
 }

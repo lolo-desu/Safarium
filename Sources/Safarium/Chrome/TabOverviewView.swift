@@ -53,13 +53,6 @@ public struct TabOverviewView: View {
             + 33.5
     }
 
-    private var backdropOpacity: Double {
-        switch heroPhase {
-        case .enteringExpanded, .exitingExpanded: return 0.0
-        case .enteringSettling, .resting, .exitingStart: return 1.0
-        }
-    }
-
     private var chromeAndSiblingsOpacity: Double {
         switch heroPhase {
         case .enteringExpanded, .exitingExpanded: return 0.0
@@ -82,10 +75,9 @@ public struct TabOverviewView: View {
         GeometryReader { rootGeo in
             let viewportSize = rootGeo.size
             ZStack(alignment: .topLeading) {
-                // Overview backdrop fades smoothly behind the shrinking/expanding hero card
+                // Solid opaque overview backdrop from frame 0 through final exit frame so live CEF never ghosts underneath the hero card
                 SafariColors.startPageBackground
                     .ignoresSafeArea()
-                    .opacity(backdropOpacity)
                     .onTapGesture {
                         dismissWithHero(in: viewportSize)
                     }
