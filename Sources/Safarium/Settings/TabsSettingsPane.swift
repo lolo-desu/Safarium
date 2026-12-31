@@ -253,6 +253,7 @@ private struct TabLayoutPreviewCard: View {
                     .font(.system(size: 12.5, weight: .regular))
                     .foregroundStyle(SafariColors.primaryText)
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

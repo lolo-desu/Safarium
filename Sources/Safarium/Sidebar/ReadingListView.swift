@@ -230,6 +230,8 @@ private struct ReadingListRow: View {
                                 Image(systemName: item.isRead ? "circle" : "checkmark.circle")
                                     .font(.system(size: 11))
                                     .foregroundStyle(SafariColors.secondaryText)
+                                    .frame(width: 18, height: 18)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .help(item.isRead ? "标为未读" : "标为已读")
@@ -238,6 +240,8 @@ private struct ReadingListRow: View {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(SafariColors.secondaryText)
+                                    .frame(width: 18, height: 18)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .help("移除")
@@ -259,6 +263,7 @@ private struct ReadingListRow: View {
                 RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
                     .fill(isHovered ? SafariColors.capsuleHoverBackground : Color.clear)
             )
+            .contentShape(RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in

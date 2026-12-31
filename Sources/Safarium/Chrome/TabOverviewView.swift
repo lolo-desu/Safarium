@@ -358,6 +358,7 @@ public struct TabOverviewView: View {
                                             x: 0,
                                             y: isHoveringNewTabCard ? 3 : 0
                                         )
+                                        .contentShape(RoundedRectangle(cornerRadius: SafariMetrics.TabOverview.cardCornerRadius, style: .continuous))
                                     }
                                     .buttonStyle(.plain)
                                     .help("新建标签页")

@@ -505,6 +505,10 @@ public struct StartPageView: View {
                 enabled: hasCustomWallpaper,
                 cornerRadius: SafariMetrics.StartPage.privacyCardCornerRadius
             ))
+            .contentShape(RoundedRectangle(cornerRadius: SafariMetrics.StartPage.privacyCardCornerRadius, style: .continuous))
+            .onTapGesture {
+                isPrivacyDetailsSheetPresented = true
+            }
         }
     }
 
@@ -712,6 +716,7 @@ public struct StartPageView: View {
                     tint: isActive ? Color(red: 0.42, green: 0.42, blue: 0.45) : nil,
                     interactive: true
                 )
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -735,8 +740,8 @@ private struct FavoriteTileView: View {
     }
 
     var body: some View {
-        VStack(spacing: 7) {
-            Button(action: onOpen) {
+        Button(action: onOpen) {
+            VStack(spacing: 7) {
                 ZStack {
                     if let favicon {
                         let appearance = StartPageColorHelper.faviconAppearance(for: favicon)
@@ -790,22 +795,23 @@ private struct FavoriteTileView: View {
                     x: 0,
                     y: isHovered ? 2.5 : 1
                 )
-            }
-            .buttonStyle(.plain)
-            .animation(SafariAnimation.hover, value: isHovered)
+                .animation(SafariAnimation.hover, value: isHovered)
 
-            Text(bookmark.title)
-                .font(SafariTypography.favoriteLabel)
-                .foregroundStyle(SafariColors.primaryText)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .frame(width: SafariMetrics.StartPage.favoriteTileWidth, alignment: .top)
+                Text(bookmark.title)
+                    .font(SafariTypography.favoriteLabel)
+                    .foregroundStyle(SafariColors.primaryText)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .frame(width: SafariMetrics.StartPage.favoriteTileWidth, alignment: .top)
+            }
+            .frame(
+                width: SafariMetrics.StartPage.favoriteTileWidth,
+                height: SafariMetrics.StartPage.favoriteTileTotalHeight,
+                alignment: .top
+            )
+            .contentShape(Rectangle())
         }
-        .frame(
-            width: SafariMetrics.StartPage.favoriteTileWidth,
-            height: SafariMetrics.StartPage.favoriteTileTotalHeight,
-            alignment: .top
-        )
+        .buttonStyle(.plain)
         .onHover { hovering in
             if isHovered != hovering {
                 isHovered = hovering
@@ -862,6 +868,7 @@ private struct FrequentlyVisitedCard: View {
                 }
             }
             .modifier(StartPageWallpaperGlassModifier(enabled: useGlassCard, cornerRadius: 14))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -925,6 +932,7 @@ private struct StartPageReadingListCard: View {
                 }
             }
             .modifier(StartPageWallpaperGlassModifier(enabled: useGlassCard, cornerRadius: 14))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -977,6 +985,7 @@ private struct RecentlyClosedRowCard: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if !useGlassCard {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -984,6 +993,7 @@ private struct RecentlyClosedRowCard: View {
                 }
             }
             .modifier(StartPageWallpaperGlassModifier(enabled: useGlassCard, cornerRadius: 12))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -1112,6 +1122,7 @@ private struct FavoriteEditorSheet: View {
                                                     .padding(2)
                                             }
                                         }
+                                        .contentShape(Circle())
                                 }
                                 .buttonStyle(.plain)
                                 .help(swatch.name)

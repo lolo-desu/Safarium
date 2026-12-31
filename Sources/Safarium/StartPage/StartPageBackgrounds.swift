@@ -638,6 +638,7 @@ struct StartPageWallpaperSwatch: View {
                         .padding(5)
                 }
             }
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .help(preset.displayName)
