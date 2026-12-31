@@ -151,6 +151,44 @@ public final class SettingsStore: ObservableObject {
         settings.toolbarConfig.items = items
     }
 
+    /// Inserts or repositions a toolbar item kind cleanly before `targetEntryId` (or at the end if `nil`).
+    public func dropToolbarKind(_ kind: ToolbarItemKind, before targetEntryId: UUID?) {
+        var items = settings.toolbarConfig.items
+        if !kind.allowsMultipleInstances,
+           let existingIdx = items.firstIndex(where: { $0.kind == kind })
+        {
+            let existing = items.remove(at: existingIdx)
+            if let targetEntryId, let destIdx = items.firstIndex(where: { $0.id == targetEntryId }) {
+                items.insert(existing, at: destIdx)
+            } else {
+                items.append(existing)
+            }
+            settings.toolbarConfig.items = items
+            return
+        }
+        let newEntry = ToolbarItemEntry(kind: kind)
+        if let targetEntryId, let destIdx = items.firstIndex(where: { $0.id == targetEntryId }) {
+            items.insert(newEntry, at: destIdx)
+        } else {
+            items.append(newEntry)
+        }
+        settings.toolbarConfig.items = items
+    }
+
+    /// Moves an existing toolbar entry by ID before `targetEntryId` (or to the end if `nil`).
+    public func moveToolbarItem(id sourceId: UUID, before targetEntryId: UUID?) {
+        guard sourceId != targetEntryId else { return }
+        var items = settings.toolbarConfig.items
+        guard let sourceIdx = items.firstIndex(where: { $0.id == sourceId }) else { return }
+        let moved = items.remove(at: sourceIdx)
+        if let targetEntryId, let destIdx = items.firstIndex(where: { $0.id == targetEntryId }) {
+            items.insert(moved, at: destIdx)
+        } else {
+            items.append(moved)
+        }
+        settings.toolbarConfig.items = items
+    }
+
     // MARK: - Extensions Helpers
 
     @discardableResult

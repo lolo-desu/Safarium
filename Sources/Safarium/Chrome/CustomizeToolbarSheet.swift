@@ -1,17 +1,20 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Pixel-accurate macOS 26 Tahoe "自定义工具栏…" Customization Sheet (`10-customize-toolbar-sheet.png`).
-/// Pure native Liquid Glass sheet (`1198×472pt`, `r=22pt`) with zero invented non-Safari chrome:
-/// - Single header: "将喜爱的项目拖入工具栏…"
-/// - 2-row palette of authentic Safari toolbar controls (dimmed when already present, click to add/remove, drag to place)
-/// - Default-set tray ("…或者将默认的一组拖入工具栏。") with icons & labels, click/drag to restore Safari defaults
-/// - Bottom hairline divider + native "完成" pill button.
+/// Native macOS 26 Tahoe Non-Blocking "自定义工具栏…" Drawer (`10-customize-toolbar-sheet.png`).
+/// Sits strictly below the live `52pt`/`90pt` top toolbar so users can:
+/// - Drag ANY component directly onto the live top toolbar (with live blue insertion indicator)
+/// - Drag items on the top toolbar to reorder them
+/// - Drag items OFF the top toolbar down onto this drawer to remove them
+/// - Click / double-click any palette tile as a fast add/remove fallback
+/// - Drag or click the Default Set tray ("…或者将默认的一组拖移到工具栏。") to restore Safari defaults.
 public struct CustomizeToolbarSheet: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.colorScheme) private var colorScheme
+
+    @State private var isRemovalDropTargeted: Bool = false
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -22,88 +25,131 @@ public struct CustomizeToolbarSheet: View {
         appState.settingsStore.settings.toolbarConfig
     }
 
-    private let primaryPaletteRow: [ToolbarItemKind] = [
-        .backForward,
-        .sidebar,
-        .tabGroups,
-        .share,
-        .newTab,
-        .tabOverview,
-        .downloads,
-        .extensions
-    ]
-
-    private let secondaryPaletteRow: [ToolbarItemKind] = [
-        .addressBar,
-        .bookmarks,
-        .readingList,
-        .privateMode,
-        .devTools,
-        .flexibleSpace
+    /// Complete native macOS Safari toolbar component palette (3 clean rows).
+    private let paletteRows: [[ToolbarItemKind]] = [
+        [
+            .sidebar,
+            .tabGroups,
+            .backForward,
+            .extensions,
+            .share,
+            .newTab,
+            .tabOverview
+        ],
+        [
+            .downloads,
+            .bookmarks,
+            .readingList,
+            .history,
+            .privacyReport,
+            .autoFill,
+            .zoom
+        ],
+        [
+            .printPage,
+            .privateMode,
+            .devTools,
+            .space,
+            .flexibleSpace,
+            .addressBar
+        ]
     ]
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Native Safari sheet title (y = 20pt matching active/10-customize-toolbar-sheet.png)
-            Text("将喜爱的项目拖入工具栏…")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
-                .padding(.top, 20)
-                .padding(.horizontal, 26)
+            HStack(alignment: .firstTextBaseline) {
+                Text("将喜爱的项目拖移到工具栏…")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
 
-            // Palette Rows (matching active/10-customize-toolbar-sheet.png 8-col layout)
-            VStack(alignment: .leading, spacing: 24) {
-                HStack(alignment: .top, spacing: 0) {
-                    ForEach(primaryPaletteRow) { kind in
-                        paletteTile(kind: kind)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
+                Spacer()
 
-                HStack(alignment: .top, spacing: 18) {
-                    ForEach(secondaryPaletteRow) { kind in
-                        paletteTile(kind: kind)
-                            .frame(minWidth: kind == .addressBar ? 240 : 72)
-                    }
-                    Spacer(minLength: 0)
+                if isRemovalDropTargeted {
+                    Label("松开以从工具栏移除", systemImage: "trash")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.red.opacity(0.12)))
+                        .transition(.opacity)
+                } else {
+                    Text("可拖移至顶部工具栏排序，拖回此处移除，或点击快速添加")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 8)
             }
-            .padding(.top, 26)
-            .padding(.horizontal, 26)
+            .padding(.top, 18)
+            .padding(.horizontal, 24)
 
-            Spacer(minLength: 16)
+            // 3-Row Full Native Safari Component Palette
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach(Array(paletteRows.enumerated()), id: \.offset) { rowIdx, row in
+                    HStack(alignment: .top, spacing: rowIdx == 2 ? 16 : 0) {
+                        ForEach(row) { kind in
+                            paletteTile(kind: kind)
+                                .frame(
+                                    minWidth: kind == .addressBar ? 220 : 72,
+                                    maxWidth: rowIdx == 2 ? (kind == .addressBar ? 260 : 96) : .infinity
+                                )
+                        }
+                        if rowIdx == 2 {
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 20)
+            .padding(.horizontal, 24)
 
-            // Default-Set Preview Tray (y = 286pt title, y = 316..394pt tray matching active/10-customize-toolbar-sheet.png)
-            VStack(alignment: .leading, spacing: 14) {
-                Text("…或者将默认的一组拖入工具栏。")
+            Spacer(minLength: 14)
+
+            // Default-Set Preview Tray
+            VStack(alignment: .leading, spacing: 10) {
+                Text("…或者将默认集合拖移到工具栏。")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
 
                 defaultSetTray
             }
-            .padding(.horizontal, 26)
+            .padding(.horizontal, 24)
 
-            // Native Footer (divider at y = 410pt, 72x24pt Done button at y = 428..452pt, 27pt from right edge)
             Divider()
                 .opacity(0.45)
-                .padding(.top, 16)
-                .padding(.horizontal, 26)
+                .padding(.top, 14)
+                .padding(.horizontal, 24)
 
             HStack {
                 Spacer()
                 doneButton
             }
-            .padding(.top, 17)
-            .padding(.bottom, 18)
-            .padding(.horizontal, 27)
+            .padding(.top, 13)
+            .padding(.bottom, 15)
+            .padding(.horizontal, 24)
         }
         .frame(maxWidth: 986)
-        .frame(height: SafariMetrics.Overlays.customizeSheetHeight)
+        .frame(height: 492)
         .safariGlassCard(
             cornerRadius: SafariMetrics.Overlays.customizeSheetCornerRadius,
             style: .popover,
-            tint: colorScheme == .light ? Color.white.opacity(0.65) : nil
+            tint: colorScheme == .light ? Color.white.opacity(0.72) : nil
+        )
+        .overlay {
+            if isRemovalDropTargeted {
+                RoundedRectangle(cornerRadius: SafariMetrics.Overlays.customizeSheetCornerRadius, style: .continuous)
+                    .strokeBorder(Color.red.opacity(0.55), lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(
+            of: [.plainText],
+            delegate: CustomizeDrawerRemoveDropDelegate(
+                isTargeted: $isRemovalDropTargeted,
+                onRemoveEntryId: { id in
+                    withAnimation(SafariAnimation.tabSwitch) {
+                        appState.settingsStore.removeToolbarItem(id: id)
+                    }
+                }
+            )
         )
         .onExitCommand {
             withAnimation(SafariAnimation.popover) {
@@ -143,9 +189,9 @@ public struct CustomizeToolbarSheet: View {
                 defaultTrayItem(kind: .tabOverview)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 13)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity)
-            .frame(height: 78)
+            .frame(height: 74)
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(Color.primary.opacity(0.045))
@@ -153,17 +199,17 @@ public struct CustomizeToolbarSheet: View {
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help("点击将 Safari 默认工具栏组合应用到工具栏")
+        .help("拖移到工具栏或点击以恢复 Safari 默认工具栏")
         .onDrag {
-            NSItemProvider(object: "toolbar-default" as NSString)
+            NSItemProvider(object: "safarium-toolbar:default" as NSString)
         }
     }
 
     private func defaultTrayItem(kind: ToolbarItemKind) -> some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 6) {
             toolbarItemGlyph(kind: kind, elevated: true)
             Text(kind.displayName)
-                .font(.system(size: 11))
+                .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -182,7 +228,7 @@ public struct CustomizeToolbarSheet: View {
             isDisabled: kind.isRequired,
             helpText: kind.isRequired
                 ? "智能搜索栏为工具栏必需项目"
-                : (isDimmed ? "点击从工具栏移除" : "点击添加到工具栏")
+                : (isDimmed ? "拖移到工具栏以重新定位，或点击移除" : "拖移到顶部工具栏，或点击添加")
         ) {
             withAnimation(SafariAnimation.tabSwitch) {
                 if kind.allowsMultipleInstances {
@@ -197,7 +243,7 @@ public struct CustomizeToolbarSheet: View {
             toolbarItemGlyph(kind: kind, elevated: false)
         }
         .onDrag {
-            NSItemProvider(object: "toolbar-kind:\(kind.rawValue)" as NSString)
+            NSItemProvider(object: "safarium-toolbar:add:\(kind.rawValue)" as NSString)
         }
     }
 
@@ -220,6 +266,16 @@ public struct CustomizeToolbarSheet: View {
             .font(.system(size: 13, weight: .regular))
             .foregroundStyle(.primary.opacity(inkOpacity))
             .frame(width: 68, height: 32)
+            .background(Capsule().fill(fill))
+
+        case .zoom:
+            HStack(spacing: 10) {
+                Image(systemName: "minus.magnifyingglass")
+                Image(systemName: "plus.magnifyingglass")
+            }
+            .font(.system(size: 12.5, weight: .regular))
+            .foregroundStyle(.primary.opacity(inkOpacity))
+            .frame(width: 64, height: 32)
             .background(Capsule().fill(fill))
 
         case .tabGroups:
@@ -245,18 +301,18 @@ public struct CustomizeToolbarSheet: View {
                     .lineLimit(1)
             }
             .padding(.horizontal, 16)
-            .frame(minWidth: elevated ? 176 : 210, idealWidth: elevated ? 248 : 240, maxWidth: elevated ? 286 : 260)
+            .frame(minWidth: elevated ? 168 : 200, idealWidth: elevated ? 228 : 230, maxWidth: elevated ? 268 : 250)
             .frame(height: 32)
             .background(Capsule().fill(fill))
 
-        case .flexibleSpace:
+        case .flexibleSpace, .space:
             Image(systemName: kind.systemImage)
                 .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(.secondary)
-                .frame(width: 34, height: 28)
+                .frame(width: kind == .flexibleSpace ? 44 : 28, height: 28)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .strokeBorder(Color.secondary.opacity(0.55), lineWidth: 0.75)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(Color.secondary.opacity(0.55), style: StrokeStyle(lineWidth: 0.9, dash: [3, 2]))
                 }
                 .frame(height: 32)
 
@@ -269,7 +325,7 @@ public struct CustomizeToolbarSheet: View {
         }
     }
 
-    // MARK: - Native Done Button (active #007AFF blue / inactive light gray matching active/10-customize-toolbar-sheet.png)
+    // MARK: - Native Done Button
 
     private var doneButton: some View {
         Button {
@@ -299,9 +355,9 @@ private struct CustomizePaletteTileButton<Icon: View>: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 7) {
+            VStack(spacing: 6) {
                 icon()
-                    .scaleEffect(isHovering && !isDisabled ? 1.04 : 1.0)
+                    .scaleEffect(isHovering && !isDisabled ? 1.05 : 1.0)
                     .animation(SafariAnimation.hover, value: isHovering)
 
                 Text(kind.displayName)
@@ -310,7 +366,7 @@ private struct CustomizePaletteTileButton<Icon: View>: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .opacity(isDimmed ? 0.38 : 1.0)
+            .opacity(isDimmed ? 0.42 : 1.0)
             .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
@@ -318,7 +374,48 @@ private struct CustomizePaletteTileButton<Icon: View>: View {
         .disabled(isDisabled)
         .help(helpText)
         .onHover { hovering in
-            isHovering = hovering
+            if isHovering != hovering {
+                isHovering = hovering
+            }
         }
+    }
+}
+
+/// Drop delegate on the Customize Toolbar drawer so dragging an existing item off the top toolbar
+/// onto the drawer cleanly removes it from `ToolbarConfig.items`.
+private struct CustomizeDrawerRemoveDropDelegate: DropDelegate {
+    @Binding var isTargeted: Bool
+    let onRemoveEntryId: @MainActor (UUID) -> Void
+
+    func dropEntered(info: DropInfo) {
+        if !isTargeted {
+            isTargeted = true
+        }
+    }
+
+    func dropExited(info: DropInfo) {
+        if isTargeted {
+            isTargeted = false
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isTargeted = false
+        let providers = info.itemProviders(for: [.plainText])
+        guard let provider = providers.first else { return false }
+        let removeCallback = onRemoveEntryId
+        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let str = object as? String, str.hasPrefix("safarium-toolbar:move:") else { return }
+            let raw = String(str.dropFirst("safarium-toolbar:move:".count))
+            guard let uuid = UUID(uuidString: raw) else { return }
+            Task { @MainActor in
+                removeCallback(uuid)
+            }
+        }
+        return true
     }
 }

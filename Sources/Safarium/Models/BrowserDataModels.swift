@@ -639,27 +639,39 @@ public enum ToolbarItemKind: String, Codable, CaseIterable, Identifiable, Sendab
     case tabOverview
     case bookmarks
     case readingList
+    case history
+    case privacyReport
+    case autoFill
+    case zoom
+    case printPage
     case privateMode
     case devTools
+    case space
     case flexibleSpace
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .sidebar: return "边栏"
+        case .sidebar: return "侧边栏"
         case .tabGroups: return "标签页组"
-        case .backForward: return "后退与前进"
+        case .backForward: return "后退/前进"
         case .addressBar: return "智能搜索栏"
-        case .share: return "共享"
+        case .share: return "分享"
         case .downloads: return "下载"
         case .newTab: return "新建标签页"
         case .extensions: return "扩展"
         case .tabOverview: return "标签页概览"
         case .bookmarks: return "书签"
         case .readingList: return "阅读列表"
-        case .privateMode: return "无痕浏览"
+        case .history: return "历史记录"
+        case .privacyReport: return "隐私报告"
+        case .autoFill: return "自动填充"
+        case .zoom: return "缩放"
+        case .printPage: return "打印"
+        case .privateMode: return "新建隐私窗口"
         case .devTools: return "网页检查器"
+        case .space: return "空间"
         case .flexibleSpace: return "弹性空间"
         }
     }
@@ -677,8 +689,14 @@ public enum ToolbarItemKind: String, Codable, CaseIterable, Identifiable, Sendab
         case .tabOverview: return "square.on.square"
         case .bookmarks: return "book"
         case .readingList: return "eyeglasses"
+        case .history: return "clock"
+        case .privacyReport: return "shield.lefthalf.filled"
+        case .autoFill: return "person.text.rectangle"
+        case .zoom: return "plus.magnifyingglass"
+        case .printPage: return "printer"
         case .privateMode: return "hand.raised.fill"
         case .devTools: return "wrench.and.screwdriver"
+        case .space: return "rectangle.split.2x1"
         case .flexibleSpace: return "arrow.left.and.right"
         }
     }
@@ -688,7 +706,7 @@ public enum ToolbarItemKind: String, Codable, CaseIterable, Identifiable, Sendab
     }
 
     public var allowsMultipleInstances: Bool {
-        self == .flexibleSpace
+        self == .flexibleSpace || self == .space
     }
 }
 

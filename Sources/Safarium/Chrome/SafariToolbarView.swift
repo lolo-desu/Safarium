@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Transparent background NSView inside the 52pt toolbar that lets users drag the window
 /// or double-click to zoom from any empty toolbar space without intercepting button clicks.
@@ -329,6 +330,8 @@ public struct SafariToolbarView: View {
     @StateObject private var toolbarRootAnchorBox = ToolbarAnchorBox()
     @State private var sharingCoordinator = SafariSharingCoordinator()
     @State private var tabGroupsMenuCoordinator = SafariTabGroupsMenuCoordinator()
+    @State private var activeDropTargetEntryId: UUID? = nil
+    @State private var isDropTargetAtEnd: Bool = false
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -378,26 +381,24 @@ public struct SafariToolbarView: View {
 
     private enum ToolbarSegment: Identifiable {
         case flexibleSpace(UUID)
+        case fixedSpace(UUID)
         case addressBar(UUID)
         case backForward(UUID)
-        case extensionsCluster(UUID)
+        case pinnedExtensions
+        case extensionsPopoverButton(UUID)
         case buttonCapsule(id: String, entries: [ToolbarItemEntry])
 
         var id: String {
             switch self {
             case .flexibleSpace(let id): return "sp-\(id.uuidString)"
+            case .fixedSpace(let id): return "fsp-\(id.uuidString)"
             case .addressBar(let id): return "addr-\(id.uuidString)"
             case .backForward(let id): return "nav-\(id.uuidString)"
-            case .extensionsCluster(let id): return "ext-\(id.uuidString)"
+            case .pinnedExtensions: return "pinned-ext"
+            case .extensionsPopoverButton(let id): return "ext-\(id.uuidString)"
             case .buttonCapsule(let id, _): return "cap-\(id)"
             }
         }
-    }
-
-    private static let autoExtensionsSegmentID = UUID(uuidString: "E77E0510-0000-4000-8000-000000000001")!
-
-    private var hasAnyExtensions: Bool {
-        !windowState.nativeExtensions.isEmpty || !settings.extensions.isEmpty
     }
 
     private var segments: [ToolbarSegment] {
@@ -411,17 +412,12 @@ public struct SafariToolbarView: View {
             pendingButtons.removeAll()
         }
 
-        let configHasExplicitExtensions = settings.toolbarConfig.items.contains(where: { $0.kind == .extensions })
-        var injectedAutoExtensions = false
+        let hasPinnedNative = !windowState.pinnedNativeExtensions.isEmpty
+        var insertedPinnedNative = false
 
         for entry in settings.toolbarConfig.items {
             // When floating sidebar is open, sidebar & tabGroups live inside the sidebar's top header
             if windowState.isSidebarVisible && (entry.kind == .sidebar || entry.kind == .tabGroups) {
-                continue
-            }
-            // Match native macOS 26 Safari (0.00pt zero regression when no extensions installed):
-            // hide Extensions segment when both native Chromium & unpacked CEF extension lists are empty.
-            if entry.kind == .extensions && !hasAnyExtensions && !windowState.isCustomizeToolbarPresented {
                 continue
             }
             // Match native macOS 26 Safari (`active/01`, `02`, `04`, `05`): auto-hide Downloads button when list is empty
@@ -437,22 +433,25 @@ public struct SafariToolbarView: View {
             case .flexibleSpace:
                 flushPending()
                 result.append(.flexibleSpace(entry.id))
+            case .space:
+                flushPending()
+                result.append(.fixedSpace(entry.id))
             case .addressBar:
                 flushPending()
                 result.append(.addressBar(entry.id))
             case .backForward:
                 flushPending()
                 result.append(.backForward(entry.id))
-                // Auto-surface native Chrome extension icons right after Back/Forward when extensions
-                // are installed (matches native macOS 26 Safari; 0.00pt diff when hasAnyExtensions == false).
-                if hasAnyExtensions && !configHasExplicitExtensions && !injectedAutoExtensions {
-                    result.append(.extensionsCluster(Self.autoExtensionsSegmentID))
-                    injectedAutoExtensions = true
+                // Show explicitly pinned native Chrome extension icons right after Back/Forward
+                // (default is empty -> 0.00pt diff; puzzle button is strictly opt-in via Customize Toolbar!).
+                if hasPinnedNative && !insertedPinnedNative {
+                    result.append(.pinnedExtensions)
+                    insertedPinnedNative = true
                 }
             case .extensions:
-                // Dedicated Extensions cluster: pinned native Chrome action circles + puzzle popover button
+                // Optional Extensions puzzle button (ONLY shown when user adds `扩展` via Customize Toolbar)
                 flushPending()
-                result.append(.extensionsCluster(entry.id))
+                result.append(.extensionsPopoverButton(entry.id))
             default:
                 let isLeadingSidebarItem = (entry.kind == .sidebar || entry.kind == .tabGroups)
                 let pendingHasSidebarItem = pendingButtons.contains { $0.kind == .sidebar || $0.kind == .tabGroups }
@@ -463,8 +462,8 @@ public struct SafariToolbarView: View {
             }
         }
         flushPending()
-        if hasAnyExtensions && !configHasExplicitExtensions && !injectedAutoExtensions {
-            result.append(.extensionsCluster(Self.autoExtensionsSegmentID))
+        if hasPinnedNative && !insertedPinnedNative {
+            result.append(.pinnedExtensions)
         }
         return result
     }
@@ -504,8 +503,10 @@ public struct SafariToolbarView: View {
             ZStack {
                 SafariWindowDragBackground()
 
-                if shouldCenterAddressBarInWindow,
-                   let centeredWidth = computedCenteredAddressBarWidth(for: availableWidth)
+                if windowState.isCustomizeToolbarPresented {
+                    customizeDropToolbarLayout
+                } else if shouldCenterAddressBarInWindow,
+                          let centeredWidth = computedCenteredAddressBarWidth(for: availableWidth)
                 {
                     centeredNativeLayout(addressBarWidth: centeredWidth)
                 } else {
@@ -531,15 +532,19 @@ public struct SafariToolbarView: View {
         switch segment {
         case .flexibleSpace, .addressBar:
             return 0
+        case .fixedSpace:
+            return 24
         case .backForward:
             let base = usesCompactSingleBackButton ? SafariMetrics.Toolbar.capsuleHeight : SafariMetrics.Toolbar.navPillWidth
             let extraGap: CGFloat = windowState.isSidebarVisible ? 0 : max(0, SafariMetrics.ToolbarIcons.leftToNavCapsuleGap - SafariMetrics.Toolbar.groupSpacing)
             return base + extraGap
-        case .extensionsCluster:
+        case .pinnedExtensions:
             let pinnedCount = windowState.pinnedNativeExtensions.count
-            let totalButtons = pinnedCount + 1 // pinned native actions + puzzle overflow button
+            guard pinnedCount > 0 else { return 0 }
             let gap = SafariMetrics.Toolbar.groupSpacing
-            return CGFloat(totalButtons) * SafariMetrics.Toolbar.capsuleHeight + CGFloat(max(0, totalButtons - 1)) * gap
+            return CGFloat(pinnedCount) * SafariMetrics.Toolbar.capsuleHeight + CGFloat(max(0, pinnedCount - 1)) * gap
+        case .extensionsPopoverButton:
+            return SafariMetrics.Toolbar.capsuleHeight
         case .buttonCapsule(_, let entries):
             let isSidebarGroup = entries.count == 2
                 && entries.contains(where: { $0.kind == .sidebar })
@@ -754,6 +759,10 @@ public struct SafariToolbarView: View {
                 Spacer(minLength: 6)
             }
 
+        case .fixedSpace:
+            Color.clear
+                .frame(width: 24, height: 1)
+
         case .addressBar:
             if settings.tabBarLayout == .compact {
                 SafariCompactTabStripView(appState: appState, windowState: windowState)
@@ -775,17 +784,196 @@ public struct SafariToolbarView: View {
         case .backForward:
             backForwardCapsule
 
-        case .extensionsCluster:
-            extensionsClusterView
+        case .pinnedExtensions:
+            pinnedNativeExtensionsView
+
+        case .extensionsPopoverButton:
+            extensionsPopoverButtonView
 
         case .buttonCapsule(_, let entries):
             actionCapsule(entries: entries)
         }
     }
 
-    // MARK: - Native Chrome Extensions Toolbar Cluster (Pinned Liquid Glass Circles + Overflow Puzzle)
+    // MARK: - Live Drag-and-Drop Customize Mode Toolbar (Native macOS NSToolbar Experience)
 
-    private var extensionsClusterView: some View {
+    private var customizeDropToolbarLayout: some View {
+        let items = settings.toolbarConfig.items
+
+        return SafariGlassContainer(spacing: 6) {
+            HStack(spacing: 6) {
+                if !windowState.isSidebarVisible {
+                    Color.clear
+                        .frame(width: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Toolbar.horizontalEdgePadding - 6, height: 1)
+                }
+
+                ForEach(items) { entry in
+                    HStack(spacing: 0) {
+                        if activeDropTargetEntryId == entry.id {
+                            toolbarDropInsertionBar
+                        }
+                        customizeToolbarEntryView(entry)
+                    }
+                    .onDrop(
+                        of: [.plainText],
+                        delegate: SafariToolbarDropDelegate(
+                            targetEntryId: entry.id,
+                            activeDropTargetEntryId: $activeDropTargetEntryId,
+                            isDropTargetAtEnd: $isDropTargetAtEnd,
+                            onPerformPayload: handleToolbarDropPayload
+                        )
+                    )
+                }
+
+                // Trailing drop zone for appending items to the right end of the toolbar
+                ZStack(alignment: .leading) {
+                    if isDropTargetAtEnd {
+                        toolbarDropInsertionBar
+                    }
+                    Color.clear
+                        .frame(minWidth: 18, maxWidth: 44, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .onDrop(
+                    of: [.plainText],
+                    delegate: SafariToolbarDropDelegate(
+                        targetEntryId: nil,
+                        activeDropTargetEntryId: $activeDropTargetEntryId,
+                        isDropTargetAtEnd: $isDropTargetAtEnd,
+                        onPerformPayload: handleToolbarDropPayload
+                    )
+                )
+            }
+            .padding(.horizontal, SafariMetrics.Toolbar.horizontalEdgePadding)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    SafariColors.controlAccent.opacity(0.45),
+                    style: StrokeStyle(lineWidth: 1.25, dash: [5, 4])
+                )
+                .padding(.leading, windowState.isSidebarVisible ? 4 : SafariMetrics.Window.trafficLightReservedWidth - 4)
+                .padding(.trailing, 4)
+                .padding(.vertical, 3)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var toolbarDropInsertionBar: some View {
+        Capsule()
+            .fill(SafariColors.controlAccent)
+            .frame(width: 2.5, height: 30)
+            .padding(.trailing, 4)
+            .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private func customizeToolbarEntryView(_ entry: ToolbarItemEntry) -> some View {
+        let baseView = Group {
+            switch entry.kind {
+            case .flexibleSpace:
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.left.and.right")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text("弹性空间")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 28, maxHeight: 28)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.secondary.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
+                .contentShape(Rectangle())
+
+            case .space:
+                Image(systemName: "rectangle.split.2x1")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.secondary.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    }
+                    .contentShape(Rectangle())
+
+            case .addressBar:
+                HStack(spacing: 6) {
+                    Image(systemName: SafariSymbols.search)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                    Text("搜索或输入网站名称")
+                        .font(SafariTypography.urlBar)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 16)
+                .frame(minWidth: 180, idealWidth: 320, maxWidth: 420)
+                .frame(height: SafariMetrics.Toolbar.capsuleHeight)
+                .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
+                .layoutPriority(1)
+
+            case .backForward:
+                HStack(spacing: 12) {
+                    Image(systemName: SafariSymbols.back)
+                    Image(systemName: SafariSymbols.forward)
+                }
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: 68, height: SafariMetrics.Toolbar.capsuleHeight)
+                .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
+
+            default:
+                Image(systemName: entry.kind.systemImage)
+                    .font(.system(size: 15.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
+                    .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
+            }
+        }
+
+        CustomizeToolbarDraggableItem(
+            entry: entry,
+            canRemove: !entry.kind.isRequired,
+            onRemove: {
+                withAnimation(SafariAnimation.tabSwitch) {
+                    appState.settingsStore.removeToolbarItem(id: entry.id)
+                }
+            }
+        ) {
+            baseView
+        }
+    }
+
+    private func handleToolbarDropPayload(_ payload: String, before targetEntryId: UUID?) {
+        withAnimation(SafariAnimation.tabSwitch) {
+            if payload == "safarium-toolbar:default" || payload == "toolbar-default" {
+                appState.settingsStore.resetToolbarToDefault()
+            } else if payload.hasPrefix("safarium-toolbar:add:") {
+                let raw = String(payload.dropFirst("safarium-toolbar:add:".count))
+                if let kind = ToolbarItemKind(rawValue: raw) {
+                    appState.settingsStore.dropToolbarKind(kind, before: targetEntryId)
+                }
+            } else if payload.hasPrefix("toolbar-kind:") {
+                let raw = String(payload.dropFirst("toolbar-kind:".count))
+                if let kind = ToolbarItemKind(rawValue: raw) {
+                    appState.settingsStore.dropToolbarKind(kind, before: targetEntryId)
+                }
+            } else if payload.hasPrefix("safarium-toolbar:move:") {
+                let raw = String(payload.dropFirst("safarium-toolbar:move:".count))
+                if let uuid = UUID(uuidString: raw) {
+                    appState.settingsStore.moveToolbarItem(id: uuid, before: targetEntryId)
+                }
+            }
+        }
+    }
+
+    // MARK: - Explicitly Pinned Native Chrome Extensions (0.00pt Diff When None Pinned)
+
+    private var pinnedNativeExtensionsView: some View {
         let pinned = windowState.pinnedNativeExtensions
         let isDisabled = windowState.isTabOverviewVisible
 
@@ -802,41 +990,46 @@ public struct SafariToolbarView: View {
                     windowState.triggerNativeExtensionAction(id: action.id, anchorInWindow: anchorRect)
                 }
             }
+        }
+    }
 
-            // Extensions overflow / management circular Liquid Glass button
-            Button {
-                windowState.isExtensionsPopoverPresented.toggle()
-            } label: {
-                Image(systemName: SafariSymbols.extensions)
-                    .font(.system(size: 16.0, weight: .medium))
-                    .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: !isDisabled, colorScheme: colorScheme))
-                    .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
-                    .contentShape(Circle())
+    // MARK: - Optional Extensions Puzzle Button (Shown ONLY When User Adds `扩展` via Customize Toolbar)
+
+    private var extensionsPopoverButtonView: some View {
+        let isDisabled = windowState.isTabOverviewVisible
+
+        return Button {
+            windowState.isExtensionsPopoverPresented.toggle()
+        } label: {
+            Image(systemName: SafariSymbols.extensions)
+                .font(.system(size: 16.0, weight: .medium))
+                .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: !isDisabled, colorScheme: colorScheme))
+                .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .help("扩展")
+        .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
+        .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
+        .background {
+            GeometryReader { geo in
+                let frame = geo.frame(in: .named("SafariWindowRoot"))
+                Color.clear
+                    .onAppear {
+                        toolbarRootAnchorBox.updateExtensionsButtonFrame(frame)
+                    }
+                    .onChange(of: frame) { _, newFrame in
+                        toolbarRootAnchorBox.updateExtensionsButtonFrame(newFrame)
+                    }
             }
-            .buttonStyle(.plain)
-            .disabled(isDisabled)
-            .help("扩展")
-            .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
-            .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
-            .background {
-                GeometryReader { geo in
-                    let frame = geo.frame(in: .named("SafariWindowRoot"))
-                    Color.clear
-                        .onAppear {
-                            toolbarRootAnchorBox.updateExtensionsButtonFrame(frame)
-                        }
-                        .onChange(of: frame) { _, newFrame in
-                            toolbarRootAnchorBox.updateExtensionsButtonFrame(newFrame)
-                        }
-                }
-            }
-            .popover(isPresented: $windowState.isExtensionsPopoverPresented, arrowEdge: .bottom) {
-                ExtensionsPopoverView(
-                    appState: appState,
-                    windowState: windowState,
-                    extensionPopupAnchor: toolbarRootAnchorBox.extensionsButtonFrame
-                )
-            }
+        }
+        .popover(isPresented: $windowState.isExtensionsPopoverPresented, arrowEdge: .bottom) {
+            ExtensionsPopoverView(
+                appState: appState,
+                windowState: windowState,
+                extensionPopupAnchor: toolbarRootAnchorBox.extensionsButtonFrame
+            )
         }
     }
 
@@ -1140,8 +1333,68 @@ public struct SafariToolbarView: View {
                 }
             }
 
+        case .history:
+            ToolbarIconButton(systemImage: "clock", help: "显示历史记录 (⌘Y)") {
+                withAnimation(SafariAnimation.sidebarToggle) {
+                    windowState.sidebarSection = .history
+                    windowState.isSidebarVisible = true
+                }
+            }
+
+        case .privacyReport:
+            ToolbarIconButton(systemImage: "shield.lefthalf.filled", help: "隐私报告") {
+                if let tab = activeTab, !tab.isStartPage {
+                    windowState.isSiteInfoPopoverPresented.toggle()
+                } else {
+                    appState.openSettings(pane: .privacy)
+                }
+            }
+
+        case .autoFill:
+            ToolbarIconButton(systemImage: "person.text.rectangle", help: "自动填充设置") {
+                appState.openSettings(pane: .autoFill)
+            }
+
+        case .zoom:
+            let canZoom = !(activeTab?.isStartPage ?? true) && !windowState.isTabOverviewVisible
+            HStack(spacing: 0) {
+                ToolbarIconButton(
+                    systemImage: "minus.magnifyingglass",
+                    width: 30,
+                    iconSize: 14.5,
+                    isEnabled: canZoom,
+                    help: "缩小 (⌘-)"
+                ) {
+                    appState.zoomOut(in: windowState)
+                }
+                ToolbarIconButton(
+                    systemImage: "plus.magnifyingglass",
+                    width: 30,
+                    iconSize: 14.5,
+                    isEnabled: canZoom,
+                    help: "放大 (⌘+)"
+                ) {
+                    appState.zoomIn(in: windowState)
+                }
+            }
+            .contextMenu {
+                Button("实际大小 (⌘0)") {
+                    appState.resetZoom(in: windowState)
+                }
+            }
+
+        case .printPage:
+            let canPrint = !(activeTab?.isStartPage ?? true) && !windowState.isTabOverviewVisible
+            ToolbarIconButton(
+                systemImage: "printer",
+                isEnabled: canPrint,
+                help: "打印当前页面 (⌘P)"
+            ) {
+                appState.printActivePage(in: windowState)
+            }
+
         case .privateMode:
-            ToolbarIconButton(systemImage: "hand.raised", help: "新建无痕浏览窗口 (⇧⌘N)") {
+            ToolbarIconButton(systemImage: "hand.raised", help: "新建隐私浏览窗口 (⇧⌘N)") {
                 _ = appState.onOpenNewWindow?(true, nil)
             }
 
@@ -1150,7 +1403,7 @@ public struct SafariToolbarView: View {
                 appState.openDevTools(in: windowState)
             }
 
-        case .backForward, .addressBar, .flexibleSpace:
+        case .backForward, .addressBar, .flexibleSpace, .space:
             EmptyView()
         }
     }
@@ -1228,6 +1481,91 @@ private struct PureTahoeGlassCapsule: ViewModifier {
                 tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
                 interactive: true
             )
+    }
+}
+
+/// Wraps each live toolbar entry during Customize Toolbar mode so it can be dragged to reorder,
+/// dragged down onto the drawer to remove, or clicked on its hover `×` badge to remove.
+private struct CustomizeToolbarDraggableItem<Content: View>: View {
+    let entry: ToolbarItemEntry
+    let canRemove: Bool
+    let onRemove: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @State private var isHovering: Bool = false
+
+    var body: some View {
+        content()
+            .overlay(alignment: .topTrailing) {
+                if canRemove && isHovering {
+                    Button(action: onRemove) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 13))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.secondary.opacity(0.9))
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: 4, y: -4)
+                    .help("从工具栏移除\(entry.kind.displayName)")
+                }
+            }
+            .onHover { hovering in
+                if isHovering != hovering {
+                    isHovering = hovering
+                }
+            }
+            .onDrag {
+                NSItemProvider(object: "safarium-toolbar:move:\(entry.id.uuidString)" as NSString)
+            }
+            .help(canRemove ? "拖移以重新排列，或拖出工具栏以移除" : "拖移以重新排列")
+    }
+}
+
+/// Handles drop targeting & payload decoding on each live top-toolbar slot during Customize Toolbar mode.
+private struct SafariToolbarDropDelegate: DropDelegate {
+    let targetEntryId: UUID?
+    @Binding var activeDropTargetEntryId: UUID?
+    @Binding var isDropTargetAtEnd: Bool
+    let onPerformPayload: @MainActor (String, UUID?) -> Void
+
+    func dropEntered(info: DropInfo) {
+        if let targetEntryId {
+            activeDropTargetEntryId = targetEntryId
+            isDropTargetAtEnd = false
+        } else {
+            activeDropTargetEntryId = nil
+            isDropTargetAtEnd = true
+        }
+    }
+
+    func dropExited(info: DropInfo) {
+        if targetEntryId == activeDropTargetEntryId {
+            activeDropTargetEntryId = nil
+        }
+        if targetEntryId == nil {
+            isDropTargetAtEnd = false
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        activeDropTargetEntryId = nil
+        isDropTargetAtEnd = false
+
+        let providers = info.itemProviders(for: [.plainText])
+        guard let provider = providers.first else { return false }
+        let capturedTarget = targetEntryId
+        let callback = onPerformPayload
+        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let str = object as? String else { return }
+            Task { @MainActor in
+                callback(str, capturedTarget)
+            }
+        }
+        return true
     }
 }
 

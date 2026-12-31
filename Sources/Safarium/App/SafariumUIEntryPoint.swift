@@ -426,8 +426,16 @@ private final class NativeBrowserWindowHost {
     }
 
     func syncViewportVisibilityAndRect() {
-        let activeIsStartPage = windowState.activeTab?.isStartPage ?? true
+        let activeTab = windowState.activeTab
+        let activeIsStartPage = activeTab?.isStartPage ?? true
+        let activeTabReady: Bool
+        if let handle = activeTab?.engineHandle {
+            activeTabReady = adapter.isTabReadyToRevealViewport(handle)
+        } else {
+            activeTabReady = false
+        }
         let shouldHideWebContents = activeIsStartPage
+            || !activeTabReady
             || windowState.isTabOverviewVisible
             || windowState.isCustomizeToolbarPresented
         if shouldHideWebContents {
@@ -486,7 +494,7 @@ private final class NativeBrowserWindowHost {
 // MARK: - Singleton Native UI Coordinator (Called by Chromium via SafariumUIAPI)
 
 @MainActor
-private final class SafariumNativeUIController {
+private final class SafariumNativeUIController: NSObject {
     static var shared: SafariumNativeUIController?
 
     let settingsStore: SettingsStore
@@ -496,11 +504,44 @@ private final class SafariumNativeUIController {
     private var hostsByBrowserId: [SafariumBrowserId: NativeBrowserWindowHost] = [:]
     private var browserIdByWindowId: [UUID: SafariumBrowserId] = [:]
     private var settingsWindowController: SettingsWindowController?
+    private let manageExtensionsMenuTag = 0x53414645 // "SAFE"
+
+    @objc private func handleManageExtensionsMenuAction(_ sender: Any?) {
+        appState.openExtensionsPage()
+    }
+
+    /// Ensures the macOS top menu bar App menu contains `管理扩展...` right below `设置...`
+    /// so users can always reach `chrome://extensions` even when no extension icon is pinned.
+    private func installManageExtensionsMenuItemIfNeeded() {
+        guard let mainMenu = NSApp.mainMenu,
+              let appSubmenu = mainMenu.items.first?.submenu
+        else { return }
+        if appSubmenu.item(withTag: manageExtensionsMenuTag) != nil { return }
+        // Avoid duplicating if Chromium's native menu already added it
+        if appSubmenu.items.contains(where: { $0.title == "管理扩展..." || $0.title == "管理扩展…" || $0.title == "Manage Extensions..." }) {
+            return
+        }
+        let item = NSMenuItem(
+            title: "管理扩展...",
+            action: #selector(handleManageExtensionsMenuAction(_:)),
+            keyEquivalent: ""
+        )
+        item.target = self
+        item.tag = manageExtensionsMenuTag
+
+        // Insert directly below Settings / Preferences (Cmd+,)
+        if let settingsIdx = appSubmenu.items.firstIndex(where: { $0.keyEquivalent == "," }) {
+            appSubmenu.insertItem(item, at: settingsIdx + 1)
+        } else {
+            appSubmenu.insertItem(item, at: min(2, appSubmenu.items.count))
+        }
+    }
 
     init(hostAPI: SafariumHostAPI) {
         self.settingsStore = SettingsStore()
         self.adapter = NativeChromiumEngineAdapter(hostAPI: hostAPI)
         self.appState = AppState(engine: adapter, settingsStore: settingsStore)
+        super.init()
 
         settingsStore.applyAppAppearance()
         try? adapter.initialize(configuration: settingsStore.makeEngineConfiguration())
@@ -624,6 +665,10 @@ private final class SafariumNativeUIController {
         )
         hostsByBrowserId[browserId] = host
         adapter.refreshExtensions(for: browserId)
+        installManageExtensionsMenuItemIfNeeded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.installManageExtensionsMenuItemIfNeeded()
+        }
     }
 
     func onBrowserClosing(browserId: SafariumBrowserId) {

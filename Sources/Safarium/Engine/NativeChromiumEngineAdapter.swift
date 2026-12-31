@@ -147,6 +147,7 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
     private var tabIdToBrowserId: [SafariumTabId: SafariumBrowserId] = [:]
     private var tabStates: [BrowserTabHandle: BrowserNavigationState] = [:]
     private var pendingNavigationURLByHandle: [BrowserTabHandle: (url: String, timestamp: Date)] = [:]
+    private var hasCommittedRealURLByHandle: Set<BrowserTabHandle> = []
     private var anchorViews: [BrowserTabHandle: NativeViewportAnchorView] = [:]
     private var extensionsByBrowser: [SafariumBrowserId: [NativeChromeExtensionAction]] = [:]
     private var overlayScrollbarsEnabled: Bool = true
@@ -234,7 +235,14 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
             isMuted: false,
             zoomFactor: 1.0
         )
+        if !Self.isNativeNewTabURL(initialURL) {
+            hasCommittedRealURLByHandle.insert(handle)
+        }
         return (handle, view)
+    }
+
+    public func isTabReadyToRevealViewport(_ handle: BrowserTabHandle) -> Bool {
+        hasCommittedRealURLByHandle.contains(handle)
     }
 
     public func unregisterHostTab(tabId: SafariumTabId) -> BrowserTabHandle? {
@@ -243,6 +251,7 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
         tabIdToBrowserId.removeValue(forKey: tabId)
         tabStates.removeValue(forKey: handle)
         pendingNavigationURLByHandle.removeValue(forKey: handle)
+        hasCommittedRealURLByHandle.remove(handle)
         anchorViews.removeValue(forKey: handle)
         return handle
     }
@@ -347,6 +356,8 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
         tabIdToHandle.removeAll()
         tabIdToBrowserId.removeAll()
         tabStates.removeAll()
+        pendingNavigationURLByHandle.removeAll()
+        hasCommittedRealURLByHandle.removeAll()
         anchorViews.removeAll()
         extensionsByBrowser.removeAll()
     }
@@ -410,7 +421,7 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
     public func showTab(_ tab: BrowserTabHandle) {
         if let view = anchorViews[tab] {
             view.isHidden = false
-            if view.window != nil {
+            if view.window != nil && hasCommittedRealURLByHandle.contains(tab) {
                 view.reportViewportIfNeeded(force: true)
             }
         }
@@ -418,9 +429,7 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
         let bId = tabIdToBrowserId[tabId] ?? activeBrowserId
         if bId != 0 {
             hostAPI.select_tab?(bId, tabId)
-            if anchorViews[tab]?.window == nil {
-                onActiveWebpageNavigation?(bId)
-            }
+            onActiveWebpageNavigation?(bId)
         }
     }
 
@@ -458,12 +467,19 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
                 state.isLoading = true
                 tabStates[tab] = state
             }
-            if bId != 0 {
+            // Only reveal viewport immediately if this tab has ALREADY committed a real non-newtab URL.
+            // If it's leaving Start Page (underlying Chromium tab is still on chrome://newtab/),
+            // keep multi_contents_view hidden until Chromium commits the real URL so Chrome's NTP never flashes!
+            if bId != 0 && hasCommittedRealURLByHandle.contains(tab) {
                 viewportOverrideHiddenBrowsers.remove(bId)
                 onActiveWebpageNavigation?(bId)
             }
         } else {
             pendingNavigationURLByHandle.removeValue(forKey: tab)
+            hasCommittedRealURLByHandle.remove(tab)
+            if bId != 0 {
+                onActiveWebpageNavigation?(bId)
+            }
         }
         urlString.withCString { cURL in
             hostAPI.navigate?(tabId, cURL)
@@ -631,10 +647,8 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
 
     public func setOverlayScrollbarsEnabled(_ enabled: Bool) {
         overlayScrollbarsEnabled = enabled
-        let js = Self.overlayScrollbarScript(enabled: enabled)
-        for handle in handleToTabId.keys {
-            executeJavaScript(js, in: handle)
-        }
+        // Native Chromium 159 enforces true macOS Overlay Scrollbars (0px layout width, auto-hiding)
+        // at the engine level; never inject post-load ::-webkit-scrollbar CSS that squeezes page width.
     }
 
     public func setTrackerBlockingEnabled(_ enabled: Bool) {
@@ -824,6 +838,9 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
         }
         if !isStart {
             pendingNavigationURLByHandle.removeValue(forKey: handle)
+            hasCommittedRealURLByHandle.insert(handle)
+        } else {
+            hasCommittedRealURLByHandle.remove(handle)
         }
 
         var titleStr = isStart ? "起始页" : (state.title.map { String(cString: $0) } ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -861,18 +878,12 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
             zoomFactor: state.zoom_factor > 0 ? state.zoom_factor : 1.0
         )
 
-        let wasLoading = tabStates[handle]?.isLoading ?? false
         tabStates[handle] = navState
         delegate?.engine(self, didUpdateNavigationState: navState, for: handle)
 
-        // Ensure viewport is unhidden as soon as a real webpage navigation commits or updates
-        if !isStart && !viewportOverrideHiddenBrowsers.contains(browserId) && lastViewportByBrowser[browserId]?.visible != true {
+        // Ensure viewport is unhidden as soon as a real webpage navigation commits
+        if !isStart {
             onActiveWebpageNavigation?(browserId)
-        }
-
-        // Inject macOS 26 Tahoe overlay scrollbars cleanly as pages finish loading
-        if overlayScrollbarsEnabled && !isStart && wasLoading && !state.is_loading && !urlStr.isEmpty && !urlStr.hasPrefix("chrome://") {
-            executeJavaScript(Self.overlayScrollbarScript(enabled: true), in: handle)
         }
     }
 

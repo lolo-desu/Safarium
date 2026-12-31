@@ -585,6 +585,18 @@ public struct SafariRootWindowView: View {
         !(activeTab?.isStartPage ?? true) && !windowState.isTabOverviewVisible
     }
 
+    #if SAFARIUM_NATIVE_FRAMEWORK
+    /// True once Chromium has committed a real non-newtab URL for the active tab.
+    /// While `false` (leaving Start Page before first commit), we paint a clean neutral canvas
+    /// so Chrome's underlying New Tab Page can never flash through.
+    private var isNativeViewportReady: Bool {
+        guard let handle = activeTab?.engineHandle,
+              let native = appState.engine as? NativeChromiumEngineAdapter
+        else { return true }
+        return native.isTabReadyToRevealViewport(handle)
+    }
+    #endif
+
     /// Unified window canvas matching native macOS 26 Safari (`active/17-sidebar-white-webpage.png` & `18-sidebar-colored-webpage.png`):
     /// - Start Page & Tab Overview use `SafariColors.startPageBackground` (`#EAEAEA` Light / dark gray Dark).
     /// - Webpages use unified pure `#FFFFFF` (Light) / `#1E1E1E` (Dark) (`NSColor.textBackgroundColor`) seamlessly behind the
@@ -593,10 +605,18 @@ public struct SafariRootWindowView: View {
     private var windowCanvasBackground: some View {
         if isShowingWebpage {
             #if SAFARIUM_NATIVE_FRAMEWORK
-            // In Native Chromium mode, our SwiftUI hosting view overlays Chromium's real
-            // RenderWidgetHostViewCocoa. Keep the webpage cutout 100% transparent so Chromium's
-            // live webpage renders cleanly underneath while painting the sidebar gutter backdrop.
-            if windowState.isSidebarVisible {
+            if !isNativeViewportReady {
+                // Hold crisp neutral webpage canvas until Chromium commits the real URL
+                ZStack {
+                    Color(nsColor: .textBackgroundColor)
+                    if windowState.isPrivate {
+                        SafariColors.privateModeChromeTint
+                    }
+                }
+            } else if windowState.isSidebarVisible {
+                // In Native Chromium mode, our SwiftUI hosting view overlays Chromium's real
+                // RenderWidgetHostViewCocoa. Keep the webpage cutout 100% transparent so Chromium's
+                // live webpage renders cleanly underneath while painting the sidebar gutter backdrop.
                 HStack(spacing: 0) {
                     ZStack {
                         Color(nsColor: .textBackgroundColor)
@@ -707,11 +727,10 @@ public struct SafariRootWindowView: View {
                     }
                     .zIndex(4)
 
-                    // Customize Toolbar Modular Sheet (flush at y=52pt, 26pt L/R inset, matching 10-customize-toolbar-sheet.png)
+                    // Customize Toolbar Non-Blocking Drawer (leaves top 52pt/90pt toolbar 100% visible, interactive, & droppable!)
                     if windowState.isCustomizeToolbarPresented {
                         ZStack(alignment: .top) {
-                            Color.black.opacity(0.18)
-                                .ignoresSafeArea()
+                            Color.black.opacity(0.14)
                                 .onTapGesture {
                                     withAnimation(SafariAnimation.popover) {
                                         windowState.isCustomizeToolbarPresented = false
@@ -719,13 +738,12 @@ public struct SafariRootWindowView: View {
                                 }
 
                             CustomizeToolbarSheet(appState: appState, windowState: windowState)
-                                .padding(.top, showSeparateTabBar
-                                    ? (SafariMetrics.Toolbar.height + SafariMetrics.TabBar.separateTotalHeight)
-                                    : SafariMetrics.Toolbar.height)
+                                .padding(.top, 10)
                                 .padding(.horizontal, 26)
                         }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                        .zIndex(8)
+                        .padding(.top, topChromeHeight)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        .zIndex(3.8)
                     }
 
                     // Bottom-left Hover URL Status Pill
@@ -777,6 +795,16 @@ public struct SafariRootWindowView: View {
     }
 
     private func triggerTabSwitchSlide(token: UUID, viewportWidth: CGFloat) {
+        #if SAFARIUM_NATIVE_FRAMEWORK
+        // Native Chromium 159: instant 200Hz atomic WebContents swap with zero horizontal slide stutter/flicker
+        slideCleanupTask?.cancel()
+        slideCleanupTask = nil
+        slideActiveToken = nil
+        outgoingOffsetX = 0
+        incomingOffsetX = 0
+        windowState.clearTabSwitchTransition()
+        return
+        #else
         let dir = windowState.tabSwitchDirection
         guard dir != 0,
               !windowState.isTabOverviewVisible,
@@ -817,6 +845,7 @@ public struct SafariRootWindowView: View {
             incomingOffsetX = 0
             windowState.clearTabSwitchTransition()
         }
+        #endif
     }
 
     @ViewBuilder
