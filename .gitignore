@@ -11,6 +11,9 @@ build/
 ThirdParty/cef/
 ThirdParty/cef-*/
 
+# Large raw 24fps frame capture sequences (keep summary strips & placeholders tracked)
+docs/safari-ref/fs_24fps/*_frames/
+
 # macOS / Xcode metadata
 .DS_Store
 *.swp
