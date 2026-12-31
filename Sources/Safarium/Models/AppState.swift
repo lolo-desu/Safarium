@@ -118,8 +118,10 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
     @Published public var pendingJSDialog: BrowserJSDialogRequest?
     @Published public var pendingHTTPAuth: BrowserHTTPAuthRequest?
 
-    // Transient UI toast
+    // Transient UI toast & optional Liquid Glass Hold-Cmd+Q HUD
     @Published public var statusToastMessage: String?
+    @Published public var isConfirmQuitHUDVisible: Bool = false
+    @Published public var confirmQuitProgress: Double = 0.0
 
     // Lightweight 1-screen horizontal tab-switch slide transition state
     @Published public var tabSwitchDirection: Int = 0
@@ -488,11 +490,18 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         }
         let newVisibleIdx = prevVisible.firstIndex(where: { $0.id == tabId })
 
-        // Hide previous engine tab (capturing thumbnail first for Tab Overview & 1-screen slide)
+        // Hide previous engine tab
         if let prevId = targetWindow.activeTabId,
            prevId != tabId,
            let prevTab = targetWindow.tabs.first(where: { $0.id == prevId })
         {
+            #if SAFARIUM_NATIVE_FRAMEWORK
+            // Native Chromium 159: zero synchronous/async thumbnail readback on tab switch
+            // (eliminates 100-200ms main-thread + GPU stall; thumbnails capture lazily on Tab Overview open).
+            if let prevHandle = prevTab.engineHandle {
+                engine.hideTab(prevHandle)
+            }
+            #else
             if !wasOverviewVisible, let oIdx = oldVisibleIdx, let nIdx = newVisibleIdx, oIdx != nIdx {
                 let dir = nIdx > oIdx ? 1 : -1
                 let cachedSnap: NSImage?
@@ -515,16 +524,29 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
                 }
                 engine.hideTab(prevHandle)
             }
+            #endif
         }
 
+        #if !SAFARIUM_NATIVE_FRAMEWORK
         targetWindow.tabs[idx].lastAccessedAt = Date()
-        targetWindow.selectedTabGroupId = targetWindow.tabs[idx].groupId
+        #endif
+        if targetWindow.selectedTabGroupId != targetWindow.tabs[idx].groupId {
+            targetWindow.selectedTabGroupId = targetWindow.tabs[idx].groupId
+        }
         targetWindow.activeTabId = tabId
-        targetWindow.isTabOverviewVisible = false
-        targetWindow.isAddressBarFocused = false
-        targetWindow.selectedSuggestionIndex = 0
+        if targetWindow.isTabOverviewVisible {
+            targetWindow.isTabOverviewVisible = false
+        }
+        if targetWindow.isAddressBarFocused {
+            targetWindow.isAddressBarFocused = false
+        }
+        if targetWindow.selectedSuggestionIndex != 0 {
+            targetWindow.selectedSuggestionIndex = 0
+        }
         cancelLiveSearchSuggestions(in: targetWindow)
-        targetWindow.hoverURL = nil
+        if targetWindow.hoverURL != nil {
+            targetWindow.hoverURL = nil
+        }
 
         let selected = targetWindow.tabs[idx]
         if selected.isStartPage && targetWindow.isFindBarVisible {

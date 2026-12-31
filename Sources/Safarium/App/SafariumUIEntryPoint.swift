@@ -107,6 +107,8 @@ private final class NativeBrowserWindowHost {
     private var keyEventMonitor: Any?
     private var fullscreenMouseMonitor: Any?
     private var fullscreenHideTask: Task<Void, Never>?
+    private var confirmQuitHoldTask: Task<Void, Never>?
+    private var isConfirmQuitHolding: Bool = false
     private var focusObserver: NSObjectProtocol?
     private var reclaimFocusObserver: NSObjectProtocol?
     private var fullscreenObserver: NSObjectProtocol?
@@ -249,6 +251,7 @@ private final class NativeBrowserWindowHost {
             keyEventMonitor = nil
         }
         removeFullscreenMouseMonitor()
+        cancelConfirmQuitHold()
         if let obs = focusObserver {
             NotificationCenter.default.removeObserver(obs)
             focusObserver = nil
@@ -478,13 +481,40 @@ private final class NativeBrowserWindowHost {
     /// before Chromium's default menu/accelerator dispatches `IDC_FOCUS_LOCATION` (which would pop up
     /// Chromium's hidden `OmniboxPopupView`).
     private func installShortcutKeyMonitor() {
-        keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
             guard let self, let window = self.nsWindow, event.window === window else {
                 return event
             }
+
+            // Release hold-to-quit HUD when Q or Command is released
+            if event.type == .keyUp {
+                let upKey = event.charactersIgnoringModifiers?.lowercased() ?? ""
+                if upKey == "q" && self.isConfirmQuitHolding {
+                    self.cancelConfirmQuitHold()
+                    return nil
+                }
+                return event
+            }
+            if event.type == .flagsChanged {
+                if self.isConfirmQuitHolding && !event.modifierFlags.contains(.command) {
+                    self.cancelConfirmQuitHold()
+                }
+                return event
+            }
+
             let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
             let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
+            // Cmd+Q -> optional native Liquid Glass hold-to-quit HUD (off by default, quits immediately when off)
+            if mods == [.command] && key == "q" {
+                if self.appState.settingsStore.settings.confirmBeforeQuitting {
+                    if !self.isConfirmQuitHolding {
+                        self.beginConfirmQuitHold()
+                    }
+                    return nil
+                }
+                return event
+            }
             // Cmd+L -> focus SafariumUI Address Bar (never Chromium hidden Omnibox)
             if mods == [.command] && key == "l" {
                 self.windowState.isTabOverviewVisible = false
@@ -519,7 +549,51 @@ private final class NativeBrowserWindowHost {
                 self.appState.openSettings()
                 return nil
             }
+            // Cmd+1..9 -> switch tab synchronously on both SwiftUI pill & Chromium on the exact same frame
+            if mods == [.command], let num = Int(key), (1...9).contains(num) {
+                self.appState.selectTabByNumber(num, in: self.windowState)
+                return nil
+            }
             return event
+        }
+    }
+
+    private func beginConfirmQuitHold() {
+        cancelConfirmQuitHold()
+        isConfirmQuitHolding = true
+        windowState.confirmQuitProgress = 0.0
+        windowState.isConfirmQuitHUDVisible = true
+
+        let duration: TimeInterval = 0.70
+        let startTime = CACurrentMediaTime()
+        confirmQuitHoldTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.isConfirmQuitHolding else { return }
+                let elapsed = CACurrentMediaTime() - startTime
+                let progress = min(1.0, max(0.0, elapsed / duration))
+                self.windowState.confirmQuitProgress = progress
+                if progress >= 1.0 {
+                    self.isConfirmQuitHolding = false
+                    self.windowState.isConfirmQuitHUDVisible = false
+                    NSApp.terminate(nil)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+    }
+
+    private func cancelConfirmQuitHold() {
+        confirmQuitHoldTask?.cancel()
+        confirmQuitHoldTask = nil
+        if isConfirmQuitHolding {
+            isConfirmQuitHolding = false
+        }
+        if windowState.isConfirmQuitHUDVisible {
+            windowState.isConfirmQuitHUDVisible = false
+        }
+        if windowState.confirmQuitProgress != 0 {
+            windowState.confirmQuitProgress = 0
         }
     }
 

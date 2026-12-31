@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - Separate Tab Bar (38 pt below toolbar, 32 pt recessed capsule track)
 
@@ -9,7 +8,9 @@ public struct SafariSeparateTabBarView: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
 
-    @State private var draggedTabId: UUID?
+    @State private var draggedTabId: UUID? = nil
+    @State private var dragTranslationX: CGFloat = 0
+    @State private var dragBaselineOffsetX: CGFloat = 0
     @State private var hoveredTabId: UUID?
     @Namespace private var separateTabNamespace
 
@@ -20,12 +21,6 @@ public struct SafariSeparateTabBarView: View {
             return adaptive
         }
         return colorScheme
-    }
-
-    private struct CompactStripAnimationKey: Equatable {
-        let isFocused: Bool
-        let activeTabId: UUID?
-        let tabCount: Int
     }
 
     public init(appState: AppState, windowState: BrowserWindowState) {
@@ -65,7 +60,7 @@ public struct SafariSeparateTabBarView: View {
                     }
                     .onChange(of: windowState.activeTabId) { _, activeId in
                         guard let activeId else { return }
-                        withAnimation(SafariAnimation.tabSlide) {
+                        withAnimation(.spring(response: 0.20, dampingFraction: 0.94)) {
                             proxy.scrollTo(activeId, anchor: .center)
                         }
                     }
@@ -96,7 +91,7 @@ public struct SafariSeparateTabBarView: View {
         .padding(.bottom, SafariMetrics.TabBar.separateBottomPadding)
         .frame(height: SafariMetrics.TabBar.separateTotalHeight)
         .environment(\.colorScheme, effectiveTabBarColorScheme)
-        .animation(.spring(response: 0.28, dampingFraction: 0.90), value: windowState.activeTabId)
+        .animation(.spring(response: 0.20, dampingFraction: 0.94), value: windowState.activeTabId)
         .onChange(of: windowState.activeTabId) { _, _ in
             if hoveredTabId != nil { hoveredTabId = nil }
         }
@@ -108,17 +103,36 @@ public struct SafariSeparateTabBarView: View {
         regularTabWidth: CGFloat?,
         isIconOnly: Bool
     ) -> some View {
+        let widthForTab: (TabItem) -> CGFloat = { tab in
+            tab.isPinned ? SafariMetrics.TabBar.pinnedTabWidth : (regularTabWidth ?? 120)
+        }
+        let canDrag = !windowState.isAddressBarFocused
+            && !windowState.isCustomizeToolbarPresented
+            && tabs.count > 1
+
         HStack(spacing: 0) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 let isActive = tab.id == windowState.activeTabId
+                let isDragged = draggedTabId == tab.id
                 if index > 0 {
                     let prev = tabs[index - 1]
                     let showDivider = prev.id != windowState.activeTabId
                         && !isActive
                         && prev.id != hoveredTabId
                         && tab.id != hoveredTabId
+                        && prev.id != draggedTabId
+                        && !isDragged
                     TabSeparatorDivider(height: SafariMetrics.TabBar.compactDividerHeight, isVisible: showDivider)
                 }
+
+                let dragOffset = isDragged
+                    ? tabStripClampedDragOffset(
+                        for: tab,
+                        in: tabs,
+                        rawOffset: dragTranslationX - dragBaselineOffsetX,
+                        widthFor: widthForTab
+                    )
+                    : 0
 
                 SafariTabCellView(
                     appState: appState,
@@ -140,18 +154,30 @@ public struct SafariSeparateTabBarView: View {
                     }
                 )
                 .id(tab.id)
-                .onDrag {
-                    draggedTabId = tab.id
-                    return NSItemProvider(object: tab.id.uuidString as NSString)
-                }
-                .onDrop(of: [UTType.text], delegate: TabReorderDropDelegate(
-                    targetTabId: tab.id,
-                    draggedTabId: $draggedTabId,
-                    appState: appState,
-                    windowState: windowState
-                ))
+                .offset(x: dragOffset)
+                .zIndex(isDragged ? 10 : (isActive ? 2 : 0))
+                .shadow(
+                    color: Color.black.opacity(isDragged ? 0.16 : 0.0),
+                    radius: isDragged ? 8 : 0,
+                    x: 0,
+                    y: isDragged ? 2 : 0
+                )
+                .simultaneousGesture(
+                    canDrag
+                        ? tabStripDragGesture(
+                            for: tab,
+                            widthFor: widthForTab,
+                            draggedTabId: $draggedTabId,
+                            dragTranslationX: $dragTranslationX,
+                            dragBaselineOffsetX: $dragBaselineOffsetX,
+                            appState: appState,
+                            windowState: windowState
+                        )
+                        : nil
+                )
             }
         }
+        .coordinateSpace(name: "TabStripDragSpace")
     }
 }
 
@@ -162,7 +188,9 @@ public struct SafariCompactTabStripView: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
 
-    @State private var draggedTabId: UUID?
+    @State private var draggedTabId: UUID? = nil
+    @State private var dragTranslationX: CGFloat = 0
+    @State private var dragBaselineOffsetX: CGFloat = 0
     @State private var hoveredTabId: UUID?
     @Namespace private var compactTabNamespace
 
@@ -216,15 +244,9 @@ public struct SafariCompactTabStripView: View {
         } else {
             GeometryReader { geo in
                 let availableSpan = max(0, geo.size.width)
-                // Graceful centered max track width on wide displays (Photo 4: 2 tabs ~740pt centered, expanding smoothly for 3+)
-                let maxTrackWidth: CGFloat = {
-                    switch tabs.count {
-                    case 2: return SafariMetrics.TabBar.compactTwoTabMaxTrackWidth
-                    case 3: return SafariMetrics.TabBar.compactThreeTabMaxTrackWidth
-                    default: return availableSpan
-                    }
-                }()
-                let trackWidth = min(availableSpan, maxTrackWidth)
+                // Use the full available center toolbar width for 2+ tabs so active & inactive pills
+                // maintain generous native macOS 26 Safari proportions across all window widths.
+                let trackWidth = availableSpan
 
                 // Concentric 3.0pt gap all around inside the 36pt (r=18pt) Compact track (`30pt` active pill, `r=15pt`),
                 // matching `active/04-webpage-compact-tabs.png` and giving the 3.5pt outer focus ring room to expand concentrically (Photo 4)!
@@ -249,9 +271,11 @@ public struct SafariCompactTabStripView: View {
 
                 Group {
                     if needsScroll {
+                        let unfocusedScrolledWidth: CGFloat = min(340, max(220, innerWidth * 0.36))
+                        let minEditingScrolledWidth: CGFloat = min(380, max(240, innerWidth * 0.46))
                         let scrolledAddressWidth: CGFloat = isFocused
-                            ? min(420, max(240, innerWidth * 0.48))
-                            : min(260, max(180, innerWidth * 0.32))
+                            ? max(unfocusedScrolledWidth, minEditingScrolledWidth)
+                            : unfocusedScrolledWidth
                         ScrollViewReader { proxy in
                             ScrollView(.horizontal, showsIndicators: false) {
                                 compactTabRow(
@@ -274,40 +298,34 @@ public struct SafariCompactTabStripView: View {
                             }
                             .onChange(of: windowState.activeTabId) { _, activeId in
                                 guard let activeId else { return }
-                                withAnimation(SafariAnimation.tabSlide) {
+                                withAnimation(.spring(response: 0.20, dampingFraction: 0.94)) {
                                     proxy.scrollTo(activeId, anchor: .center)
                                 }
                             }
                             .onChange(of: windowState.isAddressBarFocused) { _, focused in
                                 guard focused, let activeId = windowState.activeTabId else { return }
-                                withAnimation(SafariAnimation.focusExpand) {
+                                withAnimation(.spring(response: 0.20, dampingFraction: 0.94)) {
                                     proxy.scrollTo(activeId, anchor: .center)
                                 }
                             }
                         }
                     } else {
-                        // Exact native macOS 26 Safari Compact width distribution:
-                        // - Unfocused: equal split when equalShare >= ~280pt (2-tab 50/50, 3-tab 33/33/33);
-                        //   for 4+ tabs, active URL pill holds ~278.5pt (31% of track) and inactive tabs split remainder equally (~206.5pt x 3)!
-                        // - Focused: 2-tab matches Photo 4 (~384pt focused + ~354pt inactive); 3+ tabs expand gently so inactive titles stay readable.
+                        // Native macOS 26 Safari Compact width distribution:
+                        // - 2–4 tabs fill the full available center strip generously (~380–520pt active, wide inactive pills).
+                        // - Clicking to edit keeps active tab width IDENTICAL (`0pt` change, zero neighbor shift) whenever
+                        //   unfocused width is already `>= minEditingWidth` (~380pt), only expanding when narrow.
                         let activeWidth: CGFloat = {
                             guard inactiveRegularCount > 0 else { return usableWidth }
+                            let equalShare = usableWidth / CGFloat(inactiveRegularCount + 1)
+                            let maxActiveForIconFloor = max(180, usableWidth - CGFloat(inactiveRegularCount) * minRegularTabWidth)
+                            let preferredUnfocusedActive = min(480, max(380, usableWidth * 0.40))
+                            let unfocusedActiveWidth = min(maxActiveForIconFloor, max(equalShare, preferredUnfocusedActive))
+
+                            let minEditingWidth: CGFloat = min(380, max(240, usableWidth * 0.46))
                             if isFocused {
-                                if tabs.count == 2 {
-                                    return min(404, max(320, usableWidth * 0.52))
-                                }
-                                let expandedTarget = min(460, max(300, usableWidth * 0.46))
-                                let maxSafeExpanded = max(200, usableWidth - CGFloat(inactiveRegularCount) * minRegularTabWidth)
-                                return min(expandedTarget, maxSafeExpanded)
-                            } else {
-                                let equalShare = usableWidth / CGFloat(inactiveRegularCount + 1)
-                                let maxActiveForIconFloor = max(180, usableWidth - CGFloat(inactiveRegularCount) * minRegularTabWidth)
-                                let minActivePreferred = min(
-                                    SafariMetrics.TabBar.compactActiveUnfocusedMinWidth,
-                                    max(180, usableWidth * 0.31)
-                                )
-                                return min(maxActiveForIconFloor, max(equalShare, minActivePreferred))
+                                return max(unfocusedActiveWidth, min(minEditingWidth, maxActiveForIconFloor))
                             }
+                            return unfocusedActiveWidth
                         }()
                         let inactiveWidth: CGFloat = inactiveRegularCount > 0
                             ? max(0, (usableWidth - activeWidth) / CGFloat(inactiveRegularCount))
@@ -349,7 +367,7 @@ public struct SafariCompactTabStripView: View {
             .frame(minWidth: 160, maxWidth: .infinity)
             .frame(height: SafariMetrics.TabBar.compactTrackHeight)
             .animation(
-                .spring(response: 0.28, dampingFraction: 0.90),
+                .spring(response: 0.20, dampingFraction: 0.94),
                 value: CompactStripAnimationKey(
                     isFocused: isFocused,
                     activeTabId: windowState.activeTabId,
@@ -372,10 +390,20 @@ public struct SafariCompactTabStripView: View {
     ) -> some View {
         let activeIsPinned = windowState.activeTab?.isPinned == true
         let lastPinnedIndex = tabs.lastIndex(where: { $0.isPinned })
+        let resolvedActiveWidth = max(140, activeAddressWidth)
+        let widthForTab: (TabItem) -> CGFloat = { tab in
+            if tab.isPinned { return SafariMetrics.TabBar.pinnedTabWidth }
+            if tab.id == windowState.activeTabId { return resolvedActiveWidth }
+            return inactiveRegularWidth
+        }
+        let canDrag = !windowState.isAddressBarFocused
+            && !windowState.isCustomizeToolbarPresented
+            && tabs.count > 1
 
         HStack(spacing: 0) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 let isActive = tab.id == windowState.activeTabId
+                let isDragged = draggedTabId == tab.id
                 let prev = index > 0 ? tabs[index - 1] : nil
                 let insertedAddressBefore = activeIsPinned && lastPinnedIndex == index - 1
 
@@ -384,11 +412,22 @@ public struct SafariCompactTabStripView: View {
                         && !isActive
                         && prev?.id != hoveredTabId
                         && tab.id != hoveredTabId
+                        && prev?.id != draggedTabId
+                        && !isDragged
                     TabSeparatorDivider(height: SafariMetrics.TabBar.compactDividerHeight, isVisible: showDivider)
                 }
 
+                let dragOffset = isDragged
+                    ? tabStripClampedDragOffset(
+                        for: tab,
+                        in: tabs,
+                        rawOffset: dragTranslationX - dragBaselineOffsetX,
+                        widthFor: widthForTab
+                    )
+                    : 0
+
                 if isActive && !tab.isPinned {
-                    // Do NOT wrap active SafariAddressBarView in `.onDrag` so single-click focus & URL text drag-selection are never intercepted
+                    // Direct in-place drag reorder (only when unfocused so URL text selection is never intercepted; zero drag ghost!)
                     SafariAddressBarView(
                         appState: appState,
                         windowState: windowState,
@@ -397,24 +436,36 @@ public struct SafariCompactTabStripView: View {
                             appState.closeTab(tab.id, in: windowState)
                         }
                     )
-                    .frame(width: max(140, activeAddressWidth), height: innerHeight)
+                    .frame(width: resolvedActiveWidth, height: innerHeight)
                     .matchedGeometryEffect(id: "compactActiveTabPill", in: compactTabNamespace)
-                    .zIndex(2)
+                    .offset(x: dragOffset)
+                    .zIndex(isDragged ? 10 : 2)
+                    .shadow(
+                        color: Color.black.opacity(isDragged ? 0.16 : 0.0),
+                        radius: isDragged ? 8 : 0,
+                        x: 0,
+                        y: isDragged ? 2 : 0
+                    )
                     .id(tab.id)
                     .onMiddleClick(enabled: !windowState.isCustomizeToolbarPresented) {
-                        withAnimation(SafariAnimation.tabSwitch) {
-                            appState.closeTab(tab.id, in: windowState)
-                        }
+                        appState.closeTab(tab.id, in: windowState)
                     }
                     .contextMenu {
                         tabContextMenu(for: tab)
                     }
-                    .onDrop(of: [UTType.text], delegate: TabReorderDropDelegate(
-                        targetTabId: tab.id,
-                        draggedTabId: $draggedTabId,
-                        appState: appState,
-                        windowState: windowState
-                    ))
+                    .simultaneousGesture(
+                        canDrag
+                            ? tabStripDragGesture(
+                                for: tab,
+                                widthFor: widthForTab,
+                                draggedTabId: $draggedTabId,
+                                dragTranslationX: $dragTranslationX,
+                                dragBaselineOffsetX: $dragBaselineOffsetX,
+                                appState: appState,
+                                windowState: windowState
+                            )
+                            : nil
+                    )
                 } else {
                     SafariTabCellView(
                         appState: appState,
@@ -436,17 +487,28 @@ public struct SafariCompactTabStripView: View {
                         }
                     )
                     .frame(height: innerHeight)
+                    .offset(x: dragOffset)
+                    .zIndex(isDragged ? 10 : (isActive ? 2 : 0))
+                    .shadow(
+                        color: Color.black.opacity(isDragged ? 0.16 : 0.0),
+                        radius: isDragged ? 8 : 0,
+                        x: 0,
+                        y: isDragged ? 2 : 0
+                    )
                     .id(tab.id)
-                    .onDrag {
-                        draggedTabId = tab.id
-                        return NSItemProvider(object: tab.id.uuidString as NSString)
-                    }
-                    .onDrop(of: [UTType.text], delegate: TabReorderDropDelegate(
-                        targetTabId: tab.id,
-                        draggedTabId: $draggedTabId,
-                        appState: appState,
-                        windowState: windowState
-                    ))
+                    .simultaneousGesture(
+                        canDrag
+                            ? tabStripDragGesture(
+                                for: tab,
+                                widthFor: widthForTab,
+                                draggedTabId: $draggedTabId,
+                                dragTranslationX: $dragTranslationX,
+                                dragBaselineOffsetX: $dragBaselineOffsetX,
+                                appState: appState,
+                                windowState: windowState
+                            )
+                            : nil
+                    )
                 }
 
                 // If a pinned tab is active in Compact mode, show inline URL pill right after pinned tabs
@@ -456,11 +518,12 @@ public struct SafariCompactTabStripView: View {
                         windowState: windowState,
                         isCompactMode: true
                     )
-                    .frame(width: max(140, activeAddressWidth), height: innerHeight)
+                    .frame(width: resolvedActiveWidth, height: innerHeight)
                     .padding(.horizontal, 1)
                 }
             }
         }
+        .coordinateSpace(name: "TabStripDragSpace")
     }
 
     @ViewBuilder
@@ -903,29 +966,97 @@ private struct TabContextMenuItems: View {
     }
 }
 
-// MARK: - Drag-to-Reorder Delegate
+// MARK: - In-Place Safari Tab Drag-to-Reorder (Zero Drag Ghost / 虚影)
 
-private struct TabReorderDropDelegate: DropDelegate {
-    let targetTabId: UUID
-    @Binding var draggedTabId: UUID?
-    let appState: AppState
-    let windowState: BrowserWindowState
-
-    func dropEntered(info: DropInfo) {
-        guard let draggedTabId, draggedTabId != targetTabId else { return }
-        withAnimation(SafariAnimation.tabSwitch) {
-            appState.reorderTab(draggedTabId, before: targetTabId, in: windowState)
+/// Clamps the dragged tab pill's horizontal offset within its pinned/regular zone with a subtle 6pt cushion.
+private func tabStripClampedDragOffset(
+    for tab: TabItem,
+    in tabs: [TabItem],
+    rawOffset: CGFloat,
+    widthFor: (TabItem) -> CGFloat
+) -> CGFloat {
+    guard let idx = tabs.firstIndex(where: { $0.id == tab.id }) else { return 0 }
+    var maxLeft: CGFloat = 6
+    if idx > 0 {
+        for i in stride(from: idx - 1, through: 0, by: -1) where tabs[i].isPinned == tab.isPinned {
+            maxLeft += widthFor(tabs[i]) + 1
         }
     }
-
-    func performDrop(info: DropInfo) -> Bool {
-        draggedTabId = nil
-        return true
+    var maxRight: CGFloat = 6
+    if idx + 1 < tabs.count {
+        for i in (idx + 1)..<tabs.count where tabs[i].isPinned == tab.isPinned {
+            maxRight += widthFor(tabs[i]) + 1
+        }
     }
+    return min(maxRight, max(-maxLeft, rawOffset))
+}
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
+/// Direct in-place `DragGesture` that slides the dragged pill under the cursor while adjacent tabs
+/// smoothly yield their slots (no macOS `NSDraggingSession` ghost image).
+@MainActor
+private func tabStripDragGesture(
+    for tab: TabItem,
+    widthFor: @escaping (TabItem) -> CGFloat,
+    draggedTabId: Binding<UUID?>,
+    dragTranslationX: Binding<CGFloat>,
+    dragBaselineOffsetX: Binding<CGFloat>,
+    appState: AppState,
+    windowState: BrowserWindowState
+) -> some Gesture {
+    DragGesture(minimumDistance: 5, coordinateSpace: .named("TabStripDragSpace"))
+        .onChanged { value in
+            guard !windowState.isAddressBarFocused,
+                  !windowState.isCustomizeToolbarPresented
+            else { return }
+            if draggedTabId.wrappedValue == nil {
+                draggedTabId.wrappedValue = tab.id
+                dragBaselineOffsetX.wrappedValue = 0
+            }
+            guard draggedTabId.wrappedValue == tab.id else { return }
+            dragTranslationX.wrappedValue = value.translation.width
+
+            // Repeatedly check neighbor swaps so fast cursor flicks smoothly overtake multiple narrow tabs.
+            var safety = 0
+            while safety < 16 {
+                safety += 1
+                let currentTabs = windowState.visibleTabs
+                guard let idx = currentTabs.firstIndex(where: { $0.id == tab.id }) else { break }
+                let delta = dragTranslationX.wrappedValue - dragBaselineOffsetX.wrappedValue
+
+                if delta > 0, idx + 1 < currentTabs.count {
+                    let rightNeighbor = currentTabs[idx + 1]
+                    guard rightNeighbor.isPinned == tab.isPinned else { break }
+                    let step = widthFor(rightNeighbor) + 1
+                    if delta > step * 0.5 {
+                        dragBaselineOffsetX.wrappedValue += step
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+                            appState.reorderTab(rightNeighbor.id, before: tab.id, in: windowState)
+                        }
+                        continue
+                    }
+                } else if delta < 0, idx > 0 {
+                    let leftNeighbor = currentTabs[idx - 1]
+                    guard leftNeighbor.isPinned == tab.isPinned else { break }
+                    let step = widthFor(leftNeighbor) + 1
+                    if delta < -(step * 0.5) {
+                        dragBaselineOffsetX.wrappedValue -= step
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+                            appState.reorderTab(tab.id, before: leftNeighbor.id, in: windowState)
+                        }
+                        continue
+                    }
+                }
+                break
+            }
+        }
+        .onEnded { _ in
+            guard draggedTabId.wrappedValue == tab.id else { return }
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+                draggedTabId.wrappedValue = nil
+                dragTranslationX.wrappedValue = 0
+                dragBaselineOffsetX.wrappedValue = 0
+            }
+        }
 }
 
 // MARK: - Zero-Interference Middle-Click (Mouse Button 2) Modifier
@@ -933,7 +1064,7 @@ private struct TabReorderDropDelegate: DropDelegate {
 private final class MiddleClickMonitorNSView: NSView {
     var isEnabled: Bool = true
     var onMiddleClick: () -> Void = {}
-    private var monitor: Any?
+    nonisolated(unsafe) private var monitor: Any?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
@@ -980,7 +1111,9 @@ private final class MiddleClickMonitorNSView: NSView {
     }
 
     deinit {
-        removeMonitor()
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
     }
 }
 

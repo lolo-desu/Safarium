@@ -765,12 +765,43 @@ public struct SafariRootWindowView: View {
                         .zIndex(7)
                     }
 
-                    // Transient Toast Pill
-                    if let toast = windowState.statusToastMessage {
-                        SafariToastPill(message: toast)
-                            .padding(.top, topChromeHeight + 12)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                            .zIndex(9)
+                    // Transient Toast Pill & Optional Hold-to-Quit HUD Capsule
+                    Group {
+                        if let toast = windowState.statusToastMessage {
+                            SafariToastPill(message: toast)
+                                .padding(.top, topChromeHeight + 12)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                                .zIndex(9)
+                        }
+
+                        if windowState.isConfirmQuitHUDVisible {
+                            HStack(spacing: 10) {
+                                ZStack {
+                                    Circle()
+                                        .stroke(Color.primary.opacity(0.16), lineWidth: 2.2)
+                                    Circle()
+                                        .trim(from: 0, to: windowState.confirmQuitProgress)
+                                        .stroke(SafariColors.controlAccent, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                                        .rotationEffect(.degrees(-90))
+                                    Image(systemName: "power")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(Color.primary.opacity(0.85))
+                                }
+                                .frame(width: 22, height: 22)
+
+                                Text("按住 ⌘Q 以退出 Safarium")
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(Color.primary.opacity(0.92))
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 11)
+                            .safariGlass(.regular, in: Capsule())
+                            .shadow(color: Color.black.opacity(0.16), radius: 18, x: 0, y: 8)
+                            .padding(.top, topChromeHeight + 24)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                            .allowsHitTesting(false)
+                            .zIndex(15)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

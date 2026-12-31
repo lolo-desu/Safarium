@@ -180,6 +180,10 @@ public struct GeneralSettingsPane: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.leading, 18)
                             .frame(maxWidth: 235, alignment: .leading)
+
+                        Toggle("退出前需要按住 ⌘Q", isOn: $settingsStore.settings.confirmBeforeQuitting)
+                            .toggleStyle(.checkbox)
+                            .padding(.top, 4)
                     }
                 }
                 .padding(.top, 5)

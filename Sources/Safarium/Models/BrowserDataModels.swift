@@ -1040,6 +1040,7 @@ public struct BrowserSettings: Codable, Equatable, Sendable {
     public var favoritesFolderName: String
     public var removeDownloadsInterval: String
     public var openSafeFilesAfterDownloading: Bool
+    public var confirmBeforeQuitting: Bool
 
     // Tabs
     public var openPagesInTabsMode: String
@@ -1113,6 +1114,7 @@ public struct BrowserSettings: Codable, Equatable, Sendable {
         favoritesFolderName: String = "个人收藏",
         removeDownloadsInterval: String = "一天以后",
         openSafeFilesAfterDownloading: Bool = false,
+        confirmBeforeQuitting: Bool = false,
         openPagesInTabsMode: String = "自动",
         autoCloseTabsMode: String = "手动",
         tabBarLayout: TabBarLayoutStyle = .compact,
@@ -1171,6 +1173,7 @@ public struct BrowserSettings: Codable, Equatable, Sendable {
         self.favoritesFolderName = favoritesFolderName
         self.removeDownloadsInterval = removeDownloadsInterval
         self.openSafeFilesAfterDownloading = openSafeFilesAfterDownloading
+        self.confirmBeforeQuitting = confirmBeforeQuitting
         self.openPagesInTabsMode = openPagesInTabsMode
         self.autoCloseTabsMode = autoCloseTabsMode
         self.tabBarLayout = tabBarLayout
@@ -1233,6 +1236,7 @@ public struct BrowserSettings: Codable, Equatable, Sendable {
         self.favoritesFolderName = try c.decodeIfPresent(String.self, forKey: .favoritesFolderName) ?? d.favoritesFolderName
         self.removeDownloadsInterval = try c.decodeIfPresent(String.self, forKey: .removeDownloadsInterval) ?? d.removeDownloadsInterval
         self.openSafeFilesAfterDownloading = try c.decodeIfPresent(Bool.self, forKey: .openSafeFilesAfterDownloading) ?? d.openSafeFilesAfterDownloading
+        self.confirmBeforeQuitting = try c.decodeIfPresent(Bool.self, forKey: .confirmBeforeQuitting) ?? d.confirmBeforeQuitting
         self.openPagesInTabsMode = try c.decodeIfPresent(String.self, forKey: .openPagesInTabsMode) ?? d.openPagesInTabsMode
         self.autoCloseTabsMode = try c.decodeIfPresent(String.self, forKey: .autoCloseTabsMode) ?? d.autoCloseTabsMode
         self.tabBarLayout = try c.decodeIfPresent(TabBarLayoutStyle.self, forKey: .tabBarLayout) ?? d.tabBarLayout
