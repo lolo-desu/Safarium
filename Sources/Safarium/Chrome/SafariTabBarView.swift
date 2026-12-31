@@ -244,24 +244,27 @@ public struct SafariCompactTabStripView: View {
         } else {
             GeometryReader { geo in
                 let availableSpan = max(0, geo.size.width)
-                // Use the full available center toolbar width for 2+ tabs so active & inactive pills
-                // maintain generous native macOS 26 Safari proportions across all window widths.
-                let trackWidth = availableSpan
-
-                // Concentric 3.0pt gap all around inside the 36pt (r=18pt) Compact track (`30pt` active pill, `r=15pt`),
-                // matching `active/04-webpage-compact-tabs.png` and giving the 3.5pt outer focus ring room to expand concentrically (Photo 4)!
                 let edgePad: CGFloat = SafariMetrics.TabBar.compactTrackEdgeInset
-                let innerWidth = max(0, trackWidth - edgePad * 2)
                 let innerHeight = SafariMetrics.TabBar.compactActiveHeight
 
                 let activeIsPinned = windowState.activeTab?.isPinned == true
                 let pinnedCount = tabs.filter(\.isPinned).count
-                let inactiveRegularCount = max(0, tabs.count - pinnedCount - (activeIsPinned ? 0 : 1))
+                let unpinnedCount = max(0, tabs.count - pinnedCount)
+                let inactiveRegularCount = max(0, unpinnedCount - (activeIsPinned ? 0 : 1))
                 let dividerTotal = CGFloat(max(0, tabs.count - 1))
                 let pinnedTotal = CGFloat(pinnedCount) * SafariMetrics.TabBar.pinnedTabWidth
+
+                // Exact native macOS 26 Safari Compact track width (`maxTabWidth = 490pt` per unpinned tab, centered):
+                // 2 tabs = min(avail, 980pt + chrome); 3 tabs = min(avail, 1470pt + chrome); 5 tabs = full avail width.
+                let maxUnpinnedTabWidth: CGFloat = 490.0
+                let maxTrackWidth = pinnedTotal + CGFloat(unpinnedCount) * maxUnpinnedTabWidth + dividerTotal + edgePad * 2
+                let trackWidth = min(availableSpan, maxTrackWidth)
+
+                // Concentric 3.0pt gap all around inside the 36pt (r=18pt) Compact track (`30pt` active pill, `r=15pt`)
+                let innerWidth = max(0, trackWidth - edgePad * 2)
                 let usableWidth = max(0, innerWidth - pinnedTotal - dividerTotal)
-                // Native Safari compresses inactive tabs down to clean ~46pt icon-only cells before scrolling (10-14 tabs fit cleanly at 1250w!)
-                let minRegularTabWidth: CGFloat = 46
+                // Native Safari compresses inactive tabs down to clean ~44pt icon-only cells before scrolling
+                let minRegularTabWidth: CGFloat = 44
                 let minActiveScrollThreshold: CGFloat = min(220, max(160, usableWidth * 0.28))
                 let requiredWidth = pinnedTotal
                     + minActiveScrollThreshold
@@ -271,10 +274,10 @@ public struct SafariCompactTabStripView: View {
 
                 Group {
                     if needsScroll {
-                        let unfocusedScrolledWidth: CGFloat = min(340, max(220, innerWidth * 0.36))
-                        let minEditingScrolledWidth: CGFloat = min(380, max(240, innerWidth * 0.46))
+                        let unfocusedScrolledWidth: CGFloat = min(240, max(180, innerWidth * 0.36))
+                        let minEditingScrolledWidth: CGFloat = 340
                         let scrolledAddressWidth: CGFloat = isFocused
-                            ? max(unfocusedScrolledWidth, minEditingScrolledWidth)
+                            ? max(unfocusedScrolledWidth, min(minEditingScrolledWidth, max(180, innerWidth * 0.46)))
                             : unfocusedScrolledWidth
                         ScrollViewReader { proxy in
                             ScrollView(.horizontal, showsIndicators: false) {
@@ -310,20 +313,23 @@ public struct SafariCompactTabStripView: View {
                             }
                         }
                     } else {
-                        // Native macOS 26 Safari Compact width distribution:
-                        // - 2–4 tabs fill the full available center strip generously (~380–520pt active, wide inactive pills).
-                        // - Clicking to edit keeps active tab width IDENTICAL (`0pt` change, zero neighbor shift) whenever
-                        //   unfocused width is already `>= minEditingWidth` (~380pt), only expanding when narrow.
+                        // Exact native macOS 26 Safari Compact width distribution (#409):
+                        // - Unfocused: equal width across ALL unpinned tabs whenever equalWidth >= 220pt;
+                        //   when equalWidth < 220pt (many tabs), active holds min(240pt, usableWidth * 0.42).
+                        // - Focused: minEditingWidth = 340pt; if unfocused active width is already >= 340pt,
+                        //   keep width 100% IDENTICAL (0pt change, zero neighbor displacement).
                         let activeWidth: CGFloat = {
                             guard inactiveRegularCount > 0 else { return usableWidth }
-                            let equalShare = usableWidth / CGFloat(inactiveRegularCount + 1)
-                            let maxActiveForIconFloor = max(180, usableWidth - CGFloat(inactiveRegularCount) * minRegularTabWidth)
-                            let preferredUnfocusedActive = min(480, max(380, usableWidth * 0.40))
-                            let unfocusedActiveWidth = min(maxActiveForIconFloor, max(equalShare, preferredUnfocusedActive))
+                            let totalUnpinned = CGFloat(inactiveRegularCount + 1)
+                            let equalWidth = usableWidth / totalUnpinned
+                            let maxSafeForInactive = max(160, usableWidth - CGFloat(inactiveRegularCount) * minRegularTabWidth)
+                            let unfocusedActiveWidth: CGFloat = equalWidth >= 220
+                                ? equalWidth
+                                : min(maxSafeForInactive, min(240, usableWidth * 0.42))
 
-                            let minEditingWidth: CGFloat = min(380, max(240, usableWidth * 0.46))
-                            if isFocused {
-                                return max(unfocusedActiveWidth, min(minEditingWidth, maxActiveForIconFloor))
+                            let minEditingWidth: CGFloat = 340
+                            if isFocused && unfocusedActiveWidth < minEditingWidth {
+                                return min(minEditingWidth, max(unfocusedActiveWidth, maxSafeForInactive))
                             }
                             return unfocusedActiveWidth
                         }()
