@@ -258,27 +258,43 @@ private final class ToolbarAnchorBox: ObservableObject {
     weak var view: NSView?
     var tabGroupsButtonFrame: CGRect = .zero
     var shareButtonFrame: CGRect = .zero
+    var extensionsButtonFrame: CGRect = .zero
+    var extensionActionFrames: [String: CGRect] = [:]
+
+    private static func rectChanged(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+        abs(lhs.origin.x - rhs.origin.x) > 0.5
+            || abs(lhs.origin.y - rhs.origin.y) > 0.5
+            || abs(lhs.size.width - rhs.size.width) > 0.5
+            || abs(lhs.size.height - rhs.size.height) > 0.5
+    }
 
     func updateTabGroupsFrame(_ newRect: CGRect) {
         guard newRect.width > 4, newRect.height > 4 else { return }
-        if abs(tabGroupsButtonFrame.origin.x - newRect.origin.x) > 0.5
-            || abs(tabGroupsButtonFrame.origin.y - newRect.origin.y) > 0.5
-            || abs(tabGroupsButtonFrame.size.width - newRect.size.width) > 0.5
-            || abs(tabGroupsButtonFrame.size.height - newRect.size.height) > 0.5
-        {
+        if Self.rectChanged(tabGroupsButtonFrame, newRect) {
             tabGroupsButtonFrame = newRect
         }
     }
 
     func updateShareFrame(_ newRect: CGRect) {
         guard newRect.width > 4, newRect.height > 4 else { return }
-        if abs(shareButtonFrame.origin.x - newRect.origin.x) > 0.5
-            || abs(shareButtonFrame.origin.y - newRect.origin.y) > 0.5
-            || abs(shareButtonFrame.size.width - newRect.size.width) > 0.5
-            || abs(shareButtonFrame.size.height - newRect.size.height) > 0.5
-        {
+        if Self.rectChanged(shareButtonFrame, newRect) {
             shareButtonFrame = newRect
         }
+    }
+
+    func updateExtensionsButtonFrame(_ newRect: CGRect) {
+        guard newRect.width > 4, newRect.height > 4 else { return }
+        if Self.rectChanged(extensionsButtonFrame, newRect) {
+            extensionsButtonFrame = newRect
+        }
+    }
+
+    func updateExtensionActionFrame(_ newRect: CGRect, for extensionId: String) {
+        guard newRect.width > 4, newRect.height > 4 else { return }
+        if let existing = extensionActionFrames[extensionId], !Self.rectChanged(existing, newRect) {
+            return
+        }
+        extensionActionFrames[extensionId] = newRect
     }
 }
 
@@ -338,7 +354,11 @@ public struct SafariToolbarView: View {
 
     private var canGoForward: Bool {
         if windowState.isTabOverviewVisible { return false }
+        #if SAFARIUM_NATIVE_FRAMEWORK
+        return activeTab?.canGoForward ?? false
+        #else
         return (activeTab?.canGoForward ?? false) || (activeTab?.isStartPage == true && activeTab?.engineHandle != nil)
+        #endif
     }
 
     /// Native macOS 26 Safari Compact mode collapses `[< | >]` to a single `36×36pt` circular Back `<` capsule
@@ -360,6 +380,7 @@ public struct SafariToolbarView: View {
         case flexibleSpace(UUID)
         case addressBar(UUID)
         case backForward(UUID)
+        case extensionsCluster(UUID)
         case buttonCapsule(id: String, entries: [ToolbarItemEntry])
 
         var id: String {
@@ -367,9 +388,16 @@ public struct SafariToolbarView: View {
             case .flexibleSpace(let id): return "sp-\(id.uuidString)"
             case .addressBar(let id): return "addr-\(id.uuidString)"
             case .backForward(let id): return "nav-\(id.uuidString)"
+            case .extensionsCluster(let id): return "ext-\(id.uuidString)"
             case .buttonCapsule(let id, _): return "cap-\(id)"
             }
         }
+    }
+
+    private static let autoExtensionsSegmentID = UUID(uuidString: "E77E0510-0000-4000-8000-000000000001")!
+
+    private var hasAnyExtensions: Bool {
+        !windowState.nativeExtensions.isEmpty || !settings.extensions.isEmpty
     }
 
     private var segments: [ToolbarSegment] {
@@ -383,13 +411,17 @@ public struct SafariToolbarView: View {
             pendingButtons.removeAll()
         }
 
+        let configHasExplicitExtensions = settings.toolbarConfig.items.contains(where: { $0.kind == .extensions })
+        var injectedAutoExtensions = false
+
         for entry in settings.toolbarConfig.items {
             // When floating sidebar is open, sidebar & tabGroups live inside the sidebar's top header
             if windowState.isSidebarVisible && (entry.kind == .sidebar || entry.kind == .tabGroups) {
                 continue
             }
-            // Match native macOS 26 Safari: hide Extensions capsule when no extensions are installed
-            if entry.kind == .extensions && settings.extensions.isEmpty && !windowState.isCustomizeToolbarPresented {
+            // Match native macOS 26 Safari (0.00pt zero regression when no extensions installed):
+            // hide Extensions segment when both native Chromium & unpacked CEF extension lists are empty.
+            if entry.kind == .extensions && !hasAnyExtensions && !windowState.isCustomizeToolbarPresented {
                 continue
             }
             // Match native macOS 26 Safari (`active/01`, `02`, `04`, `05`): auto-hide Downloads button when list is empty
@@ -411,10 +443,16 @@ public struct SafariToolbarView: View {
             case .backForward:
                 flushPending()
                 result.append(.backForward(entry.id))
+                // Auto-surface native Chrome extension icons right after Back/Forward when extensions
+                // are installed (matches native macOS 26 Safari; 0.00pt diff when hasAnyExtensions == false).
+                if hasAnyExtensions && !configHasExplicitExtensions && !injectedAutoExtensions {
+                    result.append(.extensionsCluster(Self.autoExtensionsSegmentID))
+                    injectedAutoExtensions = true
+                }
             case .extensions:
-                // Keep Extensions in its own dedicated capsule (matching 05-webpage-separate-tabs.png)
+                // Dedicated Extensions cluster: pinned native Chrome action circles + puzzle popover button
                 flushPending()
-                result.append(.buttonCapsule(id: "ext-\(entry.id.uuidString)", entries: [entry]))
+                result.append(.extensionsCluster(entry.id))
             default:
                 let isLeadingSidebarItem = (entry.kind == .sidebar || entry.kind == .tabGroups)
                 let pendingHasSidebarItem = pendingButtons.contains { $0.kind == .sidebar || $0.kind == .tabGroups }
@@ -425,6 +463,9 @@ public struct SafariToolbarView: View {
             }
         }
         flushPending()
+        if hasAnyExtensions && !configHasExplicitExtensions && !injectedAutoExtensions {
+            result.append(.extensionsCluster(Self.autoExtensionsSegmentID))
+        }
         return result
     }
 
@@ -494,6 +535,11 @@ public struct SafariToolbarView: View {
             let base = usesCompactSingleBackButton ? SafariMetrics.Toolbar.capsuleHeight : SafariMetrics.Toolbar.navPillWidth
             let extraGap: CGFloat = windowState.isSidebarVisible ? 0 : max(0, SafariMetrics.ToolbarIcons.leftToNavCapsuleGap - SafariMetrics.Toolbar.groupSpacing)
             return base + extraGap
+        case .extensionsCluster:
+            let pinnedCount = windowState.pinnedNativeExtensions.count
+            let totalButtons = pinnedCount + 1 // pinned native actions + puzzle overflow button
+            let gap = SafariMetrics.Toolbar.groupSpacing
+            return CGFloat(totalButtons) * SafariMetrics.Toolbar.capsuleHeight + CGFloat(max(0, totalButtons - 1)) * gap
         case .buttonCapsule(_, let entries):
             let isSidebarGroup = entries.count == 2
                 && entries.contains(where: { $0.kind == .sidebar })
@@ -729,8 +775,68 @@ public struct SafariToolbarView: View {
         case .backForward:
             backForwardCapsule
 
+        case .extensionsCluster:
+            extensionsClusterView
+
         case .buttonCapsule(_, let entries):
             actionCapsule(entries: entries)
+        }
+    }
+
+    // MARK: - Native Chrome Extensions Toolbar Cluster (Pinned Liquid Glass Circles + Overflow Puzzle)
+
+    private var extensionsClusterView: some View {
+        let pinned = windowState.pinnedNativeExtensions
+        let isDisabled = windowState.isTabOverviewVisible
+
+        return HStack(spacing: SafariMetrics.Toolbar.groupSpacing) {
+            ForEach(pinned) { action in
+                NativeExtensionToolbarButton(
+                    action: action,
+                    icon: appState.extensionIcon(for: action),
+                    isPrivate: windowState.isPrivate,
+                    isDisabled: isDisabled,
+                    anchorBox: toolbarRootAnchorBox
+                ) { anchorRect in
+                    appState.dismissAddressBarFocus(in: windowState)
+                    windowState.triggerNativeExtensionAction(id: action.id, anchorInWindow: anchorRect)
+                }
+            }
+
+            // Extensions overflow / management circular Liquid Glass button
+            Button {
+                windowState.isExtensionsPopoverPresented.toggle()
+            } label: {
+                Image(systemName: SafariSymbols.extensions)
+                    .font(.system(size: 16.0, weight: .medium))
+                    .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: !isDisabled, colorScheme: colorScheme))
+                    .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isDisabled)
+            .help("扩展")
+            .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
+            .modifier(PureTahoeGlassCapsule(isPrivate: windowState.isPrivate))
+            .background {
+                GeometryReader { geo in
+                    let frame = geo.frame(in: .named("SafariWindowRoot"))
+                    Color.clear
+                        .onAppear {
+                            toolbarRootAnchorBox.updateExtensionsButtonFrame(frame)
+                        }
+                        .onChange(of: frame) { _, newFrame in
+                            toolbarRootAnchorBox.updateExtensionsButtonFrame(newFrame)
+                        }
+                }
+            }
+            .popover(isPresented: $windowState.isExtensionsPopoverPresented, arrowEdge: .bottom) {
+                ExtensionsPopoverView(
+                    appState: appState,
+                    windowState: windowState,
+                    extensionPopupAnchor: toolbarRootAnchorBox.extensionsButtonFrame
+                )
+            }
         }
     }
 
@@ -1007,7 +1113,11 @@ public struct SafariToolbarView: View {
             .buttonStyle(.plain)
             .help("扩展")
             .popover(isPresented: $windowState.isExtensionsPopoverPresented, arrowEdge: .bottom) {
-                ExtensionsPopoverView(appState: appState, windowState: windowState)
+                ExtensionsPopoverView(
+                    appState: appState,
+                    windowState: windowState,
+                    extensionPopupAnchor: toolbarRootAnchorBox.extensionsButtonFrame
+                )
             }
 
         case .bookmarks:
@@ -1118,6 +1228,109 @@ private struct PureTahoeGlassCapsule: ViewModifier {
                 tint: isPrivate ? SafariColors.privateModeChromeTint : nil,
                 interactive: true
             )
+    }
+}
+
+/// Circular macOS 26 Tahoe Liquid Glass toolbar button for a pinned native Chrome extension action
+/// (`chrome.action`), displaying its pre-decoded PNG icon, optional badge pill, tooltip, and exact
+/// non-`@Published` `"SafariWindowRoot"` frame anchor for native `chrome.action` popups.
+private struct NativeExtensionToolbarButton: View {
+    let action: NativeChromeExtensionAction
+    let icon: NSImage?
+    let isPrivate: Bool
+    let isDisabled: Bool
+    let anchorBox: ToolbarAnchorBox
+    let onTrigger: (CGRect) -> Void
+
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovering: Bool = false
+
+    private var isActiveWindow: Bool {
+        controlActiveState != .inactive
+    }
+
+    private var resolvedBadgeColor: Color {
+        let rgba = action.badgeBackgroundRGBA
+        guard rgba != 0 else { return SafariColors.controlAccent }
+        let r = Double((rgba >> 24) & 0xFF) / 255.0
+        let g = Double((rgba >> 16) & 0xFF) / 255.0
+        let b = Double((rgba >> 8) & 0xFF) / 255.0
+        let a = Double(rgba & 0xFF) / 255.0
+        return a > 0.01 ? Color(.sRGB, red: r, green: g, blue: b, opacity: a) : SafariColors.controlAccent
+    }
+
+    var body: some View {
+        let tooltip = action.tooltip.isEmpty ? action.name : action.tooltip
+        Button {
+            let fallback = CGRect(x: 1080, y: 8, width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
+            let anchorRect = anchorBox.extensionActionFrames[action.id] ?? fallback
+            onTrigger(anchorRect)
+        } label: {
+            ZStack {
+                if isHovering && !isDisabled {
+                    Circle()
+                        .fill(SafariColors.capsuleHoverBackground)
+                        .padding(4)
+                }
+
+                if let icon {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 18, height: 18)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .opacity(isDisabled ? 0.35 : (isActiveWindow ? 1.0 : 0.65))
+                } else {
+                    Image(systemName: SafariSymbols.extensions)
+                        .font(.system(size: 15.5, weight: .medium))
+                        .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: !isDisabled, colorScheme: colorScheme))
+                }
+
+                if !action.badgeText.isEmpty {
+                    Text(action.badgeText)
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 3.5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule()
+                                .fill(resolvedBadgeColor)
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .padding(3)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .help(tooltip)
+        .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
+        .modifier(PureTahoeGlassCapsule(isPrivate: isPrivate))
+        .background {
+            GeometryReader { geo in
+                let frame = geo.frame(in: .named("SafariWindowRoot"))
+                Color.clear
+                    .onAppear {
+                        anchorBox.updateExtensionActionFrame(frame, for: action.id)
+                    }
+                    .onChange(of: frame) { _, newFrame in
+                        anchorBox.updateExtensionActionFrame(newFrame, for: action.id)
+                    }
+            }
+        }
+        .onHover { hovering in
+            if isHovering != hovering {
+                withAnimation(SafariAnimation.hover) {
+                    isHovering = hovering
+                }
+            }
+        }
     }
 }
 

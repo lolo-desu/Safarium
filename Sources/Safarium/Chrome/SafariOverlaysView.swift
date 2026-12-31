@@ -757,10 +757,22 @@ public struct SiteInfoPopoverView: View {
 public struct ExtensionsPopoverView: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
+    public var extensionPopupAnchor: CGRect
 
-    public init(appState: AppState, windowState: BrowserWindowState) {
+    @State private var hoveredExtensionId: String?
+
+    public init(
+        appState: AppState,
+        windowState: BrowserWindowState,
+        extensionPopupAnchor: CGRect = .zero
+    ) {
         self.appState = appState
         self.windowState = windowState
+        self.extensionPopupAnchor = extensionPopupAnchor
+    }
+
+    private var hasNativeExtensions: Bool {
+        !windowState.nativeExtensions.isEmpty
     }
 
     public var body: some View {
@@ -771,7 +783,11 @@ public struct ExtensionsPopoverView: View {
                 Spacer()
                 Button("管理扩展…") {
                     windowState.isExtensionsPopoverPresented = false
-                    appState.openSettings(pane: .extensions)
+                    if hasNativeExtensions {
+                        appState.openExtensionsPage(in: windowState)
+                    } else {
+                        appState.openSettings(pane: .extensions)
+                    }
                 }
                 .buttonStyle(.link)
                 .foregroundStyle(SafariColors.linkAccent)
@@ -780,24 +796,42 @@ public struct ExtensionsPopoverView: View {
 
             Divider().opacity(0.5)
 
-            if appState.settingsStore.settings.extensions.isEmpty {
-                VStack(spacing: 6) {
-                    Image(systemName: SafariSymbols.extensions)
-                        .font(.system(size: 24, weight: .light))
-                        .foregroundStyle(.tertiary)
-                    Text("尚未安装已解压 Chrome 扩展")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    Button("前往“设置 → 扩展”添加") {
+            if hasNativeExtensions {
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(windowState.nativeExtensions) { ext in
+                            nativeExtensionRow(ext)
+                        }
+                    }
+                }
+                .frame(maxHeight: 280)
+                .clipped()
+
+                Divider().opacity(0.5)
+
+                HStack(spacing: 8) {
+                    Button {
                         windowState.isExtensionsPopoverPresented = false
-                        appState.openSettings(pane: .extensions)
+                        appState.openChromeWebStore(in: windowState)
+                    } label: {
+                        Label("Chrome 应用商店", systemImage: "bag")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        windowState.isExtensionsPopoverPresented = false
+                        appState.openExtensionsPage(in: windowState)
+                    } label: {
+                        Label("全部扩展", systemImage: "slider.horizontal.3")
+                            .font(.system(size: 11.5, weight: .medium))
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-            } else {
+            } else if !appState.settingsStore.settings.extensions.isEmpty {
                 ScrollView {
                     VStack(spacing: 6) {
                         ForEach(appState.settingsStore.settings.extensions) { ext in
@@ -829,10 +863,141 @@ public struct ExtensionsPopoverView: View {
                 }
                 .frame(maxHeight: 280)
                 .clipped()
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: SafariSymbols.extensions)
+                        .font(.system(size: 24, weight: .light))
+                        .foregroundStyle(.tertiary)
+                    Text("尚未安装 Chrome 扩展")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Button("Chrome 应用商店") {
+                            windowState.isExtensionsPopoverPresented = false
+                            appState.openChromeWebStore(in: windowState)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(SafariColors.controlAccent)
+                        .controlSize(.small)
+
+                        Button("管理扩展") {
+                            windowState.isExtensionsPopoverPresented = false
+                            appState.openExtensionsPage(in: windowState)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
             }
         }
         .padding(14)
-        .frame(width: 280)
+        .frame(width: 296)
+    }
+
+    private func nativeExtensionRow(_ ext: NativeChromeExtensionAction) -> some View {
+        let isHovered = hoveredExtensionId == ext.id
+        let resolvedAnchor: CGRect = (extensionPopupAnchor.width > 4 && extensionPopupAnchor.height > 4)
+            ? extensionPopupAnchor
+            : CGRect(x: 1080, y: 8, width: 36, height: 36)
+
+        return HStack(spacing: 10) {
+            Button {
+                windowState.isExtensionsPopoverPresented = false
+                if ext.isEnabled {
+                    windowState.triggerNativeExtensionAction(id: ext.id, anchorInWindow: resolvedAnchor)
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        if let icon = appState.extensionIcon(for: ext) {
+                            Image(nsImage: icon)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 20, height: 20)
+                                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                .opacity(ext.isEnabled ? 1.0 : 0.45)
+                        } else {
+                            Image(systemName: SafariSymbols.extensions)
+                                .font(.system(size: 15))
+                                .foregroundStyle(ext.isEnabled ? SafariColors.controlAccent : .secondary)
+                        }
+                    }
+                    .frame(width: 22, height: 22)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 5) {
+                            Text(ext.name)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(ext.isEnabled ? .primary : .secondary)
+                                .lineLimit(1)
+
+                            if !ext.badgeText.isEmpty {
+                                Text(ext.badgeText)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 4.5)
+                                    .padding(.vertical, 0.5)
+                                    .background(Capsule().fill(SafariColors.controlAccent))
+                            }
+                        }
+
+                        if !ext.version.isEmpty || !ext.description.isEmpty {
+                            Text(ext.version.isEmpty ? ext.description : "v\(ext.version)")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(ext.tooltip.isEmpty ? ext.name : ext.tooltip)
+
+            Toggle("", isOn: Binding(
+                get: { ext.isEnabled },
+                set: { newValue in
+                    appState.setNativeExtensionEnabled(newValue, id: ext.id, in: windowState)
+                }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .tint(SafariColors.controlAccent)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isHovered ? SafariColors.capsuleHoverBackground : Color.clear)
+        }
+        .onHover { hovering in
+            let next = hovering ? ext.id : (hoveredExtensionId == ext.id ? nil : hoveredExtensionId)
+            if hoveredExtensionId != next {
+                hoveredExtensionId = next
+            }
+        }
+        .contextMenu {
+            if ext.isEnabled {
+                Button("打开扩展操作") {
+                    windowState.isExtensionsPopoverPresented = false
+                    windowState.triggerNativeExtensionAction(id: ext.id, anchorInWindow: resolvedAnchor)
+                }
+            }
+            Button("管理扩展…") {
+                windowState.isExtensionsPopoverPresented = false
+                appState.openExtensionsPage(in: windowState)
+            }
+            Divider()
+            Button("卸载扩展", role: .destructive) {
+                appState.uninstallNativeExtension(id: ext.id, in: windowState)
+            }
+        }
     }
 }
 

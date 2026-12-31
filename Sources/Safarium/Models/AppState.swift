@@ -76,6 +76,19 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
     @Published public var isExtensionsPopoverPresented: Bool = false
     @Published public var isTabGroupsPopoverPresented: Bool = false
 
+    // Live Chrome extension actions pushed by native Chromium's ToolbarActionsModel (empty on CEF builds)
+    @Published public var nativeExtensions: [NativeChromeExtensionAction] = []
+
+    public var pinnedNativeExtensions: [NativeChromeExtensionAction] {
+        nativeExtensions.filter { $0.isEnabled && $0.isPinned }
+    }
+
+    /// Triggers a native Chrome extension's `chrome.action` popup or click handler.
+    /// `anchorInWindow` is the clicked toolbar button rect in SwiftUI `"SafariWindowRoot"` top-left DIP coordinates.
+    public func triggerNativeExtensionAction(id: String, anchorInWindow: CGRect) {
+        appState.triggerNativeExtensionAction(id: id, anchorInWindow: anchorInWindow, in: self)
+    }
+
     // Native modal dialogs wired from CEF
     @Published public var pendingJSDialog: BrowserJSDialogRequest?
     @Published public var pendingHTTPAuth: BrowserHTTPAuthRequest?
@@ -187,6 +200,8 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
     @Published public var downloads: [DownloadItem] = []
     @Published public var faviconImages: [String: NSImage] = [:]
     @Published public var tabThumbnails: [UUID: NSImage] = [:]
+    @Published public var nativeExtensions: [NativeChromeExtensionAction] = []
+    @Published public var extensionIconImages: [String: NSImage] = [:]
     @Published public var engineCapabilities: BrowserEngineCapabilities = BrowserEngineCapabilities()
     @Published public var windows: [BrowserWindowState] = []
     @Published public var activeWindowId: UUID?
@@ -199,10 +214,81 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         return windows.first
     }
 
-    // Callbacks wired by SafariumApp / WindowCoordinator
+    // Callbacks wired by SafariumApp / WindowCoordinator / SafariumNativeUIController
     public var onOpenNewWindow: ((_ isPrivate: Bool, _ initialURL: String?) -> BrowserWindowState)?
     public var onOpenSettingsWindow: ((_ pane: SettingsPaneKind) -> Void)?
     public var onWindowShouldClose: ((_ windowId: UUID) -> Void)?
+    public var onTriggerNativeExtensionAction: ((_ windowId: UUID, _ extensionId: String, _ anchorInWindow: CGRect) -> Void)?
+    public var onOpenChromeWebStore: ((_ windowId: UUID) -> Void)?
+    public var onOpenExtensionsPage: ((_ windowId: UUID) -> Void)?
+    public var onSetNativeExtensionEnabled: ((_ windowId: UUID, _ extensionId: String, _ enabled: Bool) -> Void)?
+    public var onUninstallNativeExtension: ((_ windowId: UUID, _ extensionId: String) -> Void)?
+
+    // MARK: - Native Chrome Extensions Bridge
+
+    public func updateNativeExtensions(_ actions: [NativeChromeExtensionAction], for window: BrowserWindowState) {
+        if window.nativeExtensions != actions {
+            window.nativeExtensions = actions
+        }
+        if activeWindowId == window.id || activeWindow?.id == window.id || nativeExtensions.isEmpty {
+            if nativeExtensions != actions {
+                nativeExtensions = actions
+            }
+        }
+        for action in actions {
+            if let png = action.iconPNGData, !png.isEmpty, let img = NSImage(data: png) {
+                extensionIconImages[action.id] = img
+            }
+        }
+    }
+
+    public func extensionIcon(for action: NativeChromeExtensionAction) -> NSImage? {
+        if let cached = extensionIconImages[action.id] {
+            return cached
+        }
+        if let png = action.iconPNGData, !png.isEmpty, let img = NSImage(data: png) {
+            extensionIconImages[action.id] = img
+            return img
+        }
+        return nil
+    }
+
+    /// Triggers a native Chrome extension action anchored at `anchorInWindow` (top-left DIPs in `"SafariWindowRoot"`).
+    public func triggerNativeExtensionAction(id: String, anchorInWindow: CGRect, in window: BrowserWindowState? = nil) {
+        guard let target = window ?? activeWindow else { return }
+        onTriggerNativeExtensionAction?(target.id, id, anchorInWindow)
+    }
+
+    /// Opens Chrome Web Store in the active browser (uses native Chromium host hook when available,
+    /// falling back to a new tab navigating to `https://chromewebstore.google.com`).
+    public func openChromeWebStore(in window: BrowserWindowState? = nil) {
+        let target = window ?? activeWindow
+        if let target, let hook = onOpenChromeWebStore {
+            hook(target.id)
+        } else {
+            _ = createTab(in: target, urlString: "https://chromewebstore.google.com", select: true)
+        }
+    }
+
+    /// Opens `chrome://extensions` in native Chromium, or falls back to Settings -> Extensions on CEF.
+    public func openExtensionsPage(in window: BrowserWindowState? = nil) {
+        let target = window ?? activeWindow
+        if let target, let hook = onOpenExtensionsPage {
+            hook(target.id)
+        } else {
+            openSettings(pane: .extensions)
+        }
+    }
+
+    public func setNativeExtensionEnabled(_ enabled: Bool, id: String, in window: BrowserWindowState? = nil) {
+        guard let target = window ?? activeWindow else { return }
+        onSetNativeExtensionEnabled?(target.id, id, enabled)
+    }
+
+    public func uninstallNativeExtension(id: String, in window: BrowserWindowState? = nil) {
+        guard let target = window ?? activeWindow else { return }
+        onUninstallNativeExtension?(target.id, id)
+    }
 
     private var handleToLocation: [BrowserTabHandle: (windowId: UUID, tabId: UUID)] = [:]
     private var liveSuggestTasks: [UUID: Task<Void, Never>] = [:]
@@ -283,6 +369,19 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
             activeWindowId = windows.last?.id
         }
     }
+
+    #if SAFARIUM_NATIVE_FRAMEWORK
+    /// Registers a Chromium-inserted tab handle so `BrowserEngineDelegate` callbacks
+    /// (`didUpdateNavigationState`, `didUpdateFavicon`, `didHoverURL`, `didFocusTab`, `didUpdateFindResult`)
+    /// route directly to the matching `TabItem` in `BrowserWindowState`.
+    public func registerNativeEngineHandle(_ handle: BrowserTabHandle, windowId: UUID, tabId: UUID) {
+        handleToLocation[handle] = (windowId, tabId)
+    }
+
+    public func unregisterNativeEngineHandle(_ handle: BrowserTabHandle) {
+        handleToLocation.removeValue(forKey: handle)
+    }
+    #endif
 
     public var primaryWindow: BrowserWindowState? {
         activeWindow ?? windows.first

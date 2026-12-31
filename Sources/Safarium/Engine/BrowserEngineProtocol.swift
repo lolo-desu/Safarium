@@ -316,6 +316,48 @@ public struct BrowserExtensionInfo: Identifiable, Equatable, Codable, Sendable {
     }
 }
 
+/// Live Chrome toolbar extension action item backed by Chromium's `ToolbarActionsModel`
+/// and `ExtensionActionViewController` (empty on CEF builds with zero regression).
+public struct NativeChromeExtensionAction: Identifiable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var version: String
+    public var description: String
+    public var badgeText: String
+    public var badgeBackgroundRGBA: UInt32
+    public var tooltip: String
+    public var iconPNGData: Data?
+    public var isEnabled: Bool
+    public var hasPopup: Bool
+    public var isPinned: Bool
+
+    public init(
+        id: String,
+        name: String,
+        version: String = "",
+        description: String = "",
+        badgeText: String = "",
+        badgeBackgroundRGBA: UInt32 = 0,
+        tooltip: String = "",
+        iconPNGData: Data? = nil,
+        isEnabled: Bool = true,
+        hasPopup: Bool = false,
+        isPinned: Bool = true
+    ) {
+        self.id = id
+        self.name = name
+        self.version = version
+        self.description = description
+        self.badgeText = badgeText
+        self.badgeBackgroundRGBA = badgeBackgroundRGBA
+        self.tooltip = tooltip
+        self.iconPNGData = iconPNGData
+        self.isEnabled = isEnabled
+        self.hasPopup = hasPopup
+        self.isPinned = isPinned
+    }
+}
+
 /// Entry in a tab's back/forward navigation stack.
 public struct BrowserHistoryEntry: Identifiable, Equatable, Sendable {
     public var id: Int

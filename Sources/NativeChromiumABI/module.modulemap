@@ -1,0 +1,4 @@
+module NativeChromiumABI {
+  header "SafariumChromeABI.h"
+  export *
+}

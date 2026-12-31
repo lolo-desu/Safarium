@@ -592,12 +592,32 @@ public struct SafariRootWindowView: View {
     @ViewBuilder
     private var windowCanvasBackground: some View {
         if isShowingWebpage {
+            #if SAFARIUM_NATIVE_FRAMEWORK
+            // In Native Chromium mode, our SwiftUI hosting view overlays Chromium's real
+            // RenderWidgetHostViewCocoa. Keep the webpage cutout 100% transparent so Chromium's
+            // live webpage renders cleanly underneath while painting the sidebar gutter backdrop.
+            if windowState.isSidebarVisible {
+                HStack(spacing: 0) {
+                    ZStack {
+                        Color(nsColor: .textBackgroundColor)
+                        if windowState.isPrivate {
+                            SafariColors.privateModeChromeTint
+                        }
+                    }
+                    .frame(width: SafariMetrics.Sidebar.defaultWidth + SafariMetrics.Sidebar.outerInset + 8)
+                    Color.clear
+                }
+            } else {
+                Color.clear
+            }
+            #else
             ZStack {
                 Color(nsColor: .textBackgroundColor)
                 if windowState.isPrivate {
                     SafariColors.privateModeChromeTint
                 }
             }
+            #endif
         } else {
             SafariColors.startPageBackground
         }
