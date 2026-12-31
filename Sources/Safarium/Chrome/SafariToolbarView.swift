@@ -595,7 +595,9 @@ public struct SafariToolbarView: View {
         let spacing = SafariMetrics.Toolbar.groupSpacing
         let edgePad = SafariMetrics.Toolbar.horizontalEdgePadding
 
-        var leftOccupied: CGFloat = (windowState.isSidebarVisible || windowState.isWindowFullscreen)
+        let hideTrafficLightSpacer = windowState.isSidebarVisible
+            || (windowState.isWindowFullscreen && !windowState.isFullscreenMenuBarRevealed)
+        var leftOccupied: CGFloat = hideTrafficLightSpacer
             ? edgePad
             : SafariMetrics.Window.trafficLightReservedWidth
         for (idx, seg) in leftSegments.enumerated() {
@@ -647,7 +649,7 @@ public struct SafariToolbarView: View {
             ZStack {
                 // Left and right floating glass capsule groups
                 HStack(spacing: SafariMetrics.Toolbar.groupSpacing) {
-                    if !windowState.isSidebarVisible && !windowState.isWindowFullscreen {
+                    if !windowState.isSidebarVisible && (!windowState.isWindowFullscreen || windowState.isFullscreenMenuBarRevealed) {
                         // Traffic lights occupy x=0..92pt; HStack already has 8pt leading padding -> 84pt clear space
                         Color.clear
                             .frame(width: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Toolbar.horizontalEdgePadding - SafariMetrics.Toolbar.groupSpacing, height: 1)
@@ -744,7 +746,7 @@ public struct SafariToolbarView: View {
 
         return SafariGlassContainer(spacing: SafariMetrics.Toolbar.groupSpacing) {
             HStack(spacing: SafariMetrics.Toolbar.groupSpacing) {
-                if !windowState.isSidebarVisible && !windowState.isWindowFullscreen {
+                if !windowState.isSidebarVisible && (!windowState.isWindowFullscreen || windowState.isFullscreenMenuBarRevealed) {
                     Color.clear
                         .frame(width: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Toolbar.horizontalEdgePadding - SafariMetrics.Toolbar.groupSpacing, height: 1)
                 }
@@ -812,7 +814,7 @@ public struct SafariToolbarView: View {
 
         return SafariGlassContainer(spacing: 6) {
             HStack(spacing: 6) {
-                if !windowState.isSidebarVisible && !windowState.isWindowFullscreen {
+                if !windowState.isSidebarVisible && (!windowState.isWindowFullscreen || windowState.isFullscreenMenuBarRevealed) {
                     Color.clear
                         .frame(width: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Toolbar.horizontalEdgePadding - 6, height: 1)
                 }
@@ -862,7 +864,7 @@ public struct SafariToolbarView: View {
                     SafariColors.controlAccent.opacity(0.45),
                     style: StrokeStyle(lineWidth: 1.25, dash: [5, 4])
                 )
-                .padding(.leading, (windowState.isSidebarVisible || windowState.isWindowFullscreen) ? 4 : SafariMetrics.Window.trafficLightReservedWidth - 4)
+                .padding(.leading, (windowState.isSidebarVisible || (windowState.isWindowFullscreen && !windowState.isFullscreenMenuBarRevealed)) ? 4 : SafariMetrics.Window.trafficLightReservedWidth - 4)
                 .padding(.trailing, 4)
                 .padding(.vertical, 3)
                 .allowsHitTesting(false)

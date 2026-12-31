@@ -32,6 +32,7 @@ private final class SafariumOverlayHostingView: NSHostingView<AnyView> {
         let isShowingWebpage = !(winState.activeTab?.isStartPage ?? true)
             && !winState.isTabOverviewVisible
             && !winState.isCustomizeToolbarPresented
+            && !winState.isActiveTabInSeparateFullscreen
             && winState.pendingJSDialog == nil
             && winState.pendingHTTPAuth == nil
 
@@ -65,6 +66,9 @@ private final class SafariumOverlayHostingView: NSHostingView<AnyView> {
             }
             if winState.isFindBarVisible {
                 topChromeH += SafariMetrics.Overlays.findBarHeight
+            }
+            if winState.isWindowFullscreen && !winState.isTabFullscreen {
+                topChromeH += winState.fullscreenMenuBarRevealOffset
             }
             if topLeftPt.y <= topChromeH {
                 return super.hitTest(point)
@@ -105,15 +109,20 @@ private final class NativeBrowserWindowHost {
     private var suggestionsDropdownFrame: CGRect = .zero
     private var mouseEventMonitor: Any?
     private var keyEventMonitor: Any?
+    private var fullscreenRevealMonitor: Any?
+    private var fullscreenRetractTask: Task<Void, Never>?
     private var confirmQuitHoldTask: Task<Void, Never>?
     private var isConfirmQuitHolding: Bool = false
     private var focusObserver: NSObjectProtocol?
     private var reclaimFocusObserver: NSObjectProtocol?
     private var fullscreenObserver: NSObjectProtocol?
+    private var separateFullscreenObserver: NSObjectProtocol?
     private var windowObservers: [NSObjectProtocol] = []
     private var cancellables: Set<AnyCancellable> = []
 
     private static let safariumFullscreenStateChanged = Notification.Name("SafariumFullscreenStateChanged")
+    private static let safariumTabSeparateFullscreenChanged = Notification.Name("SafariumTabSeparateFullscreenChanged")
+    private static let safariumSeparateFullscreenAction = Notification.Name("SafariumSeparateFullscreenAction")
 
     init(
         browserId: SafariumBrowserId,
@@ -182,6 +191,27 @@ private final class NativeBrowserWindowHost {
         let rawView = Unmanaged.passUnretained(host).toOpaque()
         adapter.hostAPI.attach_ui_view?(browserId, rawView)
 
+        windowState.onSeparateFullscreenAction = { [weak self] action, tabUUID in
+            guard let self, let win = self.nsWindow else { return }
+            let nativeTabId: SafariumTabId
+            if let tab = self.windowState.tabs.first(where: { $0.id == tabUUID }),
+               let handle = tab.engineHandle,
+               let tId = self.adapter.tabId(for: handle)
+            {
+                nativeTabId = tId
+            } else {
+                nativeTabId = 0
+            }
+            NotificationCenter.default.post(
+                name: Self.safariumSeparateFullscreenAction,
+                object: win,
+                userInfo: [
+                    "action": action,
+                    "tabId": NSNumber(value: nativeTabId)
+                ]
+            )
+        }
+
         installWindowObservers(on: nsWindow)
         installAddressBarDismissMonitors()
         installShortcutKeyMonitor()
@@ -193,20 +223,27 @@ private final class NativeBrowserWindowHost {
     }
 
     func positionTahoeTrafficLights() {
-        guard let window = nsWindow, !windowState.isWindowFullscreen else { return }
+        guard let window = nsWindow else { return }
+        if windowState.isWindowFullscreen && !windowState.isFullscreenMenuBarRevealed {
+            return
+        }
         let buttons: [(NSWindow.ButtonType, CGFloat)] = [
             (.closeButton, SafariMetrics.Window.trafficLightOriginX),
             (.miniaturizeButton, SafariMetrics.Window.trafficLightOriginX + SafariMetrics.Window.trafficLightSpacing),
             (.zoomButton, SafariMetrics.Window.trafficLightOriginX + SafariMetrics.Window.trafficLightSpacing * 2)
         ]
 
-        let targetCenterYFromTop = SafariMetrics.Window.trafficLightCenterY
+        let topOffset: CGFloat = windowState.isWindowFullscreen ? windowState.fullscreenMenuBarRevealOffset : 0
+        let targetCenterYFromTop = topOffset + SafariMetrics.Window.trafficLightCenterY
         let winHeight = window.frame.height
 
         for (type, originX) in buttons {
             guard let btn = window.standardWindowButton(type), let superview = btn.superview else { continue }
             if superview.clipsToBounds { superview.clipsToBounds = false }
             if superview.superview?.clipsToBounds == true { superview.superview?.clipsToBounds = false }
+            if windowState.isWindowFullscreen && windowState.isFullscreenMenuBarRevealed && btn.isHidden {
+                btn.isHidden = false
+            }
 
             let btnSize = btn.frame.size
             let targetCenterX = originX + SafariMetrics.Window.trafficLightHitSize / 2.0
@@ -248,6 +285,7 @@ private final class NativeBrowserWindowHost {
             NSEvent.removeMonitor(keyMonitor)
             keyEventMonitor = nil
         }
+        removeFullscreenMenuBarRevealMonitor()
         cancelConfirmQuitHold()
         if let obs = focusObserver {
             NotificationCenter.default.removeObserver(obs)
@@ -261,6 +299,11 @@ private final class NativeBrowserWindowHost {
             NotificationCenter.default.removeObserver(fsObs)
             fullscreenObserver = nil
         }
+        if let sepObs = separateFullscreenObserver {
+            NotificationCenter.default.removeObserver(sepObs)
+            separateFullscreenObserver = nil
+        }
+        windowState.onSeparateFullscreenAction = nil
         for obs in windowObservers {
             NotificationCenter.default.removeObserver(obs)
         }
@@ -297,11 +340,15 @@ private final class NativeBrowserWindowHost {
                     self.positionTahoeTrafficLights()
                     if name == NSWindow.willEnterFullScreenNotification || name == NSWindow.didEnterFullScreenNotification {
                         self.windowState.isWindowFullscreen = true
+                        self.installFullscreenMenuBarRevealMonitorIfNeeded()
                         self.syncViewportVisibilityAndRect(force: true)
                     } else if name == NSWindow.willExitFullScreenNotification || name == NSWindow.didExitFullScreenNotification {
                         self.windowState.isWindowFullscreen = false
                         self.windowState.isTabFullscreen = false
                         self.windowState.isFullscreenToolbarRevealed = false
+                        self.windowState.isFullscreenMenuBarRevealed = false
+                        self.windowState.fullscreenMenuBarRevealOffset = 0
+                        self.removeFullscreenMenuBarRevealMonitor()
                         self.syncViewportVisibilityAndRect(force: true)
                     } else if shouldSyncViewport {
                         self.syncViewportVisibilityAndRect(force: false)
@@ -324,8 +371,120 @@ private final class NativeBrowserWindowHost {
                 self.windowState.isWindowFullscreen = isFS
                 self.windowState.isTabFullscreen = isFS && isTabFS
                 self.windowState.isFullscreenToolbarRevealed = false
+                if isFS && !isTabFS {
+                    self.installFullscreenMenuBarRevealMonitorIfNeeded()
+                } else {
+                    self.windowState.isFullscreenMenuBarRevealed = false
+                    self.windowState.fullscreenMenuBarRevealOffset = 0
+                    self.removeFullscreenMenuBarRevealMonitor()
+                }
                 self.syncViewportVisibilityAndRect(force: true)
             }
+        }
+
+        // Observe Separate-Space HTML5 Video Fullscreen transfers (Safari-style placeholder in main window)
+        separateFullscreenObserver = nc.addObserver(
+            forName: Self.safariumTabSeparateFullscreenChanged,
+            object: window,
+            queue: .main
+        ) { [weak self] note in
+            let rawTabId = (note.userInfo?["tabId"] as? NSNumber)?.int64Value ?? 0
+            let isActive = (note.userInfo?["active"] as? Bool) ?? false
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if rawTabId == 0 {
+                    if !isActive {
+                        self.windowState.separateFullscreenTabIds.removeAll()
+                    }
+                } else if let handle = self.adapter.handle(forTabId: rawTabId),
+                          let tab = self.windowState.tabs.first(where: { $0.engineHandle == handle })
+                {
+                    if isActive {
+                        self.windowState.separateFullscreenTabIds.insert(tab.id)
+                    } else {
+                        self.windowState.separateFullscreenTabIds.remove(tab.id)
+                    }
+                } else if !isActive {
+                    // Tab may have been closed or remapped; ensure no stale placeholder remains
+                    self.windowState.separateFullscreenTabIds.removeAll()
+                }
+                self.syncViewportVisibilityAndRect(force: true)
+            }
+        }
+    }
+
+    /// Tracks macOS fullscreen menu-bar reveal (top-edge cursor + NSTitlebarContainerView)
+    /// so our Liquid Glass toolbar smoothly shifts down below the menu bar and reveals the 3 traffic lights.
+    private func installFullscreenMenuBarRevealMonitorIfNeeded() {
+        guard fullscreenRevealMonitor == nil else { return }
+        fullscreenRevealMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            guard let self,
+                  let win = self.nsWindow,
+                  self.windowState.isWindowFullscreen,
+                  !self.windowState.isTabFullscreen
+            else {
+                return event
+            }
+
+            let winHeight = win.frame.height
+            let menuBarH = max(24.0, NSApp.mainMenu?.menuBarHeight ?? 28.0)
+            let mouseY = event.window === win
+                ? event.locationInWindow.y
+                : (NSEvent.mouseLocation.y - win.frame.origin.y)
+
+            let titlebarRevealed: Bool = {
+                guard let themeFrame = win.contentView?.superview else { return false }
+                for sub in themeFrame.subviews {
+                    if NSStringFromClass(type(of: sub)).contains("TitlebarContainer") {
+                        return !sub.isHidden && sub.frame.height > 4 && sub.frame.minY < winHeight - 2
+                    }
+                }
+                return false
+            }()
+
+            if mouseY >= winHeight - 4.0 || titlebarRevealed {
+                self.fullscreenRetractTask?.cancel()
+                self.fullscreenRetractTask = nil
+                if !self.windowState.isFullscreenMenuBarRevealed || abs(self.windowState.fullscreenMenuBarRevealOffset - menuBarH) > 0.5 {
+                    self.windowState.isFullscreenMenuBarRevealed = true
+                    self.windowState.fullscreenMenuBarRevealOffset = menuBarH
+                    self.scheduleTrafficLightReassert()
+                }
+            } else if self.windowState.isFullscreenMenuBarRevealed {
+                let settings = self.appState.settingsStore.settings
+                let showSeparate = settings.tabBarLayout == .separate
+                    && (settings.alwaysShowTabBar || self.windowState.visibleTabs.count > 1)
+                var topChromeH = SafariMetrics.Toolbar.height
+                if showSeparate { topChromeH += SafariMetrics.TabBar.separateTotalHeight }
+                if self.windowState.isFindBarVisible { topChromeH += SafariMetrics.Overlays.findBarHeight }
+
+                if mouseY < winHeight - (menuBarH + topChromeH + 20.0) {
+                    if self.fullscreenRetractTask == nil {
+                        self.fullscreenRetractTask = Task { @MainActor [weak self] in
+                            try? await Task.sleep(for: .milliseconds(250))
+                            guard !Task.isCancelled, let self else { return }
+                            self.fullscreenRetractTask = nil
+                            if self.windowState.isWindowFullscreen && !self.windowState.isTabFullscreen {
+                                self.windowState.isFullscreenMenuBarRevealed = false
+                                self.windowState.fullscreenMenuBarRevealOffset = 0
+                            }
+                        }
+                    }
+                } else {
+                    self.fullscreenRetractTask?.cancel()
+                    self.fullscreenRetractTask = nil
+                }
+            }
+            return event
+        }
+    }
+
+    private func removeFullscreenMenuBarRevealMonitor() {
+        fullscreenRetractTask?.cancel()
+        fullscreenRetractTask = nil
+        if let monitor = fullscreenRevealMonitor {
+            NSEvent.removeMonitor(monitor)
+            fullscreenRevealMonitor = nil
         }
     }
 
@@ -579,6 +738,7 @@ private final class NativeBrowserWindowHost {
             || !activeTabReady
             || windowState.isTabOverviewVisible
             || windowState.isCustomizeToolbarPresented
+            || windowState.isActiveTabInSeparateFullscreen
         let visibilityChanged = (lastViewportHiddenState != shouldHideWebContents)
         lastViewportHiddenState = shouldHideWebContents
 
@@ -637,6 +797,13 @@ private final class NativeBrowserWindowHost {
             .store(in: &cancellables)
 
         windowState.$isTabFullscreen
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                self?.syncViewportVisibilityAndRect(force: true)
+            }
+            .store(in: &cancellables)
+
+        windowState.$separateFullscreenTabIds
             .removeDuplicates()
             .sink { [weak self] _ in
                 self?.syncViewportVisibilityAndRect(force: true)

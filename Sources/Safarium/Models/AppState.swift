@@ -80,6 +80,17 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
     @Published public var isWindowFullscreen: Bool = false
     @Published public var isTabFullscreen: Bool = false
     @Published public var isFullscreenToolbarRevealed: Bool = false
+    @Published public var isFullscreenMenuBarRevealed: Bool = false
+    @Published public var fullscreenMenuBarRevealOffset: CGFloat = 0
+    @Published public var separateFullscreenTabIds: Set<UUID> = []
+
+    /// Wired by NativeBrowserWindowHost to post `SafariumSeparateFullscreenAction` ("activate" / "exit")
+    public var onSeparateFullscreenAction: ((String, UUID) -> Void)?
+
+    public var isActiveTabInSeparateFullscreen: Bool {
+        guard let activeId = activeTabId else { return false }
+        return separateFullscreenTabIds.contains(activeId)
+    }
 
     public var hasAnyToolbarPopoverOpen: Bool {
         isDownloadsPopoverPresented

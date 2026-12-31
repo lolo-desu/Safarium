@@ -582,7 +582,9 @@ public struct SafariRootWindowView: View {
     }
 
     private var isShowingWebpage: Bool {
-        !(activeTab?.isStartPage ?? true) && !windowState.isTabOverviewVisible
+        !(activeTab?.isStartPage ?? true)
+            && !windowState.isTabOverviewVisible
+            && !windowState.isActiveTabInSeparateFullscreen
     }
 
     #if SAFARIUM_NATIVE_FRAMEWORK
@@ -711,8 +713,12 @@ public struct SafariRootWindowView: View {
 
                     // Top Liquid Glass Chrome (Toolbar + optional Separate Tab Bar + optional Find Bar)
                     // - In HTML5 video/content fullscreen (`isTabFullscreen`): completely hidden (`opacity: 0`).
-                    // - In Browser Fullscreen (`isWindowFullscreen`): auto-hides upward & reveals on top-edge hover.
+                    // - In Browser Window Fullscreen: always visible, shifting down smoothly by `fullscreenMenuBarRevealOffset`
+                    //   when macOS reveals the top menu bar & traffic lights.
                     let showTopChrome = windowState.shouldShowFullscreenToolbar
+                    let fullscreenTopShift: CGFloat = (windowState.isWindowFullscreen && !windowState.isTabFullscreen)
+                        ? windowState.fullscreenMenuBarRevealOffset
+                        : 0
                     VStack(spacing: 0) {
                         SafariToolbarView(appState: appState, windowState: windowState)
 
@@ -728,10 +734,11 @@ public struct SafariRootWindowView: View {
                     .background {
                         topChromeBackdrop
                     }
-                    .offset(y: showTopChrome ? 0 : -(topChromeHeight + 12))
+                    .offset(y: showTopChrome ? fullscreenTopShift : -(topChromeHeight + 12))
                     .opacity(showTopChrome ? 1.0 : 0.0)
                     .allowsHitTesting(showTopChrome)
-                    .animation(.easeInOut(duration: 0.22), value: showTopChrome)
+                    .animation(.easeInOut(duration: 0.20), value: showTopChrome)
+                    .animation(.easeInOut(duration: 0.20), value: fullscreenTopShift)
                     .zIndex(4)
 
                     // Customize Toolbar Non-Blocking Drawer (leaves top 52pt/90pt toolbar 100% visible, interactive, & droppable!)
@@ -893,6 +900,21 @@ public struct SafariRootWindowView: View {
             // (StartPageView already applies its own top scroll inset for the 52pt / 90pt chrome).
             StartPageView(appState: appState, windowState: windowState)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let tab = activeTab, windowState.separateFullscreenTabIds.contains(tab.id) {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: topChromeHeight)
+                SafariSeparateFullscreenPlaceholderView(
+                    title: tab.displayTitle,
+                    subtitle: tab.displayDomain,
+                    onReturnToFullscreen: {
+                        windowState.onSeparateFullscreenAction?("activate", tab.id)
+                    },
+                    onExitFullscreen: {
+                        windowState.onSeparateFullscreenAction?("exit", tab.id)
+                    }
+                )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
                 if !windowState.isTabFullscreen {
@@ -927,5 +949,82 @@ public struct SafariRootWindowView: View {
             }
             .allowsHitTesting(false)
         }
+    }
+}
+
+// MARK: - Native macOS 26 Safari Separate-Space Video Fullscreen Placeholder
+
+private struct SafariSeparateFullscreenPlaceholderView: View {
+    let title: String
+    let subtitle: String
+    let onReturnToFullscreen: () -> Void
+    let onExitFullscreen: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            // Subtle adaptive theater backdrop matching macOS Safari's separate-space video placeholder
+            LinearGradient(
+                colors: colorScheme == .dark
+                    ? [Color(white: 0.09), Color(white: 0.13)]
+                    : [Color(white: 0.94), Color(white: 0.89)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            VStack(spacing: 16) {
+                ZStack {
+                    Circle()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07))
+                        .frame(width: 68, height: 68)
+                    Image(systemName: "play.tv")
+                        .font(.system(size: 30, weight: .regular))
+                        .foregroundStyle(Color.primary.opacity(0.86))
+                }
+
+                VStack(spacing: 6) {
+                    Text("此视频正在全屏模式下播放")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color.primary.opacity(0.92))
+
+                    let detail = subtitle.isEmpty ? title : (title.isEmpty || title == subtitle ? subtitle : "\(title) — \(subtitle)")
+                    if !detail.isEmpty {
+                        Text(detail)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: 360)
+                    }
+                }
+
+                HStack(spacing: 12) {
+                    Button(action: onReturnToFullscreen) {
+                        Label("返回全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 13, weight: .medium))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+
+                    Button(action: onExitFullscreen) {
+                        Text("退出全屏")
+                            .font(.system(size: 13, weight: .medium))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                }
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, 36)
+            .padding(.vertical, 30)
+            .safariGlass(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.10), radius: 24, x: 0, y: 10)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
