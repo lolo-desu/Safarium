@@ -83,6 +83,7 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
     @Published public var isFullscreenMenuBarRevealed: Bool = false
     @Published public var fullscreenMenuBarRevealOffset: CGFloat = 0
     @Published public var separateFullscreenTabIds: Set<UUID> = []
+    @Published public var unblurredSeparateFullscreenTabIds: Set<UUID> = []
     @Published public var fadingOutSeparateFullscreenTabIds: Set<UUID> = []
     @Published public var separateFullscreenSnapshots: [UUID: NSImage] = [:]
 

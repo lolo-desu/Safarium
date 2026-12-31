@@ -391,6 +391,7 @@ private final class NativeBrowserWindowHost {
         ) { [weak self] note in
             let rawTabId = (note.userInfo?["tabId"] as? NSNumber)?.int64Value ?? 0
             let isActive = (note.userInfo?["active"] as? Bool) ?? false
+            let isUnblurred = (note.userInfo?["unblurred"] as? Bool) ?? false
             let snapshotData = note.userInfo?["snapshotPNG"] as? Data
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -406,6 +407,11 @@ private final class NativeBrowserWindowHost {
                     if isActive {
                         self.windowState.fadingOutSeparateFullscreenTabIds.remove(tab.id)
                         self.windowState.separateFullscreenTabIds.insert(tab.id)
+                        if isUnblurred {
+                            self.windowState.unblurredSeparateFullscreenTabIds.insert(tab.id)
+                        } else {
+                            self.windowState.unblurredSeparateFullscreenTabIds.remove(tab.id)
+                        }
                         if let data = snapshotData, let img = NSImage(data: data) {
                             self.windowState.separateFullscreenSnapshots[tab.id] = img
                         } else if self.windowState.separateFullscreenSnapshots[tab.id] == nil,
@@ -416,8 +422,10 @@ private final class NativeBrowserWindowHost {
                     } else {
                         let wasActive = self.windowState.separateFullscreenTabIds.remove(tab.id) != nil
                         if wasActive {
+                            self.windowState.unblurredSeparateFullscreenTabIds.insert(tab.id)
                             self.beginPlaceholderFadeOut(for: [tab.id])
                         } else {
+                            self.windowState.unblurredSeparateFullscreenTabIds.remove(tab.id)
                             self.windowState.separateFullscreenSnapshots.removeValue(forKey: tab.id)
                         }
                     }
@@ -431,18 +439,20 @@ private final class NativeBrowserWindowHost {
         }
     }
 
-    /// Dissolves the blurred Desktop 1 placeholder smoothly (`0.16s easeOut`) over the already-settled
-    /// live `WebContents` so exiting separate-space fullscreen has zero abrupt pop or flash.
+    /// Briefly crossfades (`0.06s`) the crisp unblurred snapshot into the already-settled live `WebContents`
+    /// so exiting separate-space fullscreen has zero blur mask, zero flash, and zero reflow.
     private func beginPlaceholderFadeOut(for tabIds: Set<UUID>) {
         guard !tabIds.isEmpty else { return }
         for id in tabIds {
+            windowState.unblurredSeparateFullscreenTabIds.insert(id)
             windowState.fadingOutSeparateFullscreenTabIds.insert(id)
         }
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(180))
+            try? await Task.sleep(for: .milliseconds(80))
             guard let self else { return }
             for id in tabIds where !self.windowState.separateFullscreenTabIds.contains(id) {
                 self.windowState.fadingOutSeparateFullscreenTabIds.remove(id)
+                self.windowState.unblurredSeparateFullscreenTabIds.remove(id)
                 self.windowState.separateFullscreenSnapshots.removeValue(forKey: id)
             }
         }

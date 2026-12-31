@@ -920,10 +920,12 @@ public struct SafariRootWindowView: View {
                 .transaction { $0.animation = nil }
 
                 if let tab = activeTab, (isSeparateFS || isFadingOutFS) {
+                    let isUnblurred = windowState.unblurredSeparateFullscreenTabIds.contains(tab.id)
                     VStack(spacing: 0) {
                         Color.clear.frame(height: topChromeHeight)
                         SafariSeparateFullscreenPlaceholderView(
                             snapshot: windowState.separateFullscreenSnapshots[tab.id] ?? appState.tabThumbnails[tab.id],
+                            isUnblurred: isUnblurred,
                             isFadingOut: !isSeparateFS && isFadingOutFS,
                             onExitFullscreen: {
                                 windowState.onSeparateFullscreenAction?("exit", tab.id)
@@ -931,7 +933,7 @@ public struct SafariRootWindowView: View {
                         )
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(isSeparateFS)
+                    .allowsHitTesting(isSeparateFS && !isUnblurred)
                 }
             }
         }
@@ -960,6 +962,7 @@ public struct SafariRootWindowView: View {
 
 private struct SafariSeparateFullscreenPlaceholderView: View {
     let snapshot: NSImage?
+    let isUnblurred: Bool
     let isFadingOut: Bool
     let onExitFullscreen: () -> Void
 
@@ -968,7 +971,7 @@ private struct SafariSeparateFullscreenPlaceholderView: View {
 
     var body: some View {
         ZStack {
-            // Exact native macOS 26 Safari placeholder: heavily Gaussian-blurred live webpage snapshot
+            // Live webpage snapshot: heavily blurred while in Space 2, crisp unblurred during exit handoff
             if let snapshot {
                 GeometryReader { geo in
                     Image(nsImage: snapshot)
@@ -976,38 +979,40 @@ private struct SafariSeparateFullscreenPlaceholderView: View {
                         .aspectRatio(contentMode: .fill)
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                         .clipped()
-                        .blur(radius: SafariMetrics.Fullscreen.placeholderBlurRadius, opaque: true)
+                        .blur(radius: isUnblurred ? 0 : SafariMetrics.Fullscreen.placeholderBlurRadius, opaque: true)
                 }
             } else {
                 Color(nsColor: .textBackgroundColor)
             }
 
-            // Soft frosted veil matching `ref_fs_placeholder.png` (Light 0.56 -> #EDEDED avg / Dark 0.52)
-            (colorScheme == .dark
-                ? Color.black.opacity(SafariMetrics.Fullscreen.placeholderVeilDarkOpacity)
-                : Color.white.opacity(SafariMetrics.Fullscreen.placeholderVeilLightOpacity))
+            if !isUnblurred {
+                // Soft frosted veil matching `ref_fs_placeholder.png` (Light 0.56 -> #EDEDED avg / Dark 0.52)
+                (colorScheme == .dark
+                    ? Color.black.opacity(SafariMetrics.Fullscreen.placeholderVeilDarkOpacity)
+                    : Color.white.opacity(SafariMetrics.Fullscreen.placeholderVeilLightOpacity))
 
-            // Single centered muted label ("点按以退出全屏幕", 26pt regular, cy=390pt) — zero icon, zero card, zero button
-            Text(SafariMetrics.Fullscreen.placeholderTitle)
-                .font(.system(size: SafariMetrics.Fullscreen.placeholderFontSize, weight: .regular))
-                .foregroundStyle(
-                    colorScheme == .dark
-                        ? Color.white.opacity(SafariMetrics.Fullscreen.placeholderTextDarkOpacity)
-                        : Color.primary.opacity(SafariMetrics.Fullscreen.placeholderTextLightOpacity)
-                )
-                .offset(y: -16)
+                // Single centered muted label ("点按以退出全屏幕", 26pt regular, cy=390pt) — zero icon, zero card, zero button
+                Text(SafariMetrics.Fullscreen.placeholderTitle)
+                    .font(.system(size: SafariMetrics.Fullscreen.placeholderFontSize, weight: .regular))
+                    .foregroundStyle(
+                        colorScheme == .dark
+                            ? Color.white.opacity(SafariMetrics.Fullscreen.placeholderTextDarkOpacity)
+                            : Color.primary.opacity(SafariMetrics.Fullscreen.placeholderTextLightOpacity)
+                    )
+                    .offset(y: -16)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .opacity(revealOpacity)
         .contentShape(Rectangle())
         .onTapGesture {
-            if !isFadingOut {
+            if !isFadingOut && !isUnblurred {
                 onExitFullscreen()
             }
         }
         .onChange(of: isFadingOut) { _, fading in
             if fading {
-                withAnimation(.easeOut(duration: 0.16)) {
+                withAnimation(.easeOut(duration: 0.06)) {
                     revealOpacity = 0.0
                 }
             } else {
@@ -1016,7 +1021,7 @@ private struct SafariSeparateFullscreenPlaceholderView: View {
         }
         .onAppear {
             if isFadingOut {
-                withAnimation(.easeOut(duration: 0.16)) {
+                withAnimation(.easeOut(duration: 0.06)) {
                     revealOpacity = 0.0
                 }
             }
