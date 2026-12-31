@@ -904,11 +904,7 @@ public struct SafariRootWindowView: View {
             VStack(spacing: 0) {
                 Color.clear.frame(height: topChromeHeight)
                 SafariSeparateFullscreenPlaceholderView(
-                    title: tab.displayTitle,
-                    subtitle: tab.displayDomain,
-                    onReturnToFullscreen: {
-                        windowState.onSeparateFullscreenAction?("activate", tab.id)
-                    },
+                    snapshot: windowState.separateFullscreenSnapshots[tab.id] ?? appState.tabThumbnails[tab.id],
                     onExitFullscreen: {
                         windowState.onSeparateFullscreenAction?("exit", tab.id)
                     }
@@ -952,41 +948,49 @@ public struct SafariRootWindowView: View {
     }
 }
 
-// MARK: - Native macOS 26 Safari Separate-Space Video Fullscreen Placeholder
+// MARK: - Native macOS 26 Safari Separate-Space Fullscreen Placeholder (`ref_fs_placeholder.png`)
 
 private struct SafariSeparateFullscreenPlaceholderView: View {
-    let title: String
-    let subtitle: String
-    let onReturnToFullscreen: () -> Void
+    let snapshot: NSImage?
     let onExitFullscreen: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack {
-            // Exact native macOS 26 AVKit/WebKit separate-space placeholder (#1C1C1E solid charcoal)
-            SafariMetrics.Fullscreen.placeholderBackground
-
-            VStack(spacing: 16) {
-                VStack(spacing: 12) {
-                    Image(systemName: SafariMetrics.Fullscreen.placeholderIconName)
-                        .font(.system(size: SafariMetrics.Fullscreen.placeholderIconSize, weight: .light))
-                        .foregroundStyle(Color.white.opacity(0.45))
-
-                    Text(SafariMetrics.Fullscreen.placeholderTitle)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.65))
+            // Exact native macOS 26 Safari placeholder: heavily Gaussian-blurred live webpage snapshot
+            if let snapshot {
+                GeometryReader { geo in
+                    Image(nsImage: snapshot)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                        .clipped()
+                        .blur(radius: SafariMetrics.Fullscreen.placeholderBlurRadius, opaque: true)
                 }
-
-                Button(action: onExitFullscreen) {
-                    Text(SafariMetrics.Fullscreen.placeholderButtonTitle)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.85))
-                        .padding(.horizontal, 14)
-                        .frame(height: 28)
-                        .background(Capsule().fill(Color.white.opacity(0.14)))
-                }
-                .buttonStyle(.plain)
+            } else {
+                Color(nsColor: .textBackgroundColor)
             }
+
+            // Soft frosted veil matching `ref_fs_placeholder.png` (Light 0.56 -> #EDEDED avg / Dark 0.52)
+            (colorScheme == .dark
+                ? Color.black.opacity(SafariMetrics.Fullscreen.placeholderVeilDarkOpacity)
+                : Color.white.opacity(SafariMetrics.Fullscreen.placeholderVeilLightOpacity))
+
+            // Single centered muted label ("点按以退出全屏幕", 26pt regular, cy=390pt) — zero icon, zero card, zero button
+            Text(SafariMetrics.Fullscreen.placeholderTitle)
+                .font(.system(size: SafariMetrics.Fullscreen.placeholderFontSize, weight: .regular))
+                .foregroundStyle(
+                    colorScheme == .dark
+                        ? Color.white.opacity(SafariMetrics.Fullscreen.placeholderTextDarkOpacity)
+                        : Color.primary.opacity(SafariMetrics.Fullscreen.placeholderTextLightOpacity)
+                )
+                .offset(y: -16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onExitFullscreen()
+        }
     }
 }

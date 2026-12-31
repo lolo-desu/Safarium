@@ -383,7 +383,7 @@ private final class NativeBrowserWindowHost {
             }
         }
 
-        // Observe Separate-Space HTML5 Video Fullscreen transfers (Safari-style placeholder in main window)
+        // Observe Separate-Space HTML5 Video Fullscreen transfers (Safari-style blurred webpage placeholder)
         separateFullscreenObserver = nc.addObserver(
             forName: Self.safariumTabSeparateFullscreenChanged,
             object: window,
@@ -391,23 +391,34 @@ private final class NativeBrowserWindowHost {
         ) { [weak self] note in
             let rawTabId = (note.userInfo?["tabId"] as? NSNumber)?.int64Value ?? 0
             let isActive = (note.userInfo?["active"] as? Bool) ?? false
+            let snapshotData = note.userInfo?["snapshotPNG"] as? Data
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if rawTabId == 0 {
                     if !isActive {
                         self.windowState.separateFullscreenTabIds.removeAll()
+                        self.windowState.separateFullscreenSnapshots.removeAll()
                     }
                 } else if let handle = self.adapter.handle(forTabId: rawTabId),
                           let tab = self.windowState.tabs.first(where: { $0.engineHandle == handle })
                 {
                     if isActive {
                         self.windowState.separateFullscreenTabIds.insert(tab.id)
+                        if let data = snapshotData, let img = NSImage(data: data) {
+                            self.windowState.separateFullscreenSnapshots[tab.id] = img
+                        } else if self.windowState.separateFullscreenSnapshots[tab.id] == nil,
+                                  let cached = self.appState.tabThumbnails[tab.id]
+                        {
+                            self.windowState.separateFullscreenSnapshots[tab.id] = cached
+                        }
                     } else {
                         self.windowState.separateFullscreenTabIds.remove(tab.id)
+                        self.windowState.separateFullscreenSnapshots.removeValue(forKey: tab.id)
                     }
                 } else if !isActive {
                     // Tab may have been closed or remapped; ensure no stale placeholder remains
                     self.windowState.separateFullscreenTabIds.removeAll()
+                    self.windowState.separateFullscreenSnapshots.removeAll()
                 }
                 self.syncViewportVisibilityAndRect(force: true)
             }

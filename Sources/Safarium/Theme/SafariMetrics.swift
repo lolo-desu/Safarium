@@ -284,12 +284,26 @@ public enum SafariMetrics {
         /// Traffic light vertical center during Fullscreen top-edge hover (`30.0 + 25.8 = 55.8 pt`).
         public static let trafficLightHoverCenterY: CGFloat = 55.8
 
-        /// Native AVKit/WebKit separate-space HTML5 video fullscreen placeholder tokens.
+        /// Native macOS 26 Safari Desktop-1 separate-space fullscreen placeholder tokens
+        /// (measured directly from `docs/safari-ref/fs_24fps/ref_fs_placeholder.png` 2500×1520 & user Bilibili screenshot):
+        /// - Full-bleed Gaussian-blurred webpage snapshot (`blurRadius = 38`, `opaque: true`) + light/dark frosted veil
+        /// - ONE centered muted label `"点按以退出全屏"` (`26 pt .regular`, `203×24pt` measured, `Color.primary.opacity(0.32)` / vibrant secondary)
+        /// - ZERO icon, ZERO card, ZERO button — click ANYWHERE on the blurred viewport to exit fullscreen!
+        public static let placeholderTitle: String = "点按以退出全屏幕"
+        public static let placeholderFontSize: CGFloat = 26.0
+        public static let placeholderBlurRadius: CGFloat = 38.0
+        public static let placeholderVeilLightOpacity: Double = 0.56
+        public static let placeholderVeilDarkOpacity: Double = 0.52
+        public static let placeholderTextLightOpacity: Double = 0.34
+        public static let placeholderTextDarkOpacity: Double = 0.42
+        /// Measured 25.4fps native macOS 26 Safari Separate-Space custom animation durations (seconds).
+        public static let videoEnterDuration: TimeInterval = 0.45
+        public static let videoExitDuration: TimeInterval = 0.52
+        // Legacy aliases kept for source compatibility if referenced elsewhere.
         public static let placeholderIconName: String = "play.tv"
         public static let placeholderIconSize: CGFloat = 44.0
-        public static let placeholderTitle: String = "此视频正在全屏模式下播放"
         public static let placeholderButtonTitle: String = "退出全屏"
-        public static let placeholderBackground = Color(red: 0.110, green: 0.110, blue: 0.118) // #1C1C1E
+        public static let placeholderBackground = Color(red: 0.110, green: 0.110, blue: 0.118)
     }
 
     // MARK: macOS 26 Overlay Scrollbar
