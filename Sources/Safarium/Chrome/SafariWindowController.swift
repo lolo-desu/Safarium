@@ -900,32 +900,40 @@ public struct SafariRootWindowView: View {
             // (StartPageView already applies its own top scroll inset for the 52pt / 90pt chrome).
             StartPageView(appState: appState, windowState: windowState)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let tab = activeTab, windowState.separateFullscreenTabIds.contains(tab.id) {
-            VStack(spacing: 0) {
-                Color.clear.frame(height: topChromeHeight)
-                SafariSeparateFullscreenPlaceholderView(
-                    snapshot: windowState.separateFullscreenSnapshots[tab.id] ?? appState.tabThumbnails[tab.id],
-                    onExitFullscreen: {
-                        windowState.onSeparateFullscreenAction?("exit", tab.id)
-                    }
-                )
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            VStack(spacing: 0) {
-                if !windowState.isTabFullscreen {
-                    Color.clear.frame(height: topChromeHeight)
+            let isSeparateFS = activeTab.map { windowState.separateFullscreenTabIds.contains($0.id) } ?? false
+            let isFadingOutFS = activeTab.map { windowState.fadingOutSeparateFullscreenTabIds.contains($0.id) } ?? false
+            ZStack {
+                VStack(spacing: 0) {
+                    if !windowState.isTabFullscreen {
+                        Color.clear.frame(height: topChromeHeight)
+                    }
+                    CEFWebViewContainer(
+                        tabHandle: activeTab?.engineHandle,
+                        engine: appState.engine
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                CEFWebViewContainer(
-                    tabHandle: activeTab?.engineHandle,
-                    engine: appState.engine
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Unified 8pt breathing gutter between floating sidebar right edge and webpage content
+                // (matches native Safari 26 `active/17` & `18` over unified `#FFFFFF`/`#1E1E1E` windowCanvasBackground).
+                .padding(.leading, windowState.isSidebarVisible ? 8 : 0)
+                .transaction { $0.animation = nil }
+
+                if let tab = activeTab, (isSeparateFS || isFadingOutFS) {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: topChromeHeight)
+                        SafariSeparateFullscreenPlaceholderView(
+                            snapshot: windowState.separateFullscreenSnapshots[tab.id] ?? appState.tabThumbnails[tab.id],
+                            isFadingOut: !isSeparateFS && isFadingOutFS,
+                            onExitFullscreen: {
+                                windowState.onSeparateFullscreenAction?("exit", tab.id)
+                            }
+                        )
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(isSeparateFS)
+                }
             }
-            // Unified 8pt breathing gutter between floating sidebar right edge and webpage content
-            // (matches native Safari 26 `active/17` & `18` over unified `#FFFFFF`/`#1E1E1E` windowCanvasBackground).
-            .padding(.leading, windowState.isSidebarVisible ? 8 : 0)
-            .transaction { $0.animation = nil }
         }
     }
 
@@ -952,9 +960,11 @@ public struct SafariRootWindowView: View {
 
 private struct SafariSeparateFullscreenPlaceholderView: View {
     let snapshot: NSImage?
+    let isFadingOut: Bool
     let onExitFullscreen: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var revealOpacity: Double = 1.0
 
     var body: some View {
         ZStack {
@@ -988,9 +998,28 @@ private struct SafariSeparateFullscreenPlaceholderView: View {
                 .offset(y: -16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .opacity(revealOpacity)
         .contentShape(Rectangle())
         .onTapGesture {
-            onExitFullscreen()
+            if !isFadingOut {
+                onExitFullscreen()
+            }
+        }
+        .onChange(of: isFadingOut) { _, fading in
+            if fading {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    revealOpacity = 0.0
+                }
+            } else {
+                revealOpacity = 1.0
+            }
+        }
+        .onAppear {
+            if isFadingOut {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    revealOpacity = 0.0
+                }
+            }
         }
     }
 }

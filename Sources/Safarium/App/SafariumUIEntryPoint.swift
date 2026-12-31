@@ -396,13 +396,15 @@ private final class NativeBrowserWindowHost {
                 guard let self else { return }
                 if rawTabId == 0 {
                     if !isActive {
+                        let exiting = self.windowState.separateFullscreenTabIds
                         self.windowState.separateFullscreenTabIds.removeAll()
-                        self.windowState.separateFullscreenSnapshots.removeAll()
+                        self.beginPlaceholderFadeOut(for: exiting)
                     }
                 } else if let handle = self.adapter.handle(forTabId: rawTabId),
                           let tab = self.windowState.tabs.first(where: { $0.engineHandle == handle })
                 {
                     if isActive {
+                        self.windowState.fadingOutSeparateFullscreenTabIds.remove(tab.id)
                         self.windowState.separateFullscreenTabIds.insert(tab.id)
                         if let data = snapshotData, let img = NSImage(data: data) {
                             self.windowState.separateFullscreenSnapshots[tab.id] = img
@@ -412,15 +414,36 @@ private final class NativeBrowserWindowHost {
                             self.windowState.separateFullscreenSnapshots[tab.id] = cached
                         }
                     } else {
-                        self.windowState.separateFullscreenTabIds.remove(tab.id)
-                        self.windowState.separateFullscreenSnapshots.removeValue(forKey: tab.id)
+                        let wasActive = self.windowState.separateFullscreenTabIds.remove(tab.id) != nil
+                        if wasActive {
+                            self.beginPlaceholderFadeOut(for: [tab.id])
+                        } else {
+                            self.windowState.separateFullscreenSnapshots.removeValue(forKey: tab.id)
+                        }
                     }
                 } else if !isActive {
-                    // Tab may have been closed or remapped; ensure no stale placeholder remains
+                    let exiting = self.windowState.separateFullscreenTabIds
                     self.windowState.separateFullscreenTabIds.removeAll()
-                    self.windowState.separateFullscreenSnapshots.removeAll()
+                    self.beginPlaceholderFadeOut(for: exiting)
                 }
                 self.syncViewportVisibilityAndRect(force: true)
+            }
+        }
+    }
+
+    /// Dissolves the blurred Desktop 1 placeholder smoothly (`0.16s easeOut`) over the already-settled
+    /// live `WebContents` so exiting separate-space fullscreen has zero abrupt pop or flash.
+    private func beginPlaceholderFadeOut(for tabIds: Set<UUID>) {
+        guard !tabIds.isEmpty else { return }
+        for id in tabIds {
+            windowState.fadingOutSeparateFullscreenTabIds.insert(id)
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard let self else { return }
+            for id in tabIds where !self.windowState.separateFullscreenTabIds.contains(id) {
+                self.windowState.fadingOutSeparateFullscreenTabIds.remove(id)
+                self.windowState.separateFullscreenSnapshots.removeValue(forKey: id)
             }
         }
     }
