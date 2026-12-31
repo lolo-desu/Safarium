@@ -84,6 +84,7 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
     @Published public var fullscreenMenuBarRevealOffset: CGFloat = 0
     @Published public var separateFullscreenTabIds: Set<UUID> = []
     @Published public var unblurredSeparateFullscreenTabIds: Set<UUID> = []
+    @Published public var revealViewportSeparateFullscreenTabIds: Set<UUID> = []
     @Published public var fadingOutSeparateFullscreenTabIds: Set<UUID> = []
     @Published public var separateFullscreenSnapshots: [UUID: NSImage] = [:]
 
@@ -93,6 +94,14 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
     public var isActiveTabInSeparateFullscreen: Bool {
         guard let activeId = activeTabId else { return false }
         return separateFullscreenTabIds.contains(activeId)
+    }
+
+    /// True when the active tab is in Separate-Space Fullscreen AND NOT yet in the post-exit
+    /// reflow-settling phase (`revealViewport == true` keeps `WebContents` live underneath the opaque crisp snapshot).
+    public var shouldHideViewportForSeparateFullscreen: Bool {
+        guard let activeId = activeTabId else { return false }
+        return separateFullscreenTabIds.contains(activeId)
+            && !revealViewportSeparateFullscreenTabIds.contains(activeId)
     }
 
     public var hasAnyToolbarPopoverOpen: Bool {

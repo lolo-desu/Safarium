@@ -584,7 +584,7 @@ public struct SafariRootWindowView: View {
     private var isShowingWebpage: Bool {
         !(activeTab?.isStartPage ?? true)
             && !windowState.isTabOverviewVisible
-            && !windowState.isActiveTabInSeparateFullscreen
+            && !windowState.shouldHideViewportForSeparateFullscreen
     }
 
     #if SAFARIUM_NATIVE_FRAMEWORK
@@ -981,6 +981,7 @@ private struct SafariSeparateFullscreenPlaceholderView: View {
                         .clipped()
                         .blur(radius: isUnblurred ? 0 : SafariMetrics.Fullscreen.placeholderBlurRadius, opaque: true)
                 }
+                .background(isUnblurred ? Color(nsColor: .windowBackgroundColor) : Color.clear)
             } else {
                 Color(nsColor: .textBackgroundColor)
             }

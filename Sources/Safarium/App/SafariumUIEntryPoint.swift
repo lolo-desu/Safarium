@@ -392,6 +392,7 @@ private final class NativeBrowserWindowHost {
             let rawTabId = (note.userInfo?["tabId"] as? NSNumber)?.int64Value ?? 0
             let isActive = (note.userInfo?["active"] as? Bool) ?? false
             let isUnblurred = (note.userInfo?["unblurred"] as? Bool) ?? false
+            let revealViewport = (note.userInfo?["revealViewport"] as? Bool) ?? false
             let snapshotData = note.userInfo?["snapshotPNG"] as? Data
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -399,6 +400,7 @@ private final class NativeBrowserWindowHost {
                     if !isActive {
                         let exiting = self.windowState.separateFullscreenTabIds
                         self.windowState.separateFullscreenTabIds.removeAll()
+                        self.windowState.revealViewportSeparateFullscreenTabIds.removeAll()
                         self.beginPlaceholderFadeOut(for: exiting)
                     }
                 } else if let handle = self.adapter.handle(forTabId: rawTabId),
@@ -412,6 +414,11 @@ private final class NativeBrowserWindowHost {
                         } else {
                             self.windowState.unblurredSeparateFullscreenTabIds.remove(tab.id)
                         }
+                        if revealViewport {
+                            self.windowState.revealViewportSeparateFullscreenTabIds.insert(tab.id)
+                        } else {
+                            self.windowState.revealViewportSeparateFullscreenTabIds.remove(tab.id)
+                        }
                         if let data = snapshotData, let img = NSImage(data: data) {
                             self.windowState.separateFullscreenSnapshots[tab.id] = img
                         } else if self.windowState.separateFullscreenSnapshots[tab.id] == nil,
@@ -421,6 +428,7 @@ private final class NativeBrowserWindowHost {
                         }
                     } else {
                         let wasActive = self.windowState.separateFullscreenTabIds.remove(tab.id) != nil
+                        self.windowState.revealViewportSeparateFullscreenTabIds.remove(tab.id)
                         if wasActive {
                             self.windowState.unblurredSeparateFullscreenTabIds.insert(tab.id)
                             self.beginPlaceholderFadeOut(for: [tab.id])
@@ -432,6 +440,7 @@ private final class NativeBrowserWindowHost {
                 } else if !isActive {
                     let exiting = self.windowState.separateFullscreenTabIds
                     self.windowState.separateFullscreenTabIds.removeAll()
+                    self.windowState.revealViewportSeparateFullscreenTabIds.removeAll()
                     self.beginPlaceholderFadeOut(for: exiting)
                 }
                 self.syncViewportVisibilityAndRect(force: true)
@@ -783,7 +792,7 @@ private final class NativeBrowserWindowHost {
             || !activeTabReady
             || windowState.isTabOverviewVisible
             || windowState.isCustomizeToolbarPresented
-            || windowState.isActiveTabInSeparateFullscreen
+            || windowState.shouldHideViewportForSeparateFullscreen
         let visibilityChanged = (lastViewportHiddenState != shouldHideWebContents)
         lastViewportHiddenState = shouldHideWebContents
 
@@ -849,6 +858,13 @@ private final class NativeBrowserWindowHost {
             .store(in: &cancellables)
 
         windowState.$separateFullscreenTabIds
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                self?.syncViewportVisibilityAndRect(force: true)
+            }
+            .store(in: &cancellables)
+
+        windowState.$revealViewportSeparateFullscreenTabIds
             .removeDuplicates()
             .sink { [weak self] _ in
                 self?.syncViewportVisibilityAndRect(force: true)
