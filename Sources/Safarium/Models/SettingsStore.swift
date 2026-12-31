@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import SwiftUI
 
 /// Observable settings & modular configuration store with automatic JSON persistence
 /// and live synchronization to `BrowserEngineProtocol`.
@@ -14,6 +15,9 @@ public final class SettingsStore: ObservableObject {
             guard settings != oldValue else { return }
             persistSettings()
             syncEngineSettings(oldValue: oldValue, newValue: settings)
+            if settings.colorScheme != oldValue.colorScheme {
+                refreshAdaptiveBackgroundColorScheme()
+            }
         }
     }
 
@@ -21,8 +25,17 @@ public final class SettingsStore: ObservableObject {
         didSet {
             guard startPageConfig != oldValue else { return }
             persistence.save(startPageConfig, to: Self.startPageFilename)
+            refreshAdaptiveBackgroundColorScheme()
         }
     }
+
+    /// Automatic foreground color scheme derived from the active Start Page wallpaper's cached luminance:
+    /// `.dark` (white controls) for dark images (`lum < 0.52`), `.light` (black controls) for bright images (`lum >= 0.52`),
+    /// or `nil` when no Start Page wallpaper is enabled (defer to system appearance).
+    @Published public private(set) var adaptiveBackgroundColorScheme: ColorScheme? = nil
+
+    /// Convenience flag indicating whether Start Page currently displays a custom or procedural wallpaper.
+    @Published public private(set) var hasActiveStartPageWallpaper: Bool = false
 
     private let persistence: PersistenceManager
     private weak var engine: (any BrowserEngineProtocol)?
@@ -31,6 +44,34 @@ public final class SettingsStore: ObservableObject {
         self.persistence = persistence
         self.settings = persistence.load(BrowserSettings.self, from: Self.settingsFilename) ?? BrowserSettings()
         self.startPageConfig = persistence.load(StartPageConfig.self, from: Self.startPageFilename) ?? StartPageConfig()
+        refreshAdaptiveBackgroundColorScheme()
+    }
+
+    /// Recomputes cached Start Page wallpaper luminance -> adaptive black/white control scheme (idempotent, zero churn).
+    public func refreshAdaptiveBackgroundColorScheme(systemColorScheme: ColorScheme? = nil) {
+        let resolvedSystem: ColorScheme = {
+            if let systemColorScheme { return systemColorScheme }
+            switch settings.colorScheme {
+            case .dark: return .dark
+            case .light: return .light
+            case .system:
+                let isDark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                return isDark ? .dark : .light
+            }
+        }()
+
+        let hasWallpaper = startPageConfig.showBackgroundImage && startPageConfig.backgroundPreset != .minimalSystem
+        let nextScheme = StartPageBackgroundLuminance.adaptiveColorScheme(
+            for: startPageConfig,
+            systemColorScheme: resolvedSystem
+        )
+
+        if hasActiveStartPageWallpaper != hasWallpaper {
+            hasActiveStartPageWallpaper = hasWallpaper
+        }
+        if adaptiveBackgroundColorScheme != nextScheme {
+            adaptiveBackgroundColorScheme = nextScheme
+        }
     }
 
     public func bind(engine: any BrowserEngineProtocol) {

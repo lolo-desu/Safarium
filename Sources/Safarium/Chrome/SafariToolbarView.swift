@@ -497,6 +497,15 @@ public struct SafariToolbarView: View {
         SafariMetrics.Toolbar.addressBarIdealWidth
     }
 
+    private var effectiveToolbarColorScheme: ColorScheme {
+        if (activeTab?.isStartPage ?? true) && !windowState.isTabOverviewVisible,
+           let adaptive = appState.settingsStore.adaptiveBackgroundColorScheme
+        {
+            return adaptive
+        }
+        return colorScheme
+    }
+
     public var body: some View {
         GeometryReader { proxy in
             let availableWidth = proxy.size.width
@@ -516,6 +525,7 @@ public struct SafariToolbarView: View {
             .background(ToolbarAnchorView(box: toolbarRootAnchorBox))
         }
         .frame(height: SafariMetrics.Toolbar.height)
+        .environment(\.colorScheme, effectiveToolbarColorScheme)
         .contextMenu {
             Button("自定义工具栏…") {
                 if windowState.isTabOverviewVisible {
@@ -585,7 +595,7 @@ public struct SafariToolbarView: View {
         let spacing = SafariMetrics.Toolbar.groupSpacing
         let edgePad = SafariMetrics.Toolbar.horizontalEdgePadding
 
-        var leftOccupied: CGFloat = windowState.isSidebarVisible
+        var leftOccupied: CGFloat = (windowState.isSidebarVisible || windowState.isWindowFullscreen)
             ? edgePad
             : SafariMetrics.Window.trafficLightReservedWidth
         for (idx, seg) in leftSegments.enumerated() {
@@ -637,7 +647,7 @@ public struct SafariToolbarView: View {
             ZStack {
                 // Left and right floating glass capsule groups
                 HStack(spacing: SafariMetrics.Toolbar.groupSpacing) {
-                    if !windowState.isSidebarVisible {
+                    if !windowState.isSidebarVisible && !windowState.isWindowFullscreen {
                         // Traffic lights occupy x=0..92pt; HStack already has 8pt leading padding -> 84pt clear space
                         Color.clear
                             .frame(width: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Toolbar.horizontalEdgePadding - SafariMetrics.Toolbar.groupSpacing, height: 1)
@@ -678,7 +688,7 @@ public struct SafariToolbarView: View {
                 } else if settings.tabBarLayout == .compact {
                     // Single-tab Compact outer track capsule (`36pt`, `r=18pt`, `3.0pt` concentric gap around `30pt` pill — Photo A!)
                     // Zero outer frame size jump when focusing/unfocusing on Start Page or single webpage!
-                    let trackFill = colorScheme == .dark
+                    let trackFill = effectiveToolbarColorScheme == .dark
                         ? Color.white.opacity(0.085)
                         : Color.black.opacity(0.058)
                     let edgePad = SafariMetrics.TabBar.compactTrackEdgeInset
@@ -701,7 +711,7 @@ public struct SafariToolbarView: View {
                             }
                         }
                         .shadow(
-                            color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.04),
+                            color: Color.black.opacity(effectiveToolbarColorScheme == .dark ? 0.18 : 0.04),
                             radius: 6,
                             x: 0,
                             y: 1.5
@@ -734,7 +744,7 @@ public struct SafariToolbarView: View {
 
         return SafariGlassContainer(spacing: SafariMetrics.Toolbar.groupSpacing) {
             HStack(spacing: SafariMetrics.Toolbar.groupSpacing) {
-                if !windowState.isSidebarVisible {
+                if !windowState.isSidebarVisible && !windowState.isWindowFullscreen {
                     Color.clear
                         .frame(width: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Toolbar.horizontalEdgePadding - SafariMetrics.Toolbar.groupSpacing, height: 1)
                 }
@@ -802,7 +812,7 @@ public struct SafariToolbarView: View {
 
         return SafariGlassContainer(spacing: 6) {
             HStack(spacing: 6) {
-                if !windowState.isSidebarVisible {
+                if !windowState.isSidebarVisible && !windowState.isWindowFullscreen {
                     Color.clear
                         .frame(width: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Toolbar.horizontalEdgePadding - 6, height: 1)
                 }
@@ -852,7 +862,7 @@ public struct SafariToolbarView: View {
                     SafariColors.controlAccent.opacity(0.45),
                     style: StrokeStyle(lineWidth: 1.25, dash: [5, 4])
                 )
-                .padding(.leading, windowState.isSidebarVisible ? 4 : SafariMetrics.Window.trafficLightReservedWidth - 4)
+                .padding(.leading, (windowState.isSidebarVisible || windowState.isWindowFullscreen) ? 4 : SafariMetrics.Window.trafficLightReservedWidth - 4)
                 .padding(.trailing, 4)
                 .padding(.vertical, 3)
                 .allowsHitTesting(false)
@@ -1003,7 +1013,7 @@ public struct SafariToolbarView: View {
         } label: {
             Image(systemName: SafariSymbols.extensions)
                 .font(.system(size: 16.0, weight: .medium))
-                .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: !isDisabled, colorScheme: colorScheme))
+                .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: !isDisabled, colorScheme: effectiveToolbarColorScheme))
                 .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
                 .contentShape(Circle())
         }
@@ -1023,6 +1033,7 @@ public struct SafariToolbarView: View {
                         toolbarRootAnchorBox.updateExtensionsButtonFrame(newFrame)
                     }
             }
+            .transaction { $0.animation = nil }
         }
         .popover(isPresented: $windowState.isExtensionsPopoverPresented, arrowEdge: .bottom) {
             ExtensionsPopoverView(
@@ -1049,7 +1060,7 @@ public struct SafariToolbarView: View {
                 } label: {
                     Image(systemName: SafariSymbols.back)
                         .font(.system(size: SafariMetrics.ToolbarIcons.navChevronSize, weight: .medium))
-                        .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: canBack, colorScheme: colorScheme))
+                        .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: canBack, colorScheme: effectiveToolbarColorScheme))
                         .offset(x: -0.7, y: -0.3)
                         .frame(width: SafariMetrics.Toolbar.capsuleHeight, height: SafariMetrics.Toolbar.capsuleHeight)
                         .contentShape(Circle())
@@ -1069,7 +1080,7 @@ public struct SafariToolbarView: View {
                     } label: {
                         Image(systemName: SafariSymbols.back)
                             .font(.system(size: SafariMetrics.ToolbarIcons.navChevronSize, weight: .medium))
-                            .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: canBack, colorScheme: colorScheme))
+                            .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: canBack, colorScheme: effectiveToolbarColorScheme))
                             .offset(x: 0.7, y: 0)
                             .frame(width: 36, height: SafariMetrics.Toolbar.capsuleHeight)
                             .contentShape(Rectangle())
@@ -1090,7 +1101,7 @@ public struct SafariToolbarView: View {
                     } label: {
                         Image(systemName: SafariSymbols.forward)
                             .font(.system(size: SafariMetrics.ToolbarIcons.navChevronSize, weight: .medium))
-                            .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: canForward, colorScheme: colorScheme))
+                            .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: canForward, colorScheme: effectiveToolbarColorScheme))
                             .offset(x: -1.3, y: 0)
                             .frame(width: 36, height: SafariMetrics.Toolbar.capsuleHeight)
                             .contentShape(Rectangle())
@@ -1168,7 +1179,7 @@ public struct SafariToolbarView: View {
             } label: {
                 Image(systemName: SafariSymbols.tabGroupChevron)
                     .font(.system(size: 10.0, weight: .semibold))
-                    .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: true, colorScheme: colorScheme))
+                    .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: true, colorScheme: effectiveToolbarColorScheme))
                     .offset(x: -0.8, y: 0)
                     .frame(width: 22, height: SafariMetrics.Toolbar.capsuleHeight)
                     .contentShape(Rectangle())
@@ -1186,6 +1197,7 @@ public struct SafariToolbarView: View {
                             toolbarRootAnchorBox.updateTabGroupsFrame(newFrame)
                         }
                 }
+                .transaction { $0.animation = nil }
             }
             .onChange(of: windowState.isTabGroupsPopoverPresented) { _, presented in
                 if presented {
@@ -1214,7 +1226,7 @@ public struct SafariToolbarView: View {
                         .foregroundStyle(
                             appState.activeDownloadsProgress != nil
                                 ? SafariColors.controlAccent
-                                : SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: true, colorScheme: colorScheme)
+                                : SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: true, colorScheme: effectiveToolbarColorScheme)
                         )
                 }
                 .frame(width: 36, height: SafariMetrics.Toolbar.capsuleHeight)
@@ -1250,6 +1262,7 @@ public struct SafariToolbarView: View {
                             toolbarRootAnchorBox.updateShareFrame(newFrame)
                         }
                 }
+                .transaction { $0.animation = nil }
             }
 
         case .newTab:
@@ -1299,7 +1312,7 @@ public struct SafariToolbarView: View {
             } label: {
                 Image(systemName: SafariSymbols.extensions)
                     .font(.system(size: 16.0, weight: .medium))
-                    .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: true, colorScheme: colorScheme))
+                    .foregroundStyle(SafariColors.toolbarIcon(isActiveWindow: isActiveWindow, isEnabled: true, colorScheme: effectiveToolbarColorScheme))
                     .frame(width: 28, height: SafariMetrics.Toolbar.capsuleHeight)
                     .contentShape(Rectangle())
             }
@@ -1661,6 +1674,7 @@ private struct NativeExtensionToolbarButton: View {
                         anchorBox.updateExtensionActionFrame(newFrame, for: action.id)
                     }
             }
+            .transaction { $0.animation = nil }
         }
         .onHover { hovering in
             if isHovering != hovering {

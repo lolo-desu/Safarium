@@ -647,7 +647,7 @@ public struct SafariRootWindowView: View {
         ZStack(alignment: .topLeading) {
             HStack(spacing: 0) {
                 // Floating macOS 26 Tahoe Liquid Glass Sidebar (SafariSidebarView renders its own 7pt inset & r=18 glass card)
-                if windowState.isSidebarVisible {
+                if windowState.isSidebarVisible && !windowState.isTabFullscreen {
                     SafariSidebarView(appState: appState, windowState: windowState)
                         .transition(.move(edge: .leading).combined(with: .opacity))
                         .zIndex(5)
@@ -710,6 +710,9 @@ public struct SafariRootWindowView: View {
                     }
 
                     // Top Liquid Glass Chrome (Toolbar + optional Separate Tab Bar + optional Find Bar)
+                    // - In HTML5 video/content fullscreen (`isTabFullscreen`): completely hidden (`opacity: 0`).
+                    // - In Browser Fullscreen (`isWindowFullscreen`): auto-hides upward & reveals on top-edge hover.
+                    let showTopChrome = windowState.shouldShowFullscreenToolbar
                     VStack(spacing: 0) {
                         SafariToolbarView(appState: appState, windowState: windowState)
 
@@ -725,6 +728,10 @@ public struct SafariRootWindowView: View {
                     .background {
                         topChromeBackdrop
                     }
+                    .offset(y: showTopChrome ? 0 : -(topChromeHeight + 12))
+                    .opacity(showTopChrome ? 1.0 : 0.0)
+                    .allowsHitTesting(showTopChrome)
+                    .animation(.easeInOut(duration: 0.22), value: showTopChrome)
                     .zIndex(4)
 
                     // Customize Toolbar Non-Blocking Drawer (leaves top 52pt/90pt toolbar 100% visible, interactive, & droppable!)
@@ -857,7 +864,9 @@ public struct SafariRootWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
-                Color.clear.frame(height: topChromeHeight)
+                if !windowState.isWindowFullscreen {
+                    Color.clear.frame(height: topChromeHeight)
+                }
                 CEFWebViewContainer(
                     tabHandle: activeTab?.engineHandle,
                     engine: appState.engine

@@ -5,12 +5,28 @@ import UniformTypeIdentifiers
 // MARK: - Separate Tab Bar (38 pt below toolbar, 32 pt recessed capsule track)
 
 public struct SafariSeparateTabBarView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject public var appState: AppState
     @ObservedObject public var windowState: BrowserWindowState
 
     @State private var draggedTabId: UUID?
     @State private var hoveredTabId: UUID?
     @Namespace private var separateTabNamespace
+
+    private var effectiveTabBarColorScheme: ColorScheme {
+        if (windowState.activeTab?.isStartPage ?? true) && !windowState.isTabOverviewVisible,
+           let adaptive = appState.settingsStore.adaptiveBackgroundColorScheme
+        {
+            return adaptive
+        }
+        return colorScheme
+    }
+
+    private struct CompactStripAnimationKey: Equatable {
+        let isFocused: Bool
+        let activeTabId: UUID?
+        let tabCount: Int
+    }
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -79,7 +95,8 @@ public struct SafariSeparateTabBarView: View {
         .padding(.horizontal, SafariMetrics.TabBar.separateHorizontalInset)
         .padding(.bottom, SafariMetrics.TabBar.separateBottomPadding)
         .frame(height: SafariMetrics.TabBar.separateTotalHeight)
-        .animation(SafariAnimation.tabSlide, value: windowState.activeTabId)
+        .environment(\.colorScheme, effectiveTabBarColorScheme)
+        .animation(.spring(response: 0.28, dampingFraction: 0.90), value: windowState.activeTabId)
         .onChange(of: windowState.activeTabId) { _, _ in
             if hoveredTabId != nil { hoveredTabId = nil }
         }
@@ -148,6 +165,12 @@ public struct SafariCompactTabStripView: View {
     @State private var draggedTabId: UUID?
     @State private var hoveredTabId: UUID?
     @Namespace private var compactTabNamespace
+
+    private struct CompactStripAnimationKey: Equatable {
+        let isFocused: Bool
+        let activeTabId: UUID?
+        let tabCount: Int
+    }
 
     public init(appState: AppState, windowState: BrowserWindowState) {
         self.appState = appState
@@ -325,9 +348,14 @@ public struct SafariCompactTabStripView: View {
             }
             .frame(minWidth: 160, maxWidth: .infinity)
             .frame(height: SafariMetrics.TabBar.compactTrackHeight)
-            .animation(SafariAnimation.focusExpand, value: isFocused)
-            .animation(SafariAnimation.tabSlide, value: windowState.activeTabId)
-            .animation(SafariAnimation.tabSlide, value: tabs.count)
+            .animation(
+                .spring(response: 0.28, dampingFraction: 0.90),
+                value: CompactStripAnimationKey(
+                    isFocused: isFocused,
+                    activeTabId: windowState.activeTabId,
+                    tabCount: tabs.count
+                )
+            )
             .onChange(of: windowState.activeTabId) { _, _ in
                 if hoveredTabId != nil { hoveredTabId = nil }
             }
@@ -500,9 +528,7 @@ private struct SafariTabCellView: View {
                 if windowState.isAddressBarFocused {
                     appState.dismissAddressBarFocus(in: windowState)
                 }
-                withAnimation(SafariAnimation.tabSlide) {
-                    appState.selectTab(tab.id, in: windowState)
-                }
+                appState.selectTab(tab.id, in: windowState)
             } label: {
                 ZStack {
                     // Sub-visible fill + Capsule contentShape guarantees 100% full-capsule hit-testing over window drag backdrop

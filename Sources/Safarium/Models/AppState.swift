@@ -76,6 +76,31 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
     @Published public var isExtensionsPopoverPresented: Bool = false
     @Published public var isTabGroupsPopoverPresented: Bool = false
 
+    // Fullscreen state (HTML5 content/video fullscreen vs Browser window fullscreen)
+    @Published public var isWindowFullscreen: Bool = false
+    @Published public var isTabFullscreen: Bool = false
+    @Published public var isFullscreenToolbarRevealed: Bool = false
+
+    public var hasAnyToolbarPopoverOpen: Bool {
+        isDownloadsPopoverPresented
+            || isSiteInfoPopoverPresented
+            || isExtensionsPopoverPresented
+            || isTabGroupsPopoverPresented
+            || isCustomizeToolbarPresented
+    }
+
+    /// In Browser Fullscreen (not HTML5 video fullscreen), toolbar stays visible when revealed by top-edge hover
+    /// or while the user is interacting with the address bar, Find Bar, Tab Overview, or any toolbar popover.
+    public var shouldShowFullscreenToolbar: Bool {
+        guard isWindowFullscreen else { return true }
+        if isTabFullscreen { return false }
+        return isFullscreenToolbarRevealed
+            || isAddressBarFocused
+            || isFindBarVisible
+            || isTabOverviewVisible
+            || hasAnyToolbarPopoverOpen
+    }
+
     // Live Chrome extension actions pushed by native Chromium's ToolbarActionsModel (empty on CEF builds)
     @Published public var nativeExtensions: [NativeChromeExtensionAction] = []
 

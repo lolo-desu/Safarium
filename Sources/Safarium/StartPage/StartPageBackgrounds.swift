@@ -148,12 +148,13 @@ enum StartPageColorHelper {
     }
 }
 
-// MARK: - Custom Image Cache
+// MARK: - Custom Image & Luminance Cache
 
 @MainActor
 final class StartPageImageCache {
     static let shared = StartPageImageCache()
     private var cache: [String: NSImage] = [:]
+    private var luminanceCache: [String: Double] = [:]
 
     func image(atPath path: String?) -> NSImage? {
         guard let path, !path.isEmpty else { return nil }
@@ -169,8 +170,109 @@ final class StartPageImageCache {
         return loaded
     }
 
+    func luminance(atPath path: String?) -> Double? {
+        guard let path, !path.isEmpty else { return nil }
+        if let cached = luminanceCache[path] {
+            return cached
+        }
+        guard let img = image(atPath: path) else { return nil }
+        let lum = StartPageBackgroundLuminance.perceivedLuminance(for: img)
+        luminanceCache[path] = lum
+        return lum
+    }
+
     func invalidate(path: String) {
         cache.removeValue(forKey: path)
+        luminanceCache.removeValue(forKey: path)
+    }
+}
+
+// MARK: - Wallpaper Luminance Analysis (Auto Black / White Controls)
+
+@MainActor
+public enum StartPageBackgroundLuminance {
+    /// Threshold below which a wallpaper is considered dark (requires white `.dark` controls).
+    public static let darkThreshold: Double = 0.52
+
+    /// Computes perceived luminance (`0.299R + 0.587G + 0.114B`) in `[0, 1]` from a fast 32×32 downsample,
+    /// weighting the top toolbar strip (top 25% of image) at 55% and overall image at 45%.
+    public static func perceivedLuminance(for image: NSImage) -> Double {
+        let size = 32
+        let bytesPerRow = size * 4
+        var pixels = [UInt8](repeating: 0, count: size * bytesPerRow)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return 0.5
+        }
+
+        let rect = CGRect(x: 0, y: 0, width: size, height: size)
+        if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            ctx.interpolationQuality = .low
+            ctx.draw(cgImage, in: rect)
+        } else {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            image.draw(in: rect)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        var topLumSum = 0.0
+        var topWeightSum = 0.0
+        var allLumSum = 0.0
+        var allWeightSum = 0.0
+        let topRows = size / 4 // Top 25% (toolbar / top chrome region; CGContext row 0 is bottom -> top is size-topRows..<size)
+
+        for y in 0..<size {
+            let isTopStrip = y >= (size - topRows)
+            for x in 0..<size {
+                let i = (y * size + x) * 4
+                let a = Double(pixels[i + 3]) / 255.0
+                guard a > 0.05 else { continue }
+                let r = min(1.0, (Double(pixels[i]) / 255.0) / a)
+                let g = min(1.0, (Double(pixels[i + 1]) / 255.0) / a)
+                let b = min(1.0, (Double(pixels[i + 2]) / 255.0) / a)
+                let lum = 0.299 * r + 0.587 * g + 0.114 * b
+
+                allLumSum += lum * a
+                allWeightSum += a
+                if isTopStrip {
+                    topLumSum += lum * a
+                    topWeightSum += a
+                }
+            }
+        }
+
+        let allLum = allWeightSum > 0.001 ? (allLumSum / allWeightSum) : 0.5
+        let topLum = topWeightSum > 0.001 ? (topLumSum / topWeightSum) : allLum
+        return topLum * 0.55 + allLum * 0.45
+    }
+
+    /// Returns `.dark` (white controls) for dark wallpapers, `.light` (black controls) for bright wallpapers,
+    /// or `nil` when no wallpaper is active (defer to system appearance).
+    public static func adaptiveColorScheme(
+        for config: StartPageConfig,
+        systemColorScheme: ColorScheme
+    ) -> ColorScheme? {
+        guard config.showBackgroundImage, config.backgroundPreset != .minimalSystem else {
+            return nil
+        }
+        if config.backgroundPreset == .customImage,
+           let lum = StartPageImageCache.shared.luminance(atPath: config.customBackgroundImagePath)
+        {
+            return lum < darkThreshold ? .dark : .light
+        }
+        // Procedural presets match systemColorScheme (bright pastels in Light, deep rich tones in Dark).
+        return systemColorScheme
     }
 }
 
@@ -199,22 +301,11 @@ public struct StartPageBackgroundView: View {
                       let nsImage = StartPageImageCache.shared.image(atPath: config.customBackgroundImagePath)
             {
                 GeometryReader { proxy in
-                    ZStack {
-                        Image(nsImage: nsImage)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: proxy.size.width, height: proxy.size.height)
-                            .clipped()
-
-                        // Subtle legibility veil keeping foreground typography crisp
-                        LinearGradient(
-                            colors: colorScheme == .dark
-                                ? [Color.black.opacity(0.32), Color.black.opacity(0.20), Color.black.opacity(0.38)]
-                                : [Color.white.opacity(0.18), Color.white.opacity(0.08), Color.black.opacity(0.14)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    }
+                    Image(nsImage: nsImage)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
                 }
             } else {
                 StartPageProceduralWallpaper(
@@ -223,6 +314,7 @@ public struct StartPageBackgroundView: View {
                 )
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
     }
 }
@@ -246,7 +338,8 @@ public struct StartPageProceduralWallpaper: View {
             ZStack {
                 baseGradient
 
-                // Sculpted atmospheric glass ribbons / radial light pools
+                // Sculpted atmospheric glass ribbons / radial light pools using full-bleed UnitPoint centers
+                // (ZERO .offset / .rotationEffect bounds shifting so no rectangular clip seam can ever appear!).
                 switch preset {
                 case .tahoeGlass, .customImage:
                     tahoeGlassOrbs(w: w, h: h)
@@ -264,6 +357,8 @@ public struct StartPageProceduralWallpaper: View {
                     EmptyView()
                 }
             }
+            .frame(width: w, height: h)
+            .clipped()
         }
     }
 
@@ -327,174 +422,163 @@ public struct StartPageProceduralWallpaper: View {
     @ViewBuilder
     private func tahoeGlassOrbs(w: CGFloat, h: CGFloat) -> some View {
         let isDark = colorScheme == .dark
+        let diag = max(w, h)
         ZStack {
             RadialGradient(
                 colors: [
                     Color(red: 0.18, green: 0.65, blue: 0.98).opacity(isDark ? 0.34 : 0.32),
                     .clear
                 ],
-                center: .center,
+                center: UnitPoint(x: 0.26, y: 0.28),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.52
+                endRadius: diag * 0.56
             )
-            .offset(x: -w * 0.24, y: -h * 0.22)
 
             RadialGradient(
                 colors: [
                     Color(red: 0.32, green: 0.85, blue: 0.86).opacity(isDark ? 0.24 : 0.28),
                     .clear
                 ],
-                center: .center,
+                center: UnitPoint(x: 0.78, y: 0.40),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.45
+                endRadius: diag * 0.50
             )
-            .offset(x: w * 0.28, y: -h * 0.10)
 
             RadialGradient(
                 colors: [
                     Color(red: 0.45, green: 0.44, blue: 0.96).opacity(isDark ? 0.22 : 0.18),
                     .clear
                 ],
-                center: .center,
+                center: UnitPoint(x: 0.62, y: 0.82),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.48
+                endRadius: diag * 0.52
             )
-            .offset(x: w * 0.12, y: h * 0.32)
 
-            // Liquid specular diagonal sheen
+            // Seamless full-bleed diagonal liquid specular sheen (zero rotated rectangle edge!)
             LinearGradient(
-                colors: [.clear, Color.white.opacity(isDark ? 0.05 : 0.28), .clear],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+                colors: [.clear, Color.white.opacity(isDark ? 0.05 : 0.26), .clear],
+                startPoint: UnitPoint(x: 0.0, y: 0.14),
+                endPoint: UnitPoint(x: 1.0, y: 0.86)
             )
-            .rotationEffect(.degrees(-14))
-            .scaleEffect(1.3)
         }
     }
 
     @ViewBuilder
     private func sequoiaDawnOrbs(w: CGFloat, h: CGFloat) -> some View {
         let isDark = colorScheme == .dark
+        let diag = max(w, h)
         ZStack {
             RadialGradient(
                 colors: [Color(red: 0.98, green: 0.56, blue: 0.32).opacity(isDark ? 0.30 : 0.35), .clear],
-                center: .center,
+                center: UnitPoint(x: 0.32, y: 0.30),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.48
+                endRadius: diag * 0.52
             )
-            .offset(x: -w * 0.18, y: -h * 0.20)
 
             RadialGradient(
                 colors: [Color(red: 0.90, green: 0.36, blue: 0.52).opacity(isDark ? 0.24 : 0.22), .clear],
-                center: .center,
+                center: UnitPoint(x: 0.76, y: 0.56),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.46
+                endRadius: diag * 0.50
             )
-            .offset(x: w * 0.26, y: h * 0.06)
 
             RadialGradient(
                 colors: [Color(red: 0.16, green: 0.52, blue: 0.44).opacity(isDark ? 0.28 : 0.18), .clear],
-                center: .center,
+                center: UnitPoint(x: 0.40, y: 0.84),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.45
+                endRadius: diag * 0.48
             )
-            .offset(x: -w * 0.10, y: h * 0.34)
         }
     }
 
     @ViewBuilder
     private func pacificDuskOrbs(w: CGFloat, h: CGFloat) -> some View {
         let isDark = colorScheme == .dark
+        let diag = max(w, h)
         ZStack {
             RadialGradient(
                 colors: [Color(red: 0.48, green: 0.36, blue: 0.98).opacity(isDark ? 0.34 : 0.26), .clear],
-                center: .center,
+                center: UnitPoint(x: 0.28, y: 0.32),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.50
+                endRadius: diag * 0.54
             )
-            .offset(x: -w * 0.22, y: -h * 0.18)
 
             RadialGradient(
                 colors: [Color(red: 0.95, green: 0.42, blue: 0.62).opacity(isDark ? 0.28 : 0.24), .clear],
-                center: .center,
+                center: UnitPoint(x: 0.74, y: 0.68),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.45
+                endRadius: diag * 0.50
             )
-            .offset(x: w * 0.24, y: h * 0.18)
         }
     }
 
     @ViewBuilder
     private func auroraMistOrbs(w: CGFloat, h: CGFloat) -> some View {
         let isDark = colorScheme == .dark
+        let diag = max(w, h)
         ZStack {
             RadialGradient(
                 colors: [Color(red: 0.16, green: 0.86, blue: 0.64).opacity(isDark ? 0.28 : 0.26), .clear],
-                center: .center,
+                center: UnitPoint(x: 0.30, y: 0.34),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.48
+                endRadius: diag * 0.52
             )
-            .offset(x: -w * 0.20, y: -h * 0.16)
 
             RadialGradient(
                 colors: [Color(red: 0.22, green: 0.68, blue: 0.95).opacity(isDark ? 0.26 : 0.24), .clear],
-                center: .center,
+                center: UnitPoint(x: 0.72, y: 0.42),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.46
+                endRadius: diag * 0.50
             )
-            .offset(x: w * 0.22, y: -h * 0.08)
 
             RadialGradient(
                 colors: [Color(red: 0.54, green: 0.42, blue: 0.94).opacity(isDark ? 0.22 : 0.18), .clear],
-                center: .center,
+                center: UnitPoint(x: 0.56, y: 0.80),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.44
+                endRadius: diag * 0.48
             )
-            .offset(x: w * 0.06, y: h * 0.30)
         }
     }
 
     @ViewBuilder
     private func midnightMeshOrbs(w: CGFloat, h: CGFloat) -> some View {
         let isDark = colorScheme == .dark
+        let diag = max(w, h)
         ZStack {
             RadialGradient(
                 colors: [Color(red: 0.26, green: 0.42, blue: 0.88).opacity(isDark ? 0.26 : 0.22), .clear],
-                center: .center,
+                center: UnitPoint(x: 0.25, y: 0.30),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.50
+                endRadius: diag * 0.54
             )
-            .offset(x: -w * 0.25, y: -h * 0.20)
 
             RadialGradient(
                 colors: [Color(red: 0.48, green: 0.32, blue: 0.72).opacity(isDark ? 0.20 : 0.16), .clear],
-                center: .center,
+                center: UnitPoint(x: 0.75, y: 0.74),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.46
+                endRadius: diag * 0.50
             )
-            .offset(x: w * 0.25, y: h * 0.24)
         }
     }
 
     @ViewBuilder
     private func sandDunesOrbs(w: CGFloat, h: CGFloat) -> some View {
         let isDark = colorScheme == .dark
+        let diag = max(w, h)
         ZStack {
             RadialGradient(
                 colors: [Color(red: 0.92, green: 0.68, blue: 0.42).opacity(isDark ? 0.28 : 0.34), .clear],
-                center: .center,
+                center: UnitPoint(x: 0.32, y: 0.32),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.50
+                endRadius: diag * 0.54
             )
-            .offset(x: -w * 0.18, y: -h * 0.18)
 
             RadialGradient(
                 colors: [Color(red: 0.82, green: 0.48, blue: 0.36).opacity(isDark ? 0.22 : 0.22), .clear],
-                center: .center,
+                center: UnitPoint(x: 0.74, y: 0.72),
                 startRadius: 10,
-                endRadius: max(w, h) * 0.46
+                endRadius: diag * 0.50
             )
-            .offset(x: w * 0.24, y: h * 0.22)
         }
     }
 }

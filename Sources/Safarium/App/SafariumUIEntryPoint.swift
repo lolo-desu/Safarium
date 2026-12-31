@@ -39,6 +39,11 @@ private final class SafariumOverlayHostingView: NSHostingView<AnyView> {
             return super.hitTest(point)
         }
 
+        // In HTML5 video/content fullscreen, pass 100% of events straight through to Chromium's player
+        if winState.isTabFullscreen {
+            return nil
+        }
+
         let localPt = convert(point, from: superview)
         guard bounds.contains(localPt) else {
             return nil
@@ -49,18 +54,21 @@ private final class SafariumOverlayHostingView: NSHostingView<AnyView> {
         let topLeftPt = CGPoint(x: localPt.x, y: topY)
 
         // 1. Top Liquid Glass chrome (Toolbar + optional Separate Tab Bar + optional Find Bar)
-        let settings = appState.settingsStore.settings
-        let showSeparate = settings.tabBarLayout == .separate
-            && (settings.alwaysShowTabBar || winState.visibleTabs.count > 1)
-        var topChromeH = SafariMetrics.Toolbar.height
-        if showSeparate {
-            topChromeH += SafariMetrics.TabBar.separateTotalHeight
-        }
-        if winState.isFindBarVisible {
-            topChromeH += SafariMetrics.Overlays.findBarHeight
-        }
-        if topLeftPt.y <= topChromeH {
-            return super.hitTest(point)
+        // Skip when Browser Fullscreen toolbar is retracted so the top of the webpage stays clickable
+        if winState.shouldShowFullscreenToolbar {
+            let settings = appState.settingsStore.settings
+            let showSeparate = settings.tabBarLayout == .separate
+                && (settings.alwaysShowTabBar || winState.visibleTabs.count > 1)
+            var topChromeH = SafariMetrics.Toolbar.height
+            if showSeparate {
+                topChromeH += SafariMetrics.TabBar.separateTotalHeight
+            }
+            if winState.isFindBarVisible {
+                topChromeH += SafariMetrics.Overlays.findBarHeight
+            }
+            if topLeftPt.y <= topChromeH {
+                return super.hitTest(point)
+            }
         }
 
         // 2. Floating Liquid Glass Sidebar
@@ -97,10 +105,15 @@ private final class NativeBrowserWindowHost {
     private var suggestionsDropdownFrame: CGRect = .zero
     private var mouseEventMonitor: Any?
     private var keyEventMonitor: Any?
+    private var fullscreenMouseMonitor: Any?
+    private var fullscreenHideTask: Task<Void, Never>?
     private var focusObserver: NSObjectProtocol?
     private var reclaimFocusObserver: NSObjectProtocol?
+    private var fullscreenObserver: NSObjectProtocol?
     private var windowObservers: [NSObjectProtocol] = []
     private var cancellables: Set<AnyCancellable> = []
+
+    private static let safariumFullscreenStateChanged = Notification.Name("SafariumFullscreenStateChanged")
 
     init(
         browserId: SafariumBrowserId,
@@ -180,7 +193,7 @@ private final class NativeBrowserWindowHost {
     }
 
     func positionTahoeTrafficLights() {
-        guard let window = nsWindow else { return }
+        guard let window = nsWindow, !windowState.isWindowFullscreen else { return }
         let buttons: [(NSWindow.ButtonType, CGFloat)] = [
             (.closeButton, SafariMetrics.Window.trafficLightOriginX),
             (.miniaturizeButton, SafariMetrics.Window.trafficLightOriginX + SafariMetrics.Window.trafficLightSpacing),
@@ -235,6 +248,7 @@ private final class NativeBrowserWindowHost {
             NSEvent.removeMonitor(keyMonitor)
             keyEventMonitor = nil
         }
+        removeFullscreenMouseMonitor()
         if let obs = focusObserver {
             NotificationCenter.default.removeObserver(obs)
             focusObserver = nil
@@ -242,6 +256,10 @@ private final class NativeBrowserWindowHost {
         if let reclaimObs = reclaimFocusObserver {
             NotificationCenter.default.removeObserver(reclaimObs)
             reclaimFocusObserver = nil
+        }
+        if let fsObs = fullscreenObserver {
+            NotificationCenter.default.removeObserver(fsObs)
+            fullscreenObserver = nil
         }
         for obs in windowObservers {
             NotificationCenter.default.removeObserver(obs)
@@ -255,21 +273,134 @@ private final class NativeBrowserWindowHost {
 
     private func installWindowObservers(on window: NSWindow) {
         let nc = NotificationCenter.default
+        let geometryNames: Set<Notification.Name> = [
+            NSWindow.didResizeNotification,
+            NSWindow.didEndLiveResizeNotification,
+            NSWindow.didEnterFullScreenNotification,
+            NSWindow.didExitFullScreenNotification
+        ]
         let names: [Notification.Name] = [
             NSWindow.didResizeNotification,
             NSWindow.didEndLiveResizeNotification,
             NSWindow.didBecomeKeyNotification,
             NSWindow.didResignKeyNotification,
+            NSWindow.willEnterFullScreenNotification,
+            NSWindow.didEnterFullScreenNotification,
+            NSWindow.willExitFullScreenNotification,
             NSWindow.didExitFullScreenNotification
         ]
         for name in names {
+            let shouldSyncViewport = geometryNames.contains(name)
             let token = nc.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.positionTahoeTrafficLights()
-                    self?.syncViewportVisibilityAndRect()
+                    guard let self else { return }
+                    self.positionTahoeTrafficLights()
+                    if name == NSWindow.willEnterFullScreenNotification || name == NSWindow.didEnterFullScreenNotification {
+                        self.windowState.isWindowFullscreen = true
+                        self.installFullscreenMouseMonitorIfNeeded()
+                        self.syncViewportVisibilityAndRect(force: true)
+                    } else if name == NSWindow.willExitFullScreenNotification || name == NSWindow.didExitFullScreenNotification {
+                        self.windowState.isWindowFullscreen = false
+                        self.windowState.isTabFullscreen = false
+                        self.windowState.isFullscreenToolbarRevealed = false
+                        self.removeFullscreenMouseMonitor()
+                        self.syncViewportVisibilityAndRect(force: true)
+                    } else if shouldSyncViewport {
+                        self.syncViewportVisibilityAndRect(force: false)
+                    }
                 }
             }
             windowObservers.append(token)
+        }
+
+        // Observe Chromium's FullscreenController (HTML5 video/content fullscreen vs Browser window fullscreen)
+        fullscreenObserver = nc.addObserver(
+            forName: Self.safariumFullscreenStateChanged,
+            object: window,
+            queue: .main
+        ) { [weak self] note in
+            let isFS = (note.userInfo?["isFullscreen"] as? Bool) ?? false
+            let isTabFS = (note.userInfo?["isTabFullscreen"] as? Bool) ?? false
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.windowState.isWindowFullscreen = isFS
+                self.windowState.isTabFullscreen = isFS && isTabFS
+                if !isFS || isTabFS {
+                    self.windowState.isFullscreenToolbarRevealed = false
+                }
+                if isFS && !isTabFS {
+                    self.installFullscreenMouseMonitorIfNeeded()
+                } else {
+                    self.removeFullscreenMouseMonitor()
+                }
+                self.syncViewportVisibilityAndRect(force: true)
+            }
+        }
+    }
+
+    private func installFullscreenMouseMonitorIfNeeded() {
+        guard fullscreenMouseMonitor == nil else { return }
+        fullscreenMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            guard let self,
+                  let win = self.nsWindow,
+                  self.windowState.isWindowFullscreen,
+                  !self.windowState.isTabFullscreen
+            else {
+                return event
+            }
+            let winHeight = win.frame.height
+            let mouseY = event.window === win
+                ? event.locationInWindow.y
+                : (NSEvent.mouseLocation.y - win.frame.origin.y)
+
+            if mouseY >= winHeight - 6.0 {
+                self.fullscreenHideTask?.cancel()
+                self.fullscreenHideTask = nil
+                if !self.windowState.isFullscreenToolbarRevealed {
+                    self.windowState.isFullscreenToolbarRevealed = true
+                }
+            } else if self.windowState.isFullscreenToolbarRevealed {
+                let settings = self.appState.settingsStore.settings
+                let showSeparate = settings.tabBarLayout == .separate
+                    && (settings.alwaysShowTabBar || self.windowState.visibleTabs.count > 1)
+                var topChromeH = SafariMetrics.Toolbar.height
+                if showSeparate { topChromeH += SafariMetrics.TabBar.separateTotalHeight }
+                if self.windowState.isFindBarVisible { topChromeH += SafariMetrics.Overlays.findBarHeight }
+
+                if mouseY < winHeight - topChromeH - 24.0
+                    && !self.windowState.isAddressBarFocused
+                    && !self.windowState.hasAnyToolbarPopoverOpen
+                    && !self.windowState.isFindBarVisible
+                {
+                    if self.fullscreenHideTask == nil {
+                        self.fullscreenHideTask = Task { @MainActor [weak self] in
+                            try? await Task.sleep(for: .milliseconds(250))
+                            guard !Task.isCancelled, let self else { return }
+                            self.fullscreenHideTask = nil
+                            if self.windowState.isWindowFullscreen
+                                && !self.windowState.isAddressBarFocused
+                                && !self.windowState.hasAnyToolbarPopoverOpen
+                                && !self.windowState.isFindBarVisible
+                            {
+                                self.windowState.isFullscreenToolbarRevealed = false
+                            }
+                        }
+                    }
+                } else {
+                    self.fullscreenHideTask?.cancel()
+                    self.fullscreenHideTask = nil
+                }
+            }
+            return event
+        }
+    }
+
+    private func removeFullscreenMouseMonitor() {
+        fullscreenHideTask?.cancel()
+        fullscreenHideTask = nil
+        if let monitor = fullscreenMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            fullscreenMouseMonitor = nil
         }
     }
 
@@ -407,15 +538,26 @@ private final class NativeBrowserWindowHost {
     /// for SwiftUI to mount `CEFWebViewContainer` or for a resize/sidebar toggle.
     func computeViewportRect() -> CGRect {
         let contentBounds = nsWindow?.contentView?.bounds ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
-        let settings = appState.settingsStore.settings
-        let showSeparate = settings.tabBarLayout == .separate
-            && (settings.alwaysShowTabBar || windowState.visibleTabs.count > 1)
-        var topChromeH = SafariMetrics.Toolbar.height
-        if showSeparate {
-            topChromeH += SafariMetrics.TabBar.separateTotalHeight
+        // HTML5 video/content fullscreen: 100% edge-to-edge full-bleed (0pt top inset, 0pt sidebar offset)
+        if windowState.isTabFullscreen {
+            return CGRect(x: 0, y: 0, width: max(1, contentBounds.width), height: max(1, contentBounds.height))
         }
-        if windowState.isFindBarVisible {
-            topChromeH += SafariMetrics.Overlays.findBarHeight
+        // Browser window fullscreen: webpage fills full height underneath auto-hiding floating toolbar
+        let topChromeH: CGFloat
+        if windowState.isWindowFullscreen {
+            topChromeH = 0
+        } else {
+            let settings = appState.settingsStore.settings
+            let showSeparate = settings.tabBarLayout == .separate
+                && (settings.alwaysShowTabBar || windowState.visibleTabs.count > 1)
+            var h = SafariMetrics.Toolbar.height
+            if showSeparate {
+                h += SafariMetrics.TabBar.separateTotalHeight
+            }
+            if windowState.isFindBarVisible {
+                h += SafariMetrics.Overlays.findBarHeight
+            }
+            topChromeH = h
         }
         let leftOffset: CGFloat = windowState.isSidebarVisible
             ? (SafariMetrics.Sidebar.defaultWidth + SafariMetrics.Sidebar.outerInset + 8)
@@ -425,7 +567,16 @@ private final class NativeBrowserWindowHost {
         return CGRect(x: leftOffset, y: topChromeH, width: width, height: height)
     }
 
-    func syncViewportVisibilityAndRect() {
+    private var lastViewportHiddenState: Bool?
+
+    private func scheduleTrafficLightReassert() {
+        positionTahoeTrafficLights()
+        DispatchQueue.main.async { [weak self] in
+            self?.positionTahoeTrafficLights()
+        }
+    }
+
+    func syncViewportVisibilityAndRect(force: Bool = false) {
         let activeTab = windowState.activeTab
         let activeIsStartPage = activeTab?.isStartPage ?? true
         let activeTabReady: Bool
@@ -438,11 +589,26 @@ private final class NativeBrowserWindowHost {
             || !activeTabReady
             || windowState.isTabOverviewVisible
             || windowState.isCustomizeToolbarPresented
+        let visibilityChanged = (lastViewportHiddenState != shouldHideWebContents)
+        lastViewportHiddenState = shouldHideWebContents
+
         if shouldHideWebContents {
             adapter.setViewportForceHidden(true, for: browserId)
         } else {
             adapter.setViewportForceHidden(false, for: browserId)
-            adapter.pushFallbackViewportRect(computeViewportRect(), visible: true, for: browserId)
+            let targetRect: CGRect
+            if windowState.isTabFullscreen {
+                targetRect = computeViewportRect()
+            } else {
+                targetRect = adapter.currentAnchorViewportRect(for: browserId) ?? computeViewportRect()
+            }
+            adapter.pushFallbackViewportRect(targetRect, visible: true, for: browserId, force: force)
+        }
+
+        // Re-assert Tahoe traffic lights whenever Start Page <-> webpage visibility transitions
+        // so NSThemeFrame subview re-ordering can never snap them back to default 28pt top-left.
+        if visibilityChanged || force {
+            scheduleTrafficLightReassert()
         }
     }
 
@@ -451,22 +617,40 @@ private final class NativeBrowserWindowHost {
     /// reveals it with exact DIP bounds whenever a webpage becomes active.
     private func installViewportOcclusionObservers() {
         let syncOcclusion = { [weak self] in
-            self?.syncViewportVisibilityAndRect()
+            self?.syncViewportVisibilityAndRect(force: false)
         }
 
         windowState.$isTabOverviewVisible
             .removeDuplicates()
-            .sink { _ in syncOcclusion() }
+            .sink { [weak self] visible in
+                self?.syncViewportVisibilityAndRect(force: !visible)
+            }
             .store(in: &cancellables)
 
         windowState.$isCustomizeToolbarPresented
             .removeDuplicates()
-            .sink { _ in syncOcclusion() }
+            .sink { [weak self] presented in
+                self?.syncViewportVisibilityAndRect(force: !presented)
+            }
             .store(in: &cancellables)
 
         windowState.$isSidebarVisible
             .removeDuplicates()
             .sink { _ in syncOcclusion() }
+            .store(in: &cancellables)
+
+        windowState.$isWindowFullscreen
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                self?.syncViewportVisibilityAndRect(force: true)
+            }
+            .store(in: &cancellables)
+
+        windowState.$isTabFullscreen
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                self?.syncViewportVisibilityAndRect(force: true)
+            }
             .store(in: &cancellables)
 
         windowState.$isFindBarVisible
@@ -476,7 +660,9 @@ private final class NativeBrowserWindowHost {
 
         windowState.$activeTabId
             .removeDuplicates()
-            .sink { _ in syncOcclusion() }
+            .sink { [weak self] _ in
+                self?.syncViewportVisibilityAndRect(force: true)
+            }
             .store(in: &cancellables)
 
         windowState.$tabs
@@ -590,9 +776,9 @@ private final class SafariumNativeUIController: NSObject {
             }
         }
 
-        // Immediately sync viewport visibility & DIP bounds when a real webpage navigation starts
+        // Immediately sync viewport visibility & DIP bounds when a real webpage navigation starts or tab switches
         adapter.onActiveWebpageNavigation = { [weak self] browserId in
-            self?.hostsByBrowserId[browserId]?.syncViewportVisibilityAndRect()
+            self?.hostsByBrowserId[browserId]?.syncViewportVisibilityAndRect(force: true)
         }
 
         // Trigger real chrome.action popups anchored directly underneath the clicked SwiftUI toolbar button
@@ -757,8 +943,8 @@ private final class SafariumNativeUIController: NSObject {
             if tab.isStartPage {
                 adapter.setViewportForceHidden(true, for: browserId)
             } else {
-                adapter.setViewportForceHidden(win.isTabOverviewVisible || win.isCustomizeToolbarPresented, for: browserId)
                 adapter.showTab(handle)
+                host.syncViewportVisibilityAndRect(force: true)
             }
         }
     }

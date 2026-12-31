@@ -86,7 +86,7 @@ struct SafariURLTextField: NSViewRepresentable {
     var onCancel: () -> Void
     var onMoveSelection: (Int) -> Void
 
-    static let font = NSFont.systemFont(ofSize: 13.5, weight: .regular)
+    static let font = NSFont.systemFont(ofSize: 13.0, weight: .regular)
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -312,6 +312,10 @@ public struct SafariAddressBarView: View {
             .flatMap(\.items)
     }
 
+    private var hasStartPageWallpaper: Bool {
+        isStartPage && appState.settingsStore.hasActiveStartPageWallpaper
+    }
+
     public var body: some View {
         capsuleBar
             .frame(height: pillHeight)
@@ -330,6 +334,7 @@ public struct SafariAddressBarView: View {
                             }
                         }
                 }
+                .transaction { $0.animation = nil }
             }
             .onChange(of: windowState.activeTabId) { _, _ in
                 isHovering = false
@@ -364,36 +369,35 @@ public struct SafariAddressBarView: View {
     private var capsuleBar: some View {
         HStack(spacing: 4) {
             leadingControls
-                .transaction { $0.animation = nil }
             centerField
-                .transaction { $0.animation = nil }
             trailingControls
-                .transaction { $0.animation = nil }
         }
         .padding(.leading, windowState.isAddressBarFocused ? 11 : (isCompactMode ? 8 : 6))
         .padding(.trailing, windowState.isAddressBarFocused ? 11 : (isCompactMode ? 8.5 : 6))
         .frame(height: pillHeight)
+        .clipShape(Capsule())
         .overlay {
             loadingProgressBar
         }
         .modifier(AddressPillGlassModifier(
             isCompactMode: isCompactMode,
             isStartPage: isStartPage,
+            hasStartPageWallpaper: hasStartPageWallpaper,
             isFocused: windowState.isAddressBarFocused,
             isPrivate: windowState.isPrivate,
             colorScheme: colorScheme
         ))
         .overlay {
             // Single flat, zero-blur native macOS 26 `3.5pt` outer keyboard focus ring (`NSColor.keyboardFocusIndicatorColor`)
-            // positioned strictly outside the `30pt`/`36pt` pill rim (0.0pt inner kiss, zero cyan glass streak, zero halo).
+            // strictly bound to the pill's own capsule geometry with synchronized opacity (zero independent animation / pre-jump).
             Capsule()
                 .stroke(
-                    SafariColors.focusRing.opacity(showActiveFocusRing ? 1.0 : 0.0),
+                    SafariColors.focusRing,
                     lineWidth: SafariMetrics.Toolbar.focusRingWidth
                 )
                 .padding(-SafariMetrics.Toolbar.focusRingWidth / 2)
+                .opacity(showActiveFocusRing ? 1.0 : 0.0)
                 .allowsHitTesting(false)
-                .animation(SafariAnimation.focusRing, value: showActiveFocusRing)
         }
         .contentShape(Capsule())
         .onHover { hovering in
@@ -474,29 +478,28 @@ public struct SafariAddressBarView: View {
                     .font(.system(size: SafariMetrics.ToolbarIcons.urlInlineSize, weight: .regular))
                     .foregroundStyle(SafariColors.toolbarInlineIcon(isActiveWindow: isActiveWindow))
 
-                GeometryReader { fieldGeo in
-                    ZStack(alignment: .leading) {
-                        SafariURLTextField(
-                            text: $windowState.addressBarDraftText,
-                            isFocused: $windowState.isAddressBarFocused,
-                            activeTabId: windowState.activeTabId,
-                            placeholder: "搜索或输入网站名称",
-                            onCommit: { raw in
-                                commitNavigation(rawInput: raw)
-                            },
-                            onCancel: {
-                                appState.dismissAddressBarFocus(in: windowState)
-                                NSApp.keyWindow?.makeFirstResponder(nil)
-                            },
-                            onMoveSelection: { delta in
-                                moveSelection(delta: delta)
-                            }
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-
-                        // Native Safari 26 inline suffix right after caret: `123|— 搜索“谷歌”`
-                        // Hide cleanly before text approaches field width so it never collides with horizontally scrolled input
-                        if let hint = inlineSearchHintSuffix {
+                SafariURLTextField(
+                    text: $windowState.addressBarDraftText,
+                    isFocused: $windowState.isAddressBarFocused,
+                    activeTabId: windowState.activeTabId,
+                    placeholder: "搜索或输入网站名称",
+                    onCommit: { raw in
+                        commitNavigation(rawInput: raw)
+                    },
+                    onCancel: {
+                        appState.dismissAddressBarFocus(in: windowState)
+                        NSApp.keyWindow?.makeFirstResponder(nil)
+                    },
+                    onMoveSelection: { delta in
+                        moveSelection(delta: delta)
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: 20, alignment: .leading)
+                .overlay(alignment: .leading) {
+                    // Native Safari 26 inline suffix right after caret: `123|— 搜索“谷歌”`
+                    // Measured in a non-animated overlay so `SafariURLTextField` never suffers a 2-pass GeometryReader layout jump.
+                    if let hint = inlineSearchHintSuffix {
+                        GeometryReader { fieldGeo in
                             let typedWidth = ceil((windowState.addressBarDraftText as NSString)
                                 .size(withAttributes: [.font: SafariURLTextField.font]).width)
                             let hintWidth = ceil((hint as NSString)
@@ -504,16 +507,17 @@ public struct SafariAddressBarView: View {
                             let suffixOffset = typedWidth + 4
                             if suffixOffset + hintWidth + 12 < fieldGeo.size.width {
                                 Text(hint)
-                                    .font(.system(size: 13.5, weight: .regular))
+                                    .font(.system(size: 13.0, weight: .regular))
                                     .foregroundStyle(Color.primary.opacity(0.46))
                                     .lineLimit(1)
                                     .padding(.leading, suffixOffset)
-                                    .allowsHitTesting(false)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                             }
                         }
+                        .allowsHitTesting(false)
+                        .transaction { $0.animation = nil }
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: 20)
             }
             .frame(maxWidth: .infinity)
             .transition(.identity)
@@ -945,6 +949,7 @@ public struct SafariSearchSuggestionsOverlay: View {
 private struct AddressPillGlassModifier: ViewModifier {
     let isCompactMode: Bool
     let isStartPage: Bool
+    let hasStartPageWallpaper: Bool
     let isFocused: Bool
     let isPrivate: Bool
     let colorScheme: ColorScheme
@@ -955,6 +960,9 @@ private struct AddressPillGlassModifier: ViewModifier {
             : .regular
         let resolvedTint: Color? = if isPrivate {
             SafariColors.privateModeChromeTint
+        } else if hasStartPageWallpaper {
+            // Pure transparent native macOS 26 `.glassEffect()` over Start Page wallpaper (zero opaque white/gray fill)
+            nil
         } else if isFocused {
             colorScheme == .dark
                 ? Color(nsColor: NSColor(srgbRed: 0.20, green: 0.21, blue: 0.23, alpha: 0.88))

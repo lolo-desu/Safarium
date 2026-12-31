@@ -27,6 +27,12 @@ public struct StartPageView: View {
         settingsStore.startPageConfig.showBackgroundImage && settingsStore.startPageConfig.backgroundPreset != .minimalSystem
     }
 
+    /// Adaptive color scheme for foreground Start Page typography/cards/controls over wallpapers
+    /// (white controls over dark images, black controls over bright images, system default when no wallpaper).
+    private var effectiveForegroundColorScheme: ColorScheme {
+        settingsStore.adaptiveBackgroundColorScheme ?? colorScheme
+    }
+
     private var chromeHeaderHeight: CGFloat {
         let showSeparate = settingsStore.settings.tabBarLayout == .separate
             && (settingsStore.settings.alwaysShowTabBar || windowState.visibleTabs.count > 1)
@@ -60,13 +66,13 @@ public struct StartPageView: View {
     /// Exact measured Privacy Report inner sub-card surface:
     /// Light: #F2F2F2 (242,242,242), Dark: #000000 (0,0,0).
     private var privacyInnerFill: Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
+        if hasCustomWallpaper {
+            return effectiveForegroundColorScheme == .dark
+                ? Color.black.opacity(0.56)
+                : Color.white.opacity(0.76)
+        }
+        return Color(nsColor: NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            if hasCustomWallpaper {
-                return isDark
-                    ? NSColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.62)
-                    : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.96, alpha: 0.86)
-            }
             return isDark
                 ? NSColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
                 : NSColor(srgbRed: 242.0 / 255.0, green: 242.0 / 255.0, blue: 242.0 / 255.0, alpha: 1.0)
@@ -118,9 +124,11 @@ public struct StartPageView: View {
                 .clipped()
             }
             .padding(.top, chromeHeaderHeight)
+            .environment(\.colorScheme, effectiveForegroundColorScheme)
 
             // Layer 3: Bottom-right native Safari 26 "编辑" pill button (54×28pt, trailing 20pt / bottom 17pt)
             editStartPageButton
+                .environment(\.colorScheme, effectiveForegroundColorScheme)
                 .padding(.trailing, 20)
                 .padding(.bottom, 17)
 
@@ -151,6 +159,12 @@ public struct StartPageView: View {
                         }
                     }
             }
+        }
+        .onAppear {
+            settingsStore.refreshAdaptiveBackgroundColorScheme(systemColorScheme: colorScheme)
+        }
+        .onChange(of: colorScheme) { _, newScheme in
+            settingsStore.refreshAdaptiveBackgroundColorScheme(systemColorScheme: newScheme)
         }
         .sheet(isPresented: $isAddFavoriteSheetPresented) {
             FavoriteEditorSheet(

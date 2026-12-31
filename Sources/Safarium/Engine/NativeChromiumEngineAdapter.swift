@@ -242,7 +242,16 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
     }
 
     public func isTabReadyToRevealViewport(_ handle: BrowserTabHandle) -> Bool {
-        hasCommittedRealURLByHandle.contains(handle)
+        if hasCommittedRealURLByHandle.contains(handle) {
+            return true
+        }
+        if let state = tabStates[handle],
+           !Self.isNativeNewTabURL(state.urlString),
+           !state.isLoading
+        {
+            return true
+        }
+        return false
     }
 
     public func unregisterHostTab(tabId: SafariumTabId) -> BrowserTabHandle? {
@@ -283,12 +292,43 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
         }
     }
 
-    public func pushFallbackViewportRect(_ rect: CGRect, visible: Bool, for browserId: SafariumBrowserId) {
+    public func currentAnchorViewportRect(for browserId: SafariumBrowserId) -> CGRect? {
+        for anchor in anchorViews.values
+            where anchor.browserId == browserId
+            && anchor.window != nil
+            && !anchor.isHidden
+            && !anchor.isHiddenOrHasHiddenAncestor
+            && anchor.bounds.width > 1
+            && anchor.bounds.height > 1
+        {
+            guard let content = anchor.window?.contentView else { continue }
+            let rectInContent = anchor.convert(anchor.bounds, to: content)
+            let contentHeight = content.bounds.height
+            let topLeftY = content.isFlipped ? rectInContent.origin.y : (contentHeight - rectInContent.maxY)
+            let dipRect = CGRect(
+                x: rectInContent.origin.x,
+                y: topLeftY,
+                width: rectInContent.width,
+                height: rectInContent.height
+            )
+            if dipRect.width > 1 && dipRect.height > 1 {
+                return dipRect
+            }
+        }
+        return nil
+    }
+
+    public func pushFallbackViewportRect(
+        _ rect: CGRect,
+        visible: Bool,
+        for browserId: SafariumBrowserId,
+        force: Bool = false
+    ) {
         if rect.width > 1 && rect.height > 1 {
             lastKnownValidRectByBrowser[browserId] = rect
         }
         let effectiveVisible = visible && !viewportOverrideHiddenBrowsers.contains(browserId)
-        scheduleViewportUpdate(browserId: browserId, rect: rect, visible: effectiveVisible)
+        scheduleViewportUpdate(browserId: browserId, rect: rect, visible: effectiveVisible, force: force)
     }
 
     private func forwardViewportRect(browserId: SafariumBrowserId, rect: CGRect, visible: Bool) {
@@ -297,14 +337,20 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
         }
         onViewportChanged?(browserId, rect, visible)
         let effectiveVisible = visible && !viewportOverrideHiddenBrowsers.contains(browserId)
-        scheduleViewportUpdate(browserId: browserId, rect: rect, visible: effectiveVisible)
+        scheduleViewportUpdate(browserId: browserId, rect: rect, visible: effectiveVisible, force: false)
     }
 
     /// Coalesces & dispatches `set_viewport_rect` on the next main-queue turn so Chromium's
     /// synchronous `DeprecatedLayoutImmediately()` never re-enters SwiftUI's AttributeGraph pass.
-    private func scheduleViewportUpdate(browserId: SafariumBrowserId, rect: CGRect, visible: Bool) {
+    private func scheduleViewportUpdate(
+        browserId: SafariumBrowserId,
+        rect: CGRect,
+        visible: Bool,
+        force: Bool = false
+    ) {
         guard browserId != 0 else { return }
-        if let prev = lastViewportByBrowser[browserId],
+        if !force,
+           let prev = lastViewportByBrowser[browserId],
            prev.visible == visible,
            abs(prev.rect.origin.x - rect.origin.x) < 0.5,
            abs(prev.rect.origin.y - rect.origin.y) < 0.5,

@@ -130,6 +130,8 @@ public struct TabOverviewView: View {
     @State private var heroHeaderHeight: CGFloat = SafariMetrics.TabOverview.cardHeaderHeight
     @State private var capturedCardFrames: [UUID: CGRect] = [:]
     @State private var isExiting: Bool = false
+    @State private var heroOpacity: Double = 1.0
+    @State private var backdropOpacity: Double = 1.0
     @FocusState private var isSearchFocused: Bool
 
     private enum HeroPhase: Equatable {
@@ -202,6 +204,7 @@ public struct TabOverviewView: View {
                 // 100% opaque to CEF underneath (zero Hero double-exposure) while letting real Start Page colors glow softly through.
                 TabOverviewFrostedStartPageBackdrop(appState: appState)
                     .ignoresSafeArea()
+                    .opacity(backdropOpacity)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         dismissWithHero(in: viewportSize, metrics: metrics)
@@ -396,6 +399,7 @@ public struct TabOverviewView: View {
                     )
                     .frame(width: max(1, targetRect.width), height: max(1, targetRect.height))
                     .position(x: targetRect.midX, y: targetRect.midY)
+                    .opacity(heroOpacity)
                     .allowsHitTesting(false)
                     .zIndex(20)
                 }
@@ -441,6 +445,8 @@ public struct TabOverviewView: View {
     private func startHeroEnter(in viewportSize: CGSize, metrics: TabOverviewGridMetrics) {
         appState.captureActiveTabThumbnail(in: windowState)
         isExiting = false
+        heroOpacity = 1.0
+        backdropOpacity = 1.0
         let entryTab = windowState.activeTab ?? filteredTabs.first
         heroTab = entryTab
         heroHeaderHeight = metrics.headerHeight
@@ -468,14 +474,23 @@ public struct TabOverviewView: View {
         heroTab = tab
         heroCardRect = startRect
         heroHeaderHeight = metrics.headerHeight
+        heroOpacity = 1.0
         heroPhase = .exitingStart
 
+        // Switch active tab immediately so Chromium reveals the live WebContents behind the Hero card
+        appState.selectTab(tab.id, in: windowState)
+
         DispatchQueue.main.async {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.90)) {
                 heroPhase = .exitingExpanded
+                backdropOpacity = 0.0
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                appState.selectTab(tab.id, in: windowState)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) {
+                withAnimation(.easeOut(duration: 0.08)) {
+                    heroOpacity = 0.0
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.29) {
                 windowState.isTabOverviewVisible = false
             }
         }
@@ -489,19 +504,27 @@ public struct TabOverviewView: View {
             heroTab = active
             heroCardRect = startRect
             heroHeaderHeight = metrics.headerHeight
+            heroOpacity = 1.0
             heroPhase = .exitingStart
 
             DispatchQueue.main.async {
-                withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.90)) {
                     heroPhase = .exitingExpanded
+                    backdropOpacity = 0.0
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.19) {
+                    withAnimation(.easeOut(duration: 0.08)) {
+                        heroOpacity = 0.0
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
                     windowState.isTabOverviewVisible = false
                 }
             }
         } else {
             withAnimation(.easeOut(duration: 0.16)) {
                 heroPhase = .exitingExpanded
+                backdropOpacity = 0.0
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
                 windowState.isTabOverviewVisible = false
@@ -642,7 +665,7 @@ private struct TabOverviewHeroCard: View {
                         Image(nsImage: thumbnail)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
-                            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                             .clipped()
                     }
                 } else {
@@ -762,7 +785,7 @@ private struct TabOverviewCard: View {
                         .frame(
                             width: cardWidth,
                             height: max(1, cardHeight - headerHeight),
-                            alignment: .top
+                            alignment: .topLeading
                         )
                         .clipped()
                 } else {
