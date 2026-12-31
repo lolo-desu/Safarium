@@ -895,7 +895,7 @@ public struct SafariRootWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
-                if !windowState.isWindowFullscreen {
+                if !windowState.isTabFullscreen {
                     Color.clear.frame(height: topChromeHeight)
                 }
                 CEFWebViewContainer(

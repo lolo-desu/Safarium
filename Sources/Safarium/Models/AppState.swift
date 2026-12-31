@@ -89,16 +89,10 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
             || isCustomizeToolbarPresented
     }
 
-    /// In Browser Fullscreen (not HTML5 video fullscreen), toolbar stays visible when revealed by top-edge hover
-    /// or while the user is interacting with the address bar, Find Bar, Tab Overview, or any toolbar popover.
+    /// Toolbar stays visible in both windowed mode and Browser Window Fullscreen (matching native macOS Safari);
+    /// hidden ONLY during HTML5 video/content fullscreen (`isTabFullscreen == true`).
     public var shouldShowFullscreenToolbar: Bool {
-        guard isWindowFullscreen else { return true }
-        if isTabFullscreen { return false }
-        return isFullscreenToolbarRevealed
-            || isAddressBarFocused
-            || isFindBarVisible
-            || isTabOverviewVisible
-            || hasAnyToolbarPopoverOpen
+        !isTabFullscreen
     }
 
     // Live Chrome extension actions pushed by native Chromium's ToolbarActionsModel (empty on CEF builds)
