@@ -138,6 +138,8 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
     )
 
     public var activeBrowserId: SafariumBrowserId = 0
+    public var activeHostTabIdByBrowser: [SafariumBrowserId: SafariumTabId] = [:]
+    public var isCreatingEngineTabFromSwift: Bool = false
     public var onViewportChanged: ((SafariumBrowserId, CGRect, Bool) -> Void)?
     public var onActiveWebpageNavigation: ((SafariumBrowserId) -> Void)?
     public var onExtensionsUpdated: ((SafariumBrowserId, [NativeChromeExtensionAction]) -> Void)?
@@ -257,7 +259,11 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
     public func unregisterHostTab(tabId: SafariumTabId) -> BrowserTabHandle? {
         guard let handle = tabIdToHandle.removeValue(forKey: tabId) else { return nil }
         handleToTabId.removeValue(forKey: handle)
-        tabIdToBrowserId.removeValue(forKey: tabId)
+        if let bId = tabIdToBrowserId.removeValue(forKey: tabId),
+           activeHostTabIdByBrowser[bId] == tabId
+        {
+            activeHostTabIdByBrowser.removeValue(forKey: bId)
+        }
         tabStates.removeValue(forKey: handle)
         pendingNavigationURLByHandle.removeValue(forKey: handle)
         hasCommittedRealURLByHandle.remove(handle)
@@ -416,6 +422,8 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
 
         var createdTabId: SafariumTabId = 0
         if targetBrowser != 0, let createFn = hostAPI.create_tab {
+            isCreatingEngineTabFromSwift = true
+            defer { isCreatingEngineTabFromSwift = false }
             createdTabId = startURL.withCString { cURL in
                 createFn(targetBrowser, cURL, true, -1)
             }
@@ -473,10 +481,21 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
         }
         guard !isSyncingFromHost, let tabId = handleToTabId[tab] else { return }
         let bId = tabIdToBrowserId[tabId] ?? activeBrowserId
-        if bId != 0 {
-            hostAPI.select_tab?(bId, tabId)
-            onActiveWebpageNavigation?(bId)
+        guard bId != 0 else { return }
+        // Never re-enter Chromium's TabStripModel::ActivateTab synchronously (avoids CHECK SIGABRT)
+        // and skip redundant activation when Chromium already has this tab active.
+        if activeHostTabIdByBrowser[bId] != tabId {
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      !self.isSyncingFromHost,
+                      self.handleToTabId[tab] == tabId,
+                      self.activeHostTabIdByBrowser[bId] != tabId
+                else { return }
+                self.activeHostTabIdByBrowser[bId] = tabId
+                self.hostAPI.select_tab?(bId, tabId)
+            }
         }
+        onActiveWebpageNavigation?(bId)
     }
 
     public func hideTab(_ tab: BrowserTabHandle) {

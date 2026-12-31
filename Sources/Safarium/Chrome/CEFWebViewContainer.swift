@@ -53,7 +53,9 @@ public final class CEFHostContainerNSView: NSView {
             addSubview(webView)
         }
         embeddedWebView = webView
+        #if !SAFARIUM_NATIVE_FRAMEWORK
         engine.showTab(handle)
+        #endif
         syncWebViewFrame()
     }
 

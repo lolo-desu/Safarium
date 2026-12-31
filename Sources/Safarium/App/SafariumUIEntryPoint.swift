@@ -118,6 +118,8 @@ private final class NativeBrowserWindowHost {
     private var fullscreenObserver: NSObjectProtocol?
     private var separateFullscreenObserver: NSObjectProtocol?
     private var windowObservers: [NSObjectProtocol] = []
+    private var trafficLightFrameObservers: [NSObjectProtocol] = []
+    private var isRepositioningTrafficLights: Bool = false
     private var cancellables: Set<AnyCancellable> = []
 
     private static let safariumFullscreenStateChanged = Notification.Name("SafariumFullscreenStateChanged")
@@ -223,10 +225,13 @@ private final class NativeBrowserWindowHost {
     }
 
     func positionTahoeTrafficLights() {
-        guard let window = nsWindow else { return }
+        guard !isRepositioningTrafficLights, let window = nsWindow else { return }
         if windowState.isWindowFullscreen && !windowState.isFullscreenMenuBarRevealed {
             return
         }
+        isRepositioningTrafficLights = true
+        defer { isRepositioningTrafficLights = false }
+
         let buttons: [(NSWindow.ButtonType, CGFloat)] = [
             (.closeButton, SafariMetrics.Window.trafficLightOriginX),
             (.miniaturizeButton, SafariMetrics.Window.trafficLightOriginX + SafariMetrics.Window.trafficLightSpacing),
@@ -309,6 +314,10 @@ private final class NativeBrowserWindowHost {
             NotificationCenter.default.removeObserver(obs)
         }
         windowObservers.removeAll()
+        for obs in trafficLightFrameObservers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        trafficLightFrameObservers.removeAll()
         cancellables.removeAll()
         hostingView.removeFromSuperview()
     }
@@ -444,6 +453,29 @@ private final class NativeBrowserWindowHost {
                 }
                 self.syncViewportVisibilityAndRect(force: true)
             }
+        }
+
+        // Bulletproof traffic-light lock: observe NSView.frameDidChangeNotification on the 3 standard
+        // window buttons so whenever NSThemeFrame snaps them back to default 28pt top-left on any
+        // AppKit layout/popover/focus/titlebar event, we immediately snap them back to Tahoe 52pt center.
+        let buttonTypes: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        for type in buttonTypes {
+            guard let btn = window.standardWindowButton(type) else { continue }
+            btn.postsFrameChangedNotifications = true
+            let obs = nc.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: btn,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          !self.isRepositioningTrafficLights,
+                          !self.windowState.isWindowFullscreen
+                    else { return }
+                    self.positionTahoeTrafficLights()
+                }
+            }
+            trafficLightFrameObservers.append(obs)
         }
     }
 
@@ -1058,6 +1090,7 @@ private final class SafariumNativeUIController: NSObject {
     func onBrowserClosing(browserId: SafariumBrowserId) {
         guard let host = hostsByBrowserId.removeValue(forKey: browserId) else { return }
         browserIdByWindowId.removeValue(forKey: host.windowState.id)
+        adapter.activeHostTabIdByBrowser.removeValue(forKey: browserId)
         host.teardown()
         appState.unregisterWindow(host.windowState)
         if adapter.activeBrowserId == browserId {
@@ -1093,6 +1126,14 @@ private final class SafariumNativeUIController: NSObject {
         }
 
         let reg = adapter.registerHostTab(browserId: browserId, tabId: tabId, initialURL: displayURL)
+        if isActive {
+            adapter.activeHostTabIdByBrowser[browserId] = tabId
+        }
+        // When SwiftUI (`AppState.createTab` or `AppState.navigate` on an engineHandle==nil Start Page tab)
+        // initiated `hostAPI.create_tab`, SwiftUI already owns the TabItem slot — never insert a duplicate!
+        if adapter.isCreatingEngineTabFromSwift {
+            return
+        }
         if let existingIdx = win.tabs.firstIndex(where: { $0.engineHandle == reg.handle }) {
             appState.registerNativeEngineHandle(reg.handle, windowId: win.id, tabId: win.tabs[existingIdx].id)
             win.tabs[existingIdx].isPinned = isPinned
@@ -1130,6 +1171,7 @@ private final class SafariumNativeUIController: NSObject {
     func onTabActivated(browserId: SafariumBrowserId, oldTabId: SafariumTabId, newTabId: SafariumTabId, newIndex: Int) {
         guard let host = hostsByBrowserId[browserId] else { return }
         let win = host.windowState
+        adapter.activeHostTabIdByBrowser[browserId] = newTabId
 
         adapter.isSyncingFromHost = true
         defer { adapter.isSyncingFromHost = false }
