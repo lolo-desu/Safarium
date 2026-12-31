@@ -981,7 +981,6 @@ private struct SafariSeparateFullscreenPlaceholderView: View {
                         .clipped()
                         .blur(radius: isUnblurred ? 0 : SafariMetrics.Fullscreen.placeholderBlurRadius, opaque: true)
                 }
-                .background(isUnblurred ? Color(nsColor: .windowBackgroundColor) : Color.clear)
             } else {
                 Color(nsColor: .textBackgroundColor)
             }

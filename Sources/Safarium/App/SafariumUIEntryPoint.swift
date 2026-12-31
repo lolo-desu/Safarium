@@ -398,10 +398,11 @@ private final class NativeBrowserWindowHost {
                 guard let self else { return }
                 if rawTabId == 0 {
                     if !isActive {
-                        let exiting = self.windowState.separateFullscreenTabIds
                         self.windowState.separateFullscreenTabIds.removeAll()
+                        self.windowState.unblurredSeparateFullscreenTabIds.removeAll()
                         self.windowState.revealViewportSeparateFullscreenTabIds.removeAll()
-                        self.beginPlaceholderFadeOut(for: exiting)
+                        self.windowState.fadingOutSeparateFullscreenTabIds.removeAll()
+                        self.windowState.separateFullscreenSnapshots.removeAll()
                     }
                 } else if let handle = self.adapter.handle(forTabId: rawTabId),
                           let tab = self.windowState.tabs.first(where: { $0.engineHandle == handle })
@@ -427,42 +428,21 @@ private final class NativeBrowserWindowHost {
                             self.windowState.separateFullscreenSnapshots[tab.id] = cached
                         }
                     } else {
-                        let wasActive = self.windowState.separateFullscreenTabIds.remove(tab.id) != nil
+                        // Instant 0ms swap from crisp unblurred snapshot to already-settled live WebContents (zero white bleed)
+                        self.windowState.separateFullscreenTabIds.remove(tab.id)
+                        self.windowState.unblurredSeparateFullscreenTabIds.remove(tab.id)
                         self.windowState.revealViewportSeparateFullscreenTabIds.remove(tab.id)
-                        if wasActive {
-                            self.windowState.unblurredSeparateFullscreenTabIds.insert(tab.id)
-                            self.beginPlaceholderFadeOut(for: [tab.id])
-                        } else {
-                            self.windowState.unblurredSeparateFullscreenTabIds.remove(tab.id)
-                            self.windowState.separateFullscreenSnapshots.removeValue(forKey: tab.id)
-                        }
+                        self.windowState.fadingOutSeparateFullscreenTabIds.remove(tab.id)
+                        self.windowState.separateFullscreenSnapshots.removeValue(forKey: tab.id)
                     }
                 } else if !isActive {
-                    let exiting = self.windowState.separateFullscreenTabIds
                     self.windowState.separateFullscreenTabIds.removeAll()
+                    self.windowState.unblurredSeparateFullscreenTabIds.removeAll()
                     self.windowState.revealViewportSeparateFullscreenTabIds.removeAll()
-                    self.beginPlaceholderFadeOut(for: exiting)
+                    self.windowState.fadingOutSeparateFullscreenTabIds.removeAll()
+                    self.windowState.separateFullscreenSnapshots.removeAll()
                 }
                 self.syncViewportVisibilityAndRect(force: true)
-            }
-        }
-    }
-
-    /// Briefly crossfades (`0.06s`) the crisp unblurred snapshot into the already-settled live `WebContents`
-    /// so exiting separate-space fullscreen has zero blur mask, zero flash, and zero reflow.
-    private func beginPlaceholderFadeOut(for tabIds: Set<UUID>) {
-        guard !tabIds.isEmpty else { return }
-        for id in tabIds {
-            windowState.unblurredSeparateFullscreenTabIds.insert(id)
-            windowState.fadingOutSeparateFullscreenTabIds.insert(id)
-        }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(80))
-            guard let self else { return }
-            for id in tabIds where !self.windowState.separateFullscreenTabIds.contains(id) {
-                self.windowState.fadingOutSeparateFullscreenTabIds.remove(id)
-                self.windowState.unblurredSeparateFullscreenTabIds.remove(id)
-                self.windowState.separateFullscreenSnapshots.removeValue(forKey: id)
             }
         }
     }
