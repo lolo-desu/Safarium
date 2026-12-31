@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export DEVELOPER_DIR="/Volumes/XcodeDev/Applications/Xcode-26.6.0.app/Contents/Developer"
+if [[ -z "${DEVELOPER_DIR:-}" && -d "/Volumes/XcodeDev/Applications/Xcode-26.6.0.app/Contents/Developer" ]]; then
+  export DEVELOPER_DIR="/Volumes/XcodeDev/Applications/Xcode-26.6.0.app/Contents/Developer"
+fi
 
-PROJECT_ROOT="/Volumes/XcodeDev/Projects/Safarium"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+ARCH="${SAFARIUM_ARCH:-$(uname -m)}"
 ABI_HEADER="${PROJECT_ROOT}/Sources/NativeChromiumABI/SafariumChromeABI.h"
 BUILD_DIR="${PROJECT_ROOT}/build"
 FRAMEWORK_OUT="${1:-${BUILD_DIR}/SafariumUI.framework}"
@@ -42,9 +46,9 @@ mkdir -p "${FRAMEWORK_OUT}/Versions/A/Resources"
 
 DYLIB_PATH="${FRAMEWORK_OUT}/Versions/A/SafariumUI"
 
-echo "==> Compiling ${#SWIFT_FILES[@]} Swift files into SafariumUI.framework (x86_64 macOS 26.0)..."
+echo "==> Compiling ${#SWIFT_FILES[@]} Swift files into SafariumUI.framework (${ARCH} macOS 26.0)..."
 "${SWIFTC}" \
-  -target x86_64-apple-macosx26.0 \
+  -target "${ARCH}-apple-macosx26.0" \
   -sdk "${SDK_PATH}" \
   -O \
   -whole-module-optimization \

@@ -21,3 +21,7 @@ docs/safari-ref/fs_24fps/*_frames/
 *~
 DerivedData/
 xcuserdata/
+
+chromium/build/
+chromium/.venv/
+chromium/*.log
