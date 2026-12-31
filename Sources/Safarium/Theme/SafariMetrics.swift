@@ -124,9 +124,10 @@ public enum SafariMetrics {
         /// Active white pill inside the 36 pt Compact track (`30 pt`, `r = 15 pt`, leaving exact 3.0 pt gap all around).
         public static let compactActiveHeight: CGFloat = 30
         public static let compactActiveCornerRadius: CGFloat = 15
-        /// Graceful centered max track widths on wide displays (Photo 4: 2 tabs centered ~740 pt, expanding smoothly for 3+).
-        public static let compactTwoTabMaxTrackWidth: CGFloat = 740
-        public static let compactThreeTabMaxTrackWidth: CGFloat = 940
+        /// Graceful centered max track widths measured from `ref_07_compact_tabs_2.png` (605.0 pt @ 1250w, 50/50 split)
+        /// and expanding smoothly to full width (948 pt @ 1250w in `ref_08_compact_tabs_5.png`) for 4+ tabs.
+        public static let compactTwoTabMaxTrackWidth: CGFloat = 605
+        public static let compactThreeTabMaxTrackWidth: CGFloat = 860
         /// Compact tab cell horizontal padding & subtle native vertical divider (prevents 1-char truncation at 4+ tabs).
         public static let compactTabHorizontalPadding: CGFloat = 8
         public static let compactDividerHeight: CGFloat = 14
@@ -269,33 +270,60 @@ public enum SafariMetrics {
         public static let contentPadding: CGFloat = 24
     }
 
+    // MARK: macOS 26 Browser Window Fullscreen & Separate-Space Video Fullscreen
+    /// Measured directly from `docs/safari-ref/fullscreen_polish/ref_03_browser_fs_idle.png` and `ref_04_browser_fs_top_hover.png` (1920×1080pt).
+    public enum Fullscreen {
+        /// Exact macOS 26 menu bar height when sliding down on top-edge hover (`y = 0..30.0 pt`).
+        public static let menuBarHeight: CGFloat = 30.0
+        /// Toolbar vertical shift when menu bar reveals (`cy: 26.0 -> 56.0 pt`).
+        public static let toolbarHoverOffsetY: CGFloat = 30.0
+        /// Leading padding before `[Sidebar | v]` when traffic lights are hidden in Fullscreen Idle (`sidebar.left cx = 29.8 pt`).
+        public static let idleLeadingPadding: CGFloat = 6.0
+        /// Leading reservation when traffic lights slide in during Fullscreen top-edge hover (`cx = 25.8 / 48.8 / 71.8 pt`).
+        public static let hoverLeadingPadding: CGFloat = 92.0
+        /// Traffic light vertical center during Fullscreen top-edge hover (`30.0 + 25.8 = 55.8 pt`).
+        public static let trafficLightHoverCenterY: CGFloat = 55.8
+
+        /// Native AVKit/WebKit separate-space HTML5 video fullscreen placeholder tokens.
+        public static let placeholderIconName: String = "play.tv"
+        public static let placeholderIconSize: CGFloat = 44.0
+        public static let placeholderTitle: String = "此视频正在全屏模式下播放"
+        public static let placeholderButtonTitle: String = "退出全屏"
+        public static let placeholderBackground = Color(red: 0.110, green: 0.110, blue: 0.118) // #1C1C1E
+    }
+
     // MARK: macOS 26 Overlay Scrollbar
+    /// Measured directly from `docs/safari-ref/fullscreen_polish/ref_05_scrollbar_idle.png` (`6.0 pt` thumb, `3.0 pt` right inset, `#929292`).
     public enum Scrollbar {
-        public static let trackWidth: CGFloat = 11
-        public static let thumbWidth: CGFloat = 7
+        public static let trackWidth: CGFloat = 12
+        public static let thumbWidth: CGFloat = 6
         public static let thumbHoverWidth: CGFloat = 9
         public static let rightInset: CGFloat = 3
-        public static let cornerRadius: CGFloat = 4.5
+        public static let cornerRadius: CGFloat = 3.0
 
-        /// Native macOS 26 Tahoe overlay scrollbar stylesheet for Chromium/CEF injection.
+        /// Native macOS 26 Tahoe overlay scrollbar stylesheet (`6px` thumb, `3px` right inset, `#929292` = `rgba(0,0,0,0.43)`).
         public static let injectedCSS: String = """
         ::-webkit-scrollbar {
-            width: 11px;
-            height: 11px;
+            width: 12px;
+            height: 12px;
             background: transparent;
         }
         ::-webkit-scrollbar-track {
             background: transparent;
         }
+        ::-webkit-scrollbar-track:hover {
+            background: rgba(0, 0, 0, 0.03);
+            border-left: 0.5px solid rgba(0, 0, 0, 0.08);
+        }
         ::-webkit-scrollbar-thumb {
-            background-color: rgba(128, 128, 128, 0.52);
+            background-color: rgba(0, 0, 0, 0.43);
             border-radius: 999px;
-            border: 2.5px solid transparent;
+            border: 3px solid transparent;
             background-clip: content-box;
             min-height: 36px;
         }
         ::-webkit-scrollbar-thumb:hover {
-            background-color: rgba(128, 128, 128, 0.78);
+            background-color: rgba(0, 0, 0, 0.58);
             border: 1.5px solid transparent;
             background-clip: content-box;
         }
@@ -303,11 +331,15 @@ public enum SafariMetrics {
             background: transparent;
         }
         @media (prefers-color-scheme: dark) {
+            ::-webkit-scrollbar-track:hover {
+                background: rgba(255, 255, 255, 0.05);
+                border-left: 0.5px solid rgba(255, 255, 255, 0.10);
+            }
             ::-webkit-scrollbar-thumb {
-                background-color: rgba(255, 255, 255, 0.34);
+                background-color: rgba(255, 255, 255, 0.43);
             }
             ::-webkit-scrollbar-thumb:hover {
-                background-color: rgba(255, 255, 255, 0.54);
+                background-color: rgba(255, 255, 255, 0.60);
             }
         }
         """

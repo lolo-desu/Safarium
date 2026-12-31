@@ -233,8 +233,9 @@ private final class NativeBrowserWindowHost {
             (.zoomButton, SafariMetrics.Window.trafficLightOriginX + SafariMetrics.Window.trafficLightSpacing * 2)
         ]
 
-        let topOffset: CGFloat = windowState.isWindowFullscreen ? windowState.fullscreenMenuBarRevealOffset : 0
-        let targetCenterYFromTop = topOffset + SafariMetrics.Window.trafficLightCenterY
+        let targetCenterYFromTop: CGFloat = windowState.isWindowFullscreen
+            ? SafariMetrics.Fullscreen.trafficLightHoverCenterY
+            : SafariMetrics.Window.trafficLightCenterY
         let winHeight = window.frame.height
 
         for (type, originX) in buttons {
@@ -427,7 +428,7 @@ private final class NativeBrowserWindowHost {
             }
 
             let winHeight = win.frame.height
-            let menuBarH = max(24.0, NSApp.mainMenu?.menuBarHeight ?? 28.0)
+            let menuBarH = SafariMetrics.Fullscreen.toolbarHoverOffsetY
             let mouseY = event.window === win
                 ? event.locationInWindow.y
                 : (NSEvent.mouseLocation.y - win.frame.origin.y)

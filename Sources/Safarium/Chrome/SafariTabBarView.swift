@@ -254,10 +254,16 @@ public struct SafariCompactTabStripView: View {
                 let dividerTotal = CGFloat(max(0, tabs.count - 1))
                 let pinnedTotal = CGFloat(pinnedCount) * SafariMetrics.TabBar.pinnedTabWidth
 
-                // Exact native macOS 26 Safari Compact track width (`maxTabWidth = 490pt` per unpinned tab, centered):
-                // 2 tabs = min(avail, 980pt + chrome); 3 tabs = min(avail, 1470pt + chrome); 5 tabs = full avail width.
+                // Unified native macOS 26 Safari Compact track width (#423 / #424):
+                // - 2 unpinned tabs: min(avail, max(605pt, windowWidth * 0.485)) -> 605pt @ 1250w (`ref_07`), 970pt @ 2000w!
+                // - 3+ unpinned tabs: min(avail, pinnedTotal + unpinnedCount * 490pt + chrome).
+                let estimatedWindowWidth = max(availableSpan + 300, geo.frame(in: .named("SafariWindowRoot")).maxX + 131)
                 let maxUnpinnedTabWidth: CGFloat = 490.0
-                let maxTrackWidth = pinnedTotal + CGFloat(unpinnedCount) * maxUnpinnedTabWidth + dividerTotal + edgePad * 2
+                let maxTrackWidth: CGFloat = if unpinnedCount == 2 {
+                    pinnedTotal + min(980.0, max(SafariMetrics.TabBar.compactTwoTabMaxTrackWidth, estimatedWindowWidth * 0.485))
+                } else {
+                    pinnedTotal + CGFloat(unpinnedCount) * maxUnpinnedTabWidth + dividerTotal + edgePad * 2
+                }
                 let trackWidth = min(availableSpan, maxTrackWidth)
 
                 // Concentric 3.0pt gap all around inside the 36pt (r=18pt) Compact track (`30pt` active pill, `r=15pt`)
@@ -313,21 +319,21 @@ public struct SafariCompactTabStripView: View {
                             }
                         }
                     } else {
-                        // Exact native macOS 26 Safari Compact width distribution (#409):
-                        // - Unfocused: equal width across ALL unpinned tabs whenever equalWidth >= 220pt;
-                        //   when equalWidth < 220pt (many tabs), active holds min(240pt, usableWidth * 0.42).
-                        // - Focused: minEditingWidth = 340pt; if unfocused active width is already >= 340pt,
-                        //   keep width 100% IDENTICAL (0pt change, zero neighbor displacement).
+                        // Unified native macOS 26 Safari Compact width distribution (#423 / #424):
+                        // - 2 unpinned tabs: exact 50/50 split (`~301pt x 2` @ 1250w `ref_07`, `~485pt x 2` @ 2000w).
+                        // - 3+ unpinned tabs: equal width whenever equalWidth >= 280pt; otherwise active holds
+                        //   min(280pt, usableWidth * 0.42) and inactive tabs split remainder (`280pt + 165pt x 4` @ 1250w `ref_08`).
+                        // - Focused: `0pt` width change whenever unfocused width >= 340pt.
                         let activeWidth: CGFloat = {
                             guard inactiveRegularCount > 0 else { return usableWidth }
                             let totalUnpinned = CGFloat(inactiveRegularCount + 1)
                             let equalWidth = usableWidth / totalUnpinned
                             let maxSafeForInactive = max(160, usableWidth - CGFloat(inactiveRegularCount) * minRegularTabWidth)
-                            let unfocusedActiveWidth: CGFloat = equalWidth >= 220
+                            let unfocusedActiveWidth: CGFloat = (unpinnedCount == 2 || equalWidth >= 280.0)
                                 ? equalWidth
-                                : min(maxSafeForInactive, min(240, usableWidth * 0.42))
+                                : min(maxSafeForInactive, min(280.0, usableWidth * 0.42))
 
-                            let minEditingWidth: CGFloat = 340
+                            let minEditingWidth: CGFloat = 340.0
                             if isFocused && unfocusedActiveWidth < minEditingWidth {
                                 return min(minEditingWidth, max(unfocusedActiveWidth, maxSafeForInactive))
                             }

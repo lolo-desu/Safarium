@@ -595,11 +595,14 @@ public struct SafariToolbarView: View {
         let spacing = SafariMetrics.Toolbar.groupSpacing
         let edgePad = SafariMetrics.Toolbar.horizontalEdgePadding
 
-        let hideTrafficLightSpacer = windowState.isSidebarVisible
-            || (windowState.isWindowFullscreen && !windowState.isFullscreenMenuBarRevealed)
+        let isFullscreenIdle = windowState.isWindowFullscreen && !windowState.isFullscreenMenuBarRevealed
+        let leadingPad = (isFullscreenIdle && !windowState.isSidebarVisible)
+            ? SafariMetrics.Fullscreen.idleLeadingPadding
+            : edgePad
+        let hideTrafficLightSpacer = windowState.isSidebarVisible || isFullscreenIdle
         var leftOccupied: CGFloat = hideTrafficLightSpacer
-            ? edgePad
-            : SafariMetrics.Window.trafficLightReservedWidth
+            ? leadingPad
+            : SafariMetrics.Fullscreen.hoverLeadingPadding
         for (idx, seg) in leftSegments.enumerated() {
             leftOccupied += estimatedWidth(of: seg)
             if idx + 1 < leftSegments.count {
@@ -645,14 +648,24 @@ public struct SafariToolbarView: View {
             return true
         }
 
+        let isFullscreenIdle = windowState.isWindowFullscreen && !windowState.isFullscreenMenuBarRevealed
+        let leadingEdgePad = (isFullscreenIdle && !windowState.isSidebarVisible)
+            ? SafariMetrics.Fullscreen.idleLeadingPadding
+            : SafariMetrics.Toolbar.horizontalEdgePadding
+
         return SafariGlassContainer(spacing: SafariMetrics.Toolbar.groupSpacing) {
             ZStack {
                 // Left and right floating glass capsule groups
                 HStack(spacing: SafariMetrics.Toolbar.groupSpacing) {
-                    if !windowState.isSidebarVisible && (!windowState.isWindowFullscreen || windowState.isFullscreenMenuBarRevealed) {
-                        // Traffic lights occupy x=0..92pt; HStack already has 8pt leading padding -> 84pt clear space
-                        Color.clear
-                            .frame(width: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Toolbar.horizontalEdgePadding - SafariMetrics.Toolbar.groupSpacing, height: 1)
+                    if !windowState.isSidebarVisible && !isFullscreenIdle {
+                        // Traffic lights occupy x=0..92pt; HStack already has 8pt leading padding -> 76pt slot + 8pt spacing
+                        if windowState.isWindowFullscreen && windowState.isFullscreenMenuBarRevealed {
+                            FullscreenTrafficLightsView()
+                                .frame(width: SafariMetrics.Fullscreen.hoverLeadingPadding - leadingEdgePad - SafariMetrics.Toolbar.groupSpacing, height: SafariMetrics.Toolbar.height, alignment: .leading)
+                        } else {
+                            Color.clear
+                                .frame(width: SafariMetrics.Fullscreen.hoverLeadingPadding - leadingEdgePad - SafariMetrics.Toolbar.groupSpacing, height: 1)
+                        }
                     }
 
                     ForEach(leftSegments) { segment in
@@ -665,7 +678,9 @@ public struct SafariToolbarView: View {
                         renderSegment(segment)
                     }
                 }
-                .padding(.horizontal, SafariMetrics.Toolbar.horizontalEdgePadding)
+                .padding(.leading, leadingEdgePad)
+                .padding(.trailing, SafariMetrics.Toolbar.horizontalEdgePadding)
+                .animation(.easeInOut(duration: 0.20), value: windowState.isFullscreenMenuBarRevealed)
 
                 // Dead-center Unified Address / Search Pill (centered in the viewport just like Safari 26!)
                 if windowState.isTabOverviewVisible {
@@ -744,18 +759,30 @@ public struct SafariToolbarView: View {
             }
             : segments
 
+        let isFullscreenIdle = windowState.isWindowFullscreen && !windowState.isFullscreenMenuBarRevealed
+        let leadingEdgePad = (isFullscreenIdle && !windowState.isSidebarVisible)
+            ? SafariMetrics.Fullscreen.idleLeadingPadding
+            : SafariMetrics.Toolbar.horizontalEdgePadding
+
         return SafariGlassContainer(spacing: SafariMetrics.Toolbar.groupSpacing) {
             HStack(spacing: SafariMetrics.Toolbar.groupSpacing) {
-                if !windowState.isSidebarVisible && (!windowState.isWindowFullscreen || windowState.isFullscreenMenuBarRevealed) {
-                    Color.clear
-                        .frame(width: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Toolbar.horizontalEdgePadding - SafariMetrics.Toolbar.groupSpacing, height: 1)
+                if !windowState.isSidebarVisible && !isFullscreenIdle {
+                    if windowState.isWindowFullscreen && windowState.isFullscreenMenuBarRevealed {
+                        FullscreenTrafficLightsView()
+                            .frame(width: SafariMetrics.Fullscreen.hoverLeadingPadding - leadingEdgePad - SafariMetrics.Toolbar.groupSpacing, height: SafariMetrics.Toolbar.height, alignment: .leading)
+                    } else {
+                        Color.clear
+                            .frame(width: SafariMetrics.Fullscreen.hoverLeadingPadding - leadingEdgePad - SafariMetrics.Toolbar.groupSpacing, height: 1)
+                    }
                 }
 
                 ForEach(displaySegments) { segment in
                     renderSegment(segment)
                 }
             }
-            .padding(.horizontal, SafariMetrics.Toolbar.horizontalEdgePadding)
+            .padding(.leading, leadingEdgePad)
+            .padding(.trailing, SafariMetrics.Toolbar.horizontalEdgePadding)
+            .animation(.easeInOut(duration: 0.20), value: windowState.isFullscreenMenuBarRevealed)
         }
     }
 
@@ -1734,6 +1761,80 @@ private struct ToolbarIconButton: View {
                 withAnimation(SafariAnimation.hover) {
                     isHovering = hovering
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Pixel-Exact Native macOS 26 Browser Fullscreen Traffic Lights (`ref_04_browser_fs_top_hover.png`)
+
+/// Renders the 3 native macOS 26 Tahoe traffic light buttons inside the toolbar's leading slot
+/// during Browser Window Fullscreen top-edge hover (when AppKit detaches standard window buttons
+/// into `NSToolbarFullScreenWindow`). Exact coordinates: `cx = 25.8 / 48.8 / 71.8 pt`, `cy = 55.8 pt`, `14×14 pt`.
+private struct FullscreenTrafficLightsView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHoveringCluster: Bool = false
+
+    private static let buttonSize: CGFloat = 14.0
+    private static let buttonSpacing: CGFloat = 9.0 // 14 + 9 = 23.0pt center-to-center
+
+    var body: some View {
+        HStack(spacing: Self.buttonSpacing) {
+            // Close (Red #FF5C5F)
+            Button {
+                NSApp.keyWindow?.performClose(nil)
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(Color(red: 1.0, green: 0.361, blue: 0.373))
+                    Circle()
+                        .strokeBorder(Color(red: 0.878, green: 0.267, blue: 0.278), lineWidth: 0.5)
+                    if isHoveringCluster {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(Color(red: 0.32, green: 0.04, blue: 0.04))
+                    }
+                }
+                .frame(width: Self.buttonSize, height: Self.buttonSize)
+            }
+            .buttonStyle(.plain)
+            .help("关闭窗口")
+
+            // Minimize (Disabled Gray in macOS Fullscreen, matching ref_04 #D5D5D5)
+            ZStack {
+                Circle()
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.20) : Color(red: 0.835, green: 0.835, blue: 0.835))
+                Circle()
+                    .strokeBorder(Color.black.opacity(colorScheme == .dark ? 0.18 : 0.08), lineWidth: 0.5)
+            }
+            .frame(width: Self.buttonSize, height: Self.buttonSize)
+
+            // Exit Fullscreen (Green #28C840)
+            Button {
+                NSApp.keyWindow?.toggleFullScreen(nil)
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(Color(red: 0.157, green: 0.784, blue: 0.251))
+                    Circle()
+                        .strokeBorder(Color(red: 0.102, green: 0.671, blue: 0.161), lineWidth: 0.5)
+                    if isHoveringCluster {
+                        Image(systemName: "arrow.down.right.and.arrow.up.left")
+                            .font(.system(size: 6.5, weight: .bold))
+                            .foregroundStyle(Color(red: 0.02, green: 0.28, blue: 0.06))
+                    }
+                }
+                .frame(width: Self.buttonSize, height: Self.buttonSize)
+            }
+            .buttonStyle(.plain)
+            .help("退出全屏")
+        }
+        // Slot starts at window x = 8.0pt; +10.8pt puts Close origin at x = 18.8pt -> cx = 25.8 / 48.8 / 71.8pt
+        .padding(.leading, 10.8)
+        .offset(y: -0.2)
+        .onHover { hovering in
+            if isHoveringCluster != hovering {
+                isHoveringCluster = hovering
             }
         }
     }

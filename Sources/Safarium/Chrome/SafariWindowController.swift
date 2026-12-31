@@ -960,70 +960,32 @@ private struct SafariSeparateFullscreenPlaceholderView: View {
     let onReturnToFullscreen: () -> Void
     let onExitFullscreen: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
         ZStack {
-            // Subtle adaptive theater backdrop matching macOS Safari's separate-space video placeholder
-            LinearGradient(
-                colors: colorScheme == .dark
-                    ? [Color(white: 0.09), Color(white: 0.13)]
-                    : [Color(white: 0.94), Color(white: 0.89)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            // Exact native macOS 26 AVKit/WebKit separate-space placeholder (#1C1C1E solid charcoal)
+            SafariMetrics.Fullscreen.placeholderBackground
 
             VStack(spacing: 16) {
-                ZStack {
-                    Circle()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07))
-                        .frame(width: 68, height: 68)
-                    Image(systemName: "play.tv")
-                        .font(.system(size: 30, weight: .regular))
-                        .foregroundStyle(Color.primary.opacity(0.86))
+                VStack(spacing: 12) {
+                    Image(systemName: SafariMetrics.Fullscreen.placeholderIconName)
+                        .font(.system(size: SafariMetrics.Fullscreen.placeholderIconSize, weight: .light))
+                        .foregroundStyle(Color.white.opacity(0.45))
+
+                    Text(SafariMetrics.Fullscreen.placeholderTitle)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.65))
                 }
 
-                VStack(spacing: 6) {
-                    Text("此视频正在全屏模式下播放")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Color.primary.opacity(0.92))
-
-                    let detail = subtitle.isEmpty ? title : (title.isEmpty || title == subtitle ? subtitle : "\(title) — \(subtitle)")
-                    if !detail.isEmpty {
-                        Text(detail)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .frame(maxWidth: 360)
-                    }
+                Button(action: onExitFullscreen) {
+                    Text(SafariMetrics.Fullscreen.placeholderButtonTitle)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.85))
+                        .padding(.horizontal, 14)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Color.white.opacity(0.14)))
                 }
-
-                HStack(spacing: 12) {
-                    Button(action: onReturnToFullscreen) {
-                        Label("返回全屏", systemImage: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 13, weight: .medium))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.regular)
-
-                    Button(action: onExitFullscreen) {
-                        Text("退出全屏")
-                            .font(.system(size: 13, weight: .medium))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                }
-                .padding(.top, 4)
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 36)
-            .padding(.vertical, 30)
-            .safariGlass(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.10), radius: 24, x: 0, y: 10)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
