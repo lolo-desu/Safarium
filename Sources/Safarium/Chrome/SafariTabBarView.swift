@@ -373,6 +373,11 @@ public struct SafariCompactTabStripView: View {
                     .matchedGeometryEffect(id: "compactActiveTabPill", in: compactTabNamespace)
                     .zIndex(2)
                     .id(tab.id)
+                    .onMiddleClick(enabled: !windowState.isCustomizeToolbarPresented) {
+                        withAnimation(SafariAnimation.tabSwitch) {
+                            appState.closeTab(tab.id, in: windowState)
+                        }
+                    }
                     .contextMenu {
                         tabContextMenu(for: tab)
                     }
@@ -554,6 +559,11 @@ private struct SafariTabCellView: View {
         .onDisappear {
             if isHovering { isHovering = false }
             if isHoveringClose { isHoveringClose = false }
+        }
+        .onMiddleClick(enabled: canClose && !windowState.isCustomizeToolbarPresented) {
+            withAnimation(SafariAnimation.tabSwitch) {
+                appState.closeTab(tab.id, in: windowState)
+            }
         }
         .contextMenu {
             TabContextMenuItems(appState: appState, windowState: windowState, tab: tab)
@@ -889,5 +899,96 @@ private struct TabReorderDropDelegate: DropDelegate {
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         DropProposal(operation: .move)
+    }
+}
+
+// MARK: - Zero-Interference Middle-Click (Mouse Button 2) Modifier
+
+private final class MiddleClickMonitorNSView: NSView {
+    var isEnabled: Bool = true
+    var onMiddleClick: () -> Void = {}
+    private var monitor: Any?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            installMonitorIfNeeded()
+        } else {
+            removeMonitor()
+        }
+    }
+
+    func installMonitorIfNeeded() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseUp) { [weak self] event in
+            guard let self,
+                  self.isEnabled,
+                  event.buttonNumber == 2,
+                  let win = self.window,
+                  event.window === win,
+                  !self.isHiddenOrHasHiddenAncestor
+            else {
+                return event
+            }
+            let localPoint = self.convert(event.locationInWindow, from: nil)
+            guard self.bounds.contains(localPoint), self.visibleRect.contains(localPoint) else {
+                return event
+            }
+            let action = self.onMiddleClick
+            DispatchQueue.main.async {
+                action()
+            }
+            return nil
+        }
+    }
+
+    func removeMonitor() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    deinit {
+        removeMonitor()
+    }
+}
+
+private struct MiddleClickMonitorRepresentable: NSViewRepresentable {
+    let isEnabled: Bool
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> MiddleClickMonitorNSView {
+        let view = MiddleClickMonitorNSView(frame: .zero)
+        view.isEnabled = isEnabled
+        view.onMiddleClick = action
+        return view
+    }
+
+    func updateNSView(_ nsView: MiddleClickMonitorNSView, context: Context) {
+        nsView.isEnabled = isEnabled
+        nsView.onMiddleClick = action
+        if nsView.window != nil {
+            nsView.installMonitorIfNeeded()
+        }
+    }
+
+    static func dismantleNSView(_ nsView: MiddleClickMonitorNSView, coordinator: ()) {
+        nsView.removeMonitor()
+    }
+}
+
+public extension View {
+    /// Fires `action` on middle mouse button click (`event.buttonNumber == 2`) within this view's
+    /// visible bounds without intercepting left-click, hover, context menu, or drag-and-drop.
+    func onMiddleClick(enabled: Bool = true, perform action: @escaping () -> Void) -> some View {
+        background(
+            MiddleClickMonitorRepresentable(isEnabled: enabled, action: action)
+                .allowsHitTesting(false)
+        )
     }
 }

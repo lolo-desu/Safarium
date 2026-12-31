@@ -301,6 +301,11 @@ public struct TabOverviewView: View {
                                             }
                                         }
                                     )
+                                    .onMiddleClick {
+                                        withAnimation(SafariAnimation.tabSwitch) {
+                                            appState.closeTab(tab.id, in: windowState)
+                                        }
+                                    }
                                     .background {
                                         GeometryReader { cardGeo in
                                             Color.clear.preference(

@@ -292,6 +292,11 @@ public struct SafariSidebarView: View {
                         },
                         onClose: { appState.closeTab(tab.id, in: windowState) }
                     )
+                    .onMiddleClick {
+                        withAnimation(SafariAnimation.tabSwitch) {
+                            appState.closeTab(tab.id, in: windowState)
+                        }
+                    }
                 }
 
                 // Tab Groups section — only shown once the user creates a tab group (matches native Safari 26)
@@ -361,6 +366,11 @@ public struct SafariSidebarView: View {
                                     },
                                     onClose: { appState.closeTab(tab.id, in: windowState) }
                                 )
+                                .onMiddleClick {
+                                    withAnimation(SafariAnimation.tabSwitch) {
+                                        appState.closeTab(tab.id, in: windowState)
+                                    }
+                                }
                             }
                         }
                     }
