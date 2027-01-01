@@ -307,10 +307,7 @@ private final class NativeBrowserWindowHost {
             } else if mods == [.command, .shift] {
                 if key == "l" { self.windowState.isSidebarVisible.toggle(); return nil }
                 if key == "\\" || key == "|" {
-                    if !self.windowState.isTabOverviewVisible {
-                        self.appState.dismissAddressBarFocus(in: self.windowState); self.appState.captureActiveTabThumbnail(in: self.windowState)
-                    }
-                    self.windowState.isTabOverviewVisible.toggle(); return nil
+                    self.appState.toggleTabOverview(in: self.windowState); return nil
                 }
             }
             return event
@@ -357,16 +354,19 @@ private final class NativeBrowserWindowHost {
         DispatchQueue.main.async { [weak self] in self?.positionTahoeTrafficLights() }
     }
 
-    func syncViewportVisibilityAndRect(force: Bool = false) {
+    func syncViewportVisibilityAndRect(force: Bool = false, overrideTabOverviewVisible: Bool? = nil, overrideRevealForTabOverview: Bool? = nil) {
         let tab = windowState.activeTab, ready = tab?.engineHandle.map { adapter.isTabReadyToRevealViewport($0) } ?? false
-        let hide = (tab?.isStartPage ?? true) || !ready || windowState.isTabOverviewVisible || windowState.isCustomizeToolbarPresented || windowState.shouldHideViewportForSeparateFullscreen
+        let ovVisible = overrideTabOverviewVisible ?? windowState.isTabOverviewVisible
+        let ovReveal = overrideRevealForTabOverview ?? windowState.revealViewportForTabOverview
+        let tabOverviewHidesViewport = ovVisible && !ovReveal
+        let hide = (tab?.isStartPage ?? true) || !ready || tabOverviewHidesViewport || windowState.isCustomizeToolbarPresented || windowState.shouldHideViewportForSeparateFullscreen
         let changed = (lastViewportHiddenState != hide); lastViewportHiddenState = hide
         if hide { adapter.setViewportForceHidden(true, for: browserId) }
         else {
             adapter.setViewportForceHidden(false, for: browserId)
             let useComp = windowState.isTabFullscreen || (windowState.isWindowFullscreen && windowState.isFullscreenMenuBarRevealed)
             let rect = useComp ? computeViewportRect() : (adapter.currentAnchorViewportRect(for: browserId) ?? computeViewportRect())
-            adapter.pushFallbackViewportRect(rect, visible: true, for: browserId, force: force)
+            adapter.pushFallbackViewportRect(rect, visible: true, for: browserId, force: force && changed)
         }
         if changed || force { scheduleTrafficLightReassert() }
     }
@@ -374,7 +374,12 @@ private final class NativeBrowserWindowHost {
     private func installViewportOcclusionObservers() {
         let forceSync: () -> Void = { [weak self] in self?.syncViewportVisibilityAndRect(force: true) }
         let softSync: () -> Void = { [weak self] in self?.syncViewportVisibilityAndRect(force: false) }
-        windowState.$isTabOverviewVisible.removeDuplicates().sink { [weak self] v in self?.syncViewportVisibilityAndRect(force: !v) }.store(in: &cancellables)
+        windowState.$isTabOverviewVisible.removeDuplicates().sink { [weak self] v in
+            self?.syncViewportVisibilityAndRect(force: false, overrideTabOverviewVisible: v)
+        }.store(in: &cancellables)
+        windowState.$revealViewportForTabOverview.removeDuplicates().sink { [weak self] v in
+            self?.syncViewportVisibilityAndRect(force: v, overrideRevealForTabOverview: v)
+        }.store(in: &cancellables)
         windowState.$isCustomizeToolbarPresented.removeDuplicates().sink { [weak self] p in self?.syncViewportVisibilityAndRect(force: !p) }.store(in: &cancellables)
         for p in [
             windowState.$isSidebarVisible.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),

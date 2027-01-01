@@ -182,8 +182,8 @@ public struct SafariToolbarView: View {
     }
 
     private var shouldCenterAddressBarInWindow: Bool {
-        if windowState.isTabOverviewVisible { return true }
         if settings.tabBarLayout == .compact && windowState.visibleTabs.count > 1 { return false }
+        if windowState.isTabOverviewVisible { return true }
         guard let idx = segments.firstIndex(where: \.isAddressBar) else { return false }
         return idx > 0 && segments[idx - 1].isFlexibleSpace && idx + 1 < segments.count && segments[idx + 1].isFlexibleSpace
     }
@@ -439,8 +439,7 @@ public struct SafariToolbarView: View {
             DispatchQueue.main.async { if let win = resolvedToolbarContentView()?.window { NotificationCenter.default.post(name: .safariumReclaimAddressBarFocus, object: win) } }
         })
         case .tabOverview: return (SafariSymbols.tabOverview, 36, 16.5, CGSize(width: 0, height: -0.5), windowState.isTabOverviewVisible, true, "显示标签页概览 (⇧⌘\\)", {
-            if !windowState.isTabOverviewVisible { appState.dismissAddressBarFocus(in: windowState); appState.captureActiveTabThumbnail(in: windowState) }
-            windowState.isTabOverviewVisible.toggle()
+            appState.toggleTabOverview(in: windowState)
         })
         case .bookmarks: return (SafariSymbols.bookmarks, w, sz, .zero, false, true, "显示书签", { withAnimation(SafariAnimation.sidebarToggle) { windowState.sidebarSection = .bookmarks; windowState.isSidebarVisible = true } })
         case .readingList: return (SafariSymbols.readingList, w, sz, .zero, false, true, "添加到阅读列表", {

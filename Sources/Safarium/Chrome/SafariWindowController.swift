@@ -210,7 +210,7 @@ public struct SafariRootWindowView: View {
     private var topChromeHeight: CGFloat { SafariMetrics.Toolbar.height + (showSeparateTabBar ? SafariMetrics.TabBar.separateTotalHeight : 0) + (windowState.isFindBarVisible ? SafariMetrics.Overlays.findBarHeight : 0) }
     private var fullscreenRevealShift: CGFloat { (windowState.isWindowFullscreen && !windowState.isTabFullscreen && windowState.isFullscreenMenuBarRevealed) ? windowState.fullscreenMenuBarRevealOffset : 0 }
     private var effectiveTopChromeHeight: CGFloat { topChromeHeight + fullscreenRevealShift }
-    private var isShowingWebpage: Bool { !(activeTab?.isStartPage ?? true) && !windowState.isTabOverviewVisible && !windowState.shouldHideViewportForSeparateFullscreen }
+    private var isShowingWebpage: Bool { !(activeTab?.isStartPage ?? true) && (!windowState.isTabOverviewVisible || windowState.revealViewportForTabOverview) && !windowState.shouldHideViewportForSeparateFullscreen }
 
     #if SAFARIUM_NATIVE_FRAMEWORK
     private var isNativeViewportReady: Bool {

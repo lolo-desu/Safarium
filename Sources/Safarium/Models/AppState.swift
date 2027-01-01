@@ -25,6 +25,10 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
     @Published public var isSidebarVisible: Bool = false
     @Published public var sidebarSection: SidebarSection = .tabGroups
     @Published public var isTabOverviewVisible: Bool = false
+    @Published public var revealViewportForTabOverview: Bool = false
+    @Published public var tabOverviewDismissRequestID: UUID? = nil
+    public var isEnteringTabOverview: Bool = false
+    public func requestDismissTabOverview() { if isTabOverviewVisible { tabOverviewDismissRequestID = UUID() } }
     @Published public var isCustomizeToolbarPresented: Bool = false
     @Published public var isAddressBarFocused: Bool = false { didSet { if isAddressBarFocused && !oldValue { suggestionReferenceDate = Date() } } }
     @Published public var addressBarDraftText: String = "" { didSet { if addressBarDraftText != oldValue { suggestionReferenceDate = Date() } } }
@@ -266,11 +270,14 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         if let afterTabId, let idx = w.tabIndex(for: afterTabId) { w.tabs.insert(tab, at: max(idx + 1, pinnedEnd)) } else { w.tabs.append(tab) }
         if select { selectTab(tab.id, in: w) }; return tab
     }
-    public func selectTab(_ tabId: UUID, in window: BrowserWindowState? = nil) {
+    public func selectTab(_ tabId: UUID, in window: BrowserWindowState? = nil, dismissTabOverview: Bool = true) {
         guard let w = window ?? primaryWindow, let idx = w.tabIndex(for: tabId) else { return }
-        if let pid = w.activeTabId, pid != tabId, let pi = w.tabIndex(for: pid), let h = w.tabs[pi].engineHandle { engine.hideTab(h) }
+        if let pid = w.activeTabId, pid != tabId, let pi = w.tabIndex(for: pid), let h = w.tabs[pi].engineHandle {
+            if !w.tabs[pi].isStartPage && tabThumbnails[pid] == nil { captureThumbnail(for: pid, in: w) }
+            engine.hideTab(h)
+        }
         if w.selectedTabGroupId != w.tabs[idx].groupId { w.selectedTabGroupId = w.tabs[idx].groupId }
-        w.activeTabId = tabId; if w.isTabOverviewVisible { w.isTabOverviewVisible = false }; if w.isAddressBarFocused { w.isAddressBarFocused = false }
+        w.activeTabId = tabId; if dismissTabOverview && w.isTabOverviewVisible { w.isTabOverviewVisible = false; w.revealViewportForTabOverview = false }; if w.isAddressBarFocused { w.isAddressBarFocused = false }
         if w.selectedSuggestionIndex != 0 { w.selectedSuggestionIndex = 0 }; cancelLiveSearchSuggestions(in: w); if w.hoverURL != nil { w.hoverURL = nil }
         let sel = w.tabs[idx]; if sel.isStartPage && w.isFindBarVisible { w.isFindBarVisible = false }; if let h = sel.engineHandle, !sel.isStartPage { engine.showTab(h) }
     }
@@ -579,16 +586,47 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
     public func favicon(for urlString: String) -> NSImage? { faviconImages[SafariumURL.displayDomain(for: urlString)] ?? faviconImages[urlString] }
     public func thumbnail(for tabId: UUID) -> NSImage? { tabThumbnails[tabId] }
     public func setThumbnail(_ image: NSImage?, for tabId: UUID) { if let image { tabThumbnails[tabId] = image } else { tabThumbnails.removeValue(forKey: tabId) } }
-    public func captureActiveTabThumbnail(in window: BrowserWindowState? = nil) { if let w = window ?? primaryWindow, let id = w.activeTabId { captureThumbnail(for: id, in: w) } }
-    public func captureThumbnail(for tabId: UUID, in window: BrowserWindowState? = nil) {
-        guard let w = window ?? primaryWindow, let idx = w.tabIndex(for: tabId) else { return }; let tab = w.tabs[idx]; guard !tab.isStartPage, let handle = tab.engineHandle else { return }
-        engine.captureSnapshot(handle) { [weak self] img in guard let self, let img, img.size.width >= 16, img.size.height >= 16, self.windows.contains(where: { $0.tabIndex(for: tabId) != nil }) else { return }; self.tabThumbnails[tabId] = Self.downscaleThumbnail(img, maxWidth: 1200, maxHeight: 800) }
+    public func captureActiveTabThumbnail(in window: BrowserWindowState? = nil, completion: (@MainActor () -> Void)? = nil) {
+        if let w = window ?? primaryWindow, let id = w.activeTabId { captureThumbnail(for: id, in: w, completion: completion) } else { completion?() }
+    }
+    public func captureThumbnail(for tabId: UUID, in window: BrowserWindowState? = nil, completion: (@MainActor () -> Void)? = nil) {
+        guard let w = window ?? primaryWindow, let idx = w.tabIndex(for: tabId) else { completion?(); return }; let tab = w.tabs[idx]; guard !tab.isStartPage, let handle = tab.engineHandle else { completion?(); return }
+        engine.captureSnapshot(handle) { [weak self] img in
+            if let self, let img, img.size.width >= 16, img.size.height >= 16, self.windows.contains(where: { $0.tabIndex(for: tabId) != nil }) {
+                self.tabThumbnails[tabId] = Self.downscaleThumbnail(img, maxWidth: 1600, maxHeight: 1100)
+            }
+            completion?()
+        }
         if tabThumbnails[tabId] == nil, let fb = captureSynchronousFallbackThumbnail(for: tab) { tabThumbnails[tabId] = fb }
+    }
+    public func toggleTabOverview(in window: BrowserWindowState) {
+        if window.isTabOverviewVisible {
+            window.requestDismissTabOverview()
+            return
+        }
+        guard !window.isEnteringTabOverview else { return }
+        dismissAddressBarFocus(in: window)
+        guard let active = window.activeTab, !active.isStartPage, active.engineHandle != nil else {
+            window.revealViewportForTabOverview = false
+            window.isTabOverviewVisible = true
+            return
+        }
+        window.isEnteringTabOverview = true
+        var opened = false
+        let finishOpen: @MainActor () -> Void = { [weak window] in
+            guard !opened, let window else { return }
+            opened = true
+            window.isEnteringTabOverview = false
+            window.revealViewportForTabOverview = false
+            window.isTabOverviewVisible = true
+        }
+        captureThumbnail(for: active.id, in: window) { finishOpen() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.095) { finishOpen() }
     }
     public func scheduleThumbnailCapture(for tabId: UUID, in window: BrowserWindowState, delayMs: Int = 350, alsoRefreshLate: Bool = false) {
         thumbnailCaptureTasks[tabId]?.cancel()
         thumbnailCaptureTasks[tabId] = Task { @MainActor [weak self, weak window] in
-            try? await Task.sleep(for: .milliseconds(delayMs)); guard !Task.isCancelled, let self, let window, window.activeTabId == tabId, window.tabIndex(for: tabId) != nil else { return }; self.captureThumbnail(for: tabId, in: window)
+            try? await Task.sleep(for: .milliseconds(delayMs)); guard !Task.isCancelled, let self, let window, window.tabIndex(for: tabId) != nil else { return }; self.captureThumbnail(for: tabId, in: window)
             if alsoRefreshLate { try? await Task.sleep(for: .milliseconds(1050)); guard !Task.isCancelled, window.activeTabId == tabId, window.tabIndex(for: tabId) != nil else { return }; self.captureThumbnail(for: tabId, in: window) }
         }
     }
@@ -609,9 +647,9 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         u.isHTTPS = state.isHTTPS; u.certificate = state.certificate; if let fav = state.faviconURL, !fav.isEmpty { u.faviconURL = fav }
         u.isAudioPlaying = state.isAudioPlaying; u.isMuted = state.isMuted; u.zoomFactor = state.zoomFactor; if u != win.tabs[idx] { win.tabs[idx] = u }
         if !win.isPrivate, !state.urlString.isEmpty, !SafariumURL.isStartPage(state.urlString), (!state.isLoading || state.urlString != prevURL || (!state.title.isEmpty && state.title != prevTitle)) { recordHistoryVisit(urlString: state.urlString, title: state.title, faviconURL: state.faviconURL) }
-        if win.activeTabId == tabId && !win.tabs[idx].isStartPage {
-            if wasLoading && !state.isLoading { scheduleThumbnailCapture(for: tabId, in: win, delayMs: 350, alsoRefreshLate: true) }
-            else if !state.isLoading, (tabThumbnails[tabId] == nil || state.urlString != prevURL || (!state.title.isEmpty && state.title != prevTitle)) { scheduleThumbnailCapture(for: tabId, in: win, delayMs: 350, alsoRefreshLate: false) }
+        if !win.tabs[idx].isStartPage {
+            if wasLoading && !state.isLoading { scheduleThumbnailCapture(for: tabId, in: win, delayMs: 350, alsoRefreshLate: win.activeTabId == tabId) }
+            else if win.activeTabId == tabId && !state.isLoading, (tabThumbnails[tabId] == nil || state.urlString != prevURL || (!state.title.isEmpty && state.title != prevTitle)) { scheduleThumbnailCapture(for: tabId, in: win, delayMs: 350, alsoRefreshLate: false) }
         }
     }
     public func engine(_ engine: any BrowserEngineProtocol, didUpdateFavicon image: NSImage?, url: String?, for tab: BrowserTabHandle) {
