@@ -144,7 +144,7 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
     }
 
     @discardableResult
-    public func registerHostTab(browserId: SafariumBrowserId, tabId: SafariumTabId, initialURL: String) -> (handle: BrowserTabHandle, view: NativeViewportAnchorView) {
+    public func registerHostTab(browserId: SafariumBrowserId, tabId: SafariumTabId, initialURL: String, markCommitted: Bool = true) -> (handle: BrowserTabHandle, view: NativeViewportAnchorView) {
         if let existing = tabIdToHandle[tabId], let view = anchorViews[existing] {
             tabIdToBrowserId[tabId] = browserId; view.browserId = browserId; return (existing, view)
         }
@@ -153,7 +153,7 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
         let view = makeAnchorView(frame: .zero, handle: handle, browserId: browserId)
         anchorViews[handle] = view
         tabStates[handle] = BrowserNavigationState(urlString: initialURL, isLoading: !initialURL.isEmpty && initialURL != "about:blank", isHTTPS: initialURL.lowercased().hasPrefix("https://"))
-        if !Self.isNativeNewTabURL(initialURL) { hasCommittedRealURLByHandle.insert(handle) }
+        if markCommitted && !Self.isNativeNewTabURL(initialURL) { hasCommittedRealURLByHandle.insert(handle) }
         return (handle, view)
     }
 
@@ -232,7 +232,7 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
             createdTabId = startURL.withCString { createFn(targetBrowser, $0, true, -1) }
         }
         if createdTabId != 0 {
-            let pair = registerHostTab(browserId: targetBrowser, tabId: createdTabId, initialURL: startURL)
+            let pair = registerHostTab(browserId: targetBrowser, tabId: createdTabId, initialURL: startURL, markCommitted: false)
             if frame.width > 1 && frame.height > 1 { pair.view.frame = frame }
             return (pair.handle, pair.view)
         }
@@ -398,7 +398,12 @@ public final class NativeChromiumEngineAdapter: NSObject, BrowserEngineProtocol 
             if Date().timeIntervalSince(pending.timestamp) < 5.0 { return }
             pendingNavigationURLByHandle.removeValue(forKey: handle)
         }
-        if !isStart { pendingNavigationURLByHandle.removeValue(forKey: handle); hasCommittedRealURLByHandle.insert(handle) } else { hasCommittedRealURLByHandle.remove(handle) }
+        if !isStart {
+            pendingNavigationURLByHandle.removeValue(forKey: handle)
+            if !state.is_loading || state.loading_progress >= 0.35 || hasCommittedRealURLByHandle.contains(handle) {
+                hasCommittedRealURLByHandle.insert(handle)
+            }
+        } else { hasCommittedRealURLByHandle.remove(handle) }
         var titleStr = isStart ? "起始页" : cStr(state.title).trimmingCharacters(in: .whitespacesAndNewlines)
         if !isStart && titleStr.isEmpty {
             if urlStr.lowercased().hasPrefix("chrome://extensions") { titleStr = "扩展程序" }

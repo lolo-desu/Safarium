@@ -275,6 +275,37 @@ public struct SafariRootWindowView: View {
                     if let toast = windowState.statusToastMessage {
                         SafariToastPill(message: toast).padding(.top, effectiveTopChromeHeight + 12).transition(.opacity.combined(with: .move(edge: .top))).zIndex(9)
                     }
+                    if windowState.isSessionRestorePromptVisible {
+                        SafariLiquidGlassPromptCard(
+                            icon: "arrow.counterclockwise.circle.fill",
+                            title: "Safarium 上次未正确关闭",
+                            message: "是否恢复上次打开的页面？",
+                            cancelTitle: "不恢复",
+                            confirmTitle: "恢复页面",
+                            onDecision: { accept in
+                                withAnimation(SafariAnimation.popover) { windowState.isSessionRestorePromptVisible = false }
+                                windowState.onPromptDecision?("sessionRestore", accept)
+                            }
+                        )
+                        .padding(.top, effectiveTopChromeHeight + 14)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .zIndex(14)
+                    } else if let dlHost = windowState.pendingMultipleDownloadsHost {
+                        SafariLiquidGlassPromptCard(
+                            icon: "arrow.down.circle.fill",
+                            title: "允许“\(dlHost)”下载多个文件？",
+                            message: "此网站正在尝试同时下载多个文件。",
+                            cancelTitle: "不允许",
+                            confirmTitle: "允许",
+                            onDecision: { accept in
+                                withAnimation(SafariAnimation.popover) { windowState.pendingMultipleDownloadsHost = nil }
+                                windowState.onPromptDecision?("multipleDownloads", accept)
+                            }
+                        )
+                        .padding(.top, effectiveTopChromeHeight + 14)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .zIndex(14)
+                    }
                     if windowState.isConfirmQuitHUDVisible {
                         HStack(spacing: 10) {
                             ZStack {
@@ -345,5 +376,40 @@ private struct SafariSeparateFullscreenPlaceholderView: View {
                     .offset(y: -16)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()).onTapGesture { if !isUnblurred { onExitFullscreen() } }
+    }
+}
+
+private struct SafariLiquidGlassPromptCard: View {
+    let icon: String, title: String, message: String, cancelTitle: String, confirmTitle: String
+    let onDecision: (Bool) -> Void
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(SafariColors.controlAccent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+                Text(message).font(.system(size: 11.5)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 10)
+            Button(cancelTitle) { onDecision(false) }
+                .buttonStyle(.plain)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.primary.opacity(0.85))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                .contentShape(Capsule())
+            Button(confirmTitle) { onDecision(true) }
+                .buttonStyle(.plain)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .background(Capsule().fill(SafariColors.controlAccent))
+                .contentShape(Capsule())
+        }
+        .padding(.horizontal, 16).padding(.vertical, 11)
+        .frame(maxWidth: 480)
+        .safariGlass(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: Color.black.opacity(0.18), radius: 20, x: 0, y: 8)
     }
 }

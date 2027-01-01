@@ -70,6 +70,9 @@ public final class BrowserWindowState: ObservableObject, Identifiable {
     @Published public var statusToastMessage: String?
     @Published public var isConfirmQuitHUDVisible: Bool = false
     @Published public var confirmQuitProgress: Double = 0.0
+    @Published public var isSessionRestorePromptVisible: Bool = false
+    @Published public var pendingMultipleDownloadsHost: String? = nil
+    public var onPromptDecision: ((String, Bool) -> Void)?
     @Published public var tabSwitchDirection: Int = 0
     @Published public var outgoingTabSnapshot: NSImage? = nil
     @Published public var outgoingTabWasStartPage: Bool = false

@@ -197,6 +197,28 @@ private final class NativeBrowserWindowHost {
             }
         })
 
+        windowState.onPromptDecision = { [weak self] kind, accept in
+            guard let self else { return }
+            NotificationCenter.default.post(
+                name: Notification.Name("SafariumPromptDecision"),
+                object: nil,
+                userInfo: ["kind": kind, "browserId": NSNumber(value: self.browserId), "accept": NSNumber(value: accept)]
+            )
+        }
+        observers.append(nc.addObserver(forName: Notification.Name("SafariumPromptRequest"), object: nil, queue: .main) { [weak self] note in
+            let bid = (note.userInfo?["browserId"] as? NSNumber)?.uint64Value ?? 0
+            let kind = (note.userInfo?["kind"] as? String) ?? ""
+            let host = (note.userInfo?["host"] as? String) ?? ""
+            Task { @MainActor [weak self] in
+                guard let self, bid == self.browserId else { return }
+                if kind == "sessionRestore" {
+                    withAnimation(SafariAnimation.popover) { self.windowState.isSessionRestorePromptVisible = true }
+                } else if kind == "multipleDownloads" {
+                    withAnimation(SafariAnimation.popover) { self.windowState.pendingMultipleDownloadsHost = host.isEmpty ? "此网站" : host }
+                }
+            }
+        })
+
         // Traffic-light lock on NSView.frameDidChangeNotification (BUG-084)
         for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
             guard let btn = window.standardWindowButton(type) else { continue }
