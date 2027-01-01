@@ -669,8 +669,18 @@ public final class AppState: ObservableObject, BrowserEngineDelegate {
         }
     }
     public func engine(_ engine: any BrowserEngineProtocol, didUpdateDownload event: BrowserDownloadEvent) {
-        let wasCompleted = downloads.firstIndex(where: { $0.id == event.id }).map { let w = downloads[$0].state == .completed; downloads[$0] = DownloadItem(from: event, startedAt: downloads[$0].startedAt); return w } ?? { downloads.insert(DownloadItem(from: event), at: 0); primaryWindow?.isDownloadsPopoverPresented = true; return false }()
-        if event.state == .completed, !wasCompleted, SafariumURL.shouldAutoOpenDownload(path: event.fullPath, settingEnabled: settingsStore.settings.openSafeFilesAfterDownloading, fileExists: FileManager.default.fileExists(atPath: event.fullPath)) { openDownloadedFileHandler(URL(fileURLWithPath: event.fullPath)) }
+        if let existingIdx = downloads.firstIndex(where: { $0.id == event.id }) {
+            let wasCompleted = downloads[existingIdx].state == .completed
+            downloads[existingIdx] = DownloadItem(from: event, startedAt: downloads[existingIdx].startedAt)
+            if event.state == .completed, !wasCompleted, SafariumURL.shouldAutoOpenDownload(path: event.fullPath, settingEnabled: settingsStore.settings.openSafeFilesAfterDownloading, fileExists: FileManager.default.fileExists(atPath: event.fullPath)) { openDownloadedFileHandler(URL(fileURLWithPath: event.fullPath)) }
+            return
+        }
+        guard event.state != .canceled else { return }
+        downloads.insert(DownloadItem(from: event), at: 0)
+        if event.state == .inProgress || event.state == .completed {
+            DispatchQueue.main.async { [weak self] in self?.primaryWindow?.isDownloadsPopoverPresented = true }
+        }
+        if event.state == .completed, SafariumURL.shouldAutoOpenDownload(path: event.fullPath, settingEnabled: settingsStore.settings.openSafeFilesAfterDownloading, fileExists: FileManager.default.fileExists(atPath: event.fullPath)) { openDownloadedFileHandler(URL(fileURLWithPath: event.fullPath)) }
     }
     public func engine(_ engine: any BrowserEngineProtocol, didRequestJSDialog request: BrowserJSDialogRequest) { guard let win = handleToLocation[request.tabHandle].flatMap({ windowById[$0.windowId] }) ?? primaryWindow else { request.completion(false, nil); return }; win.pendingJSDialog = request }
     public func engine(_ engine: any BrowserEngineProtocol, didRequestHTTPAuth request: BrowserHTTPAuthRequest) { guard let win = handleToLocation[request.tabHandle].flatMap({ windowById[$0.windowId] }) ?? primaryWindow else { request.completion(nil, nil); return }; win.pendingHTTPAuth = request }
