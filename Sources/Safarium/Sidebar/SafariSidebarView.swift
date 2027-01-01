@@ -1,813 +1,239 @@
 import AppKit
 import SwiftUI
 
-// MARK: - SafariSidebarView (Pixel-Matched macOS 26 Tahoe Floating Liquid Glass Sidebar)
-
 public struct SafariSidebarView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var windowState: BrowserWindowState
-
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var expandedGroupIds: Set<UUID> = []
-    @State private var isShowingSharedWithYou: Bool = false
-    @State private var isSidebarFocused: Bool = false
+    @State private var isShowingSharedWithYou = false; @State private var isSidebarFocused = false
 
-    private var isActiveWindow: Bool {
-        controlActiveState != .inactive
-    }
+    private var isActiveWindow: Bool { controlActiveState != .inactive }
+    private var isEmphasizedSelection: Bool { isSidebarFocused && isActiveWindow && !windowState.isAddressBarFocused }
+    private var sectionHeaderColor: Color { Color.primary.opacity(isActiveWindow ? (colorScheme == .dark ? 0.56 : 0.60) : 0.35) }
 
-    private var isEmphasizedSelection: Bool {
-        isSidebarFocused && isActiveWindow && !windowState.isAddressBarFocused
-    }
-
-    private var sectionHeaderColor: Color {
-        Color.primary.opacity(isActiveWindow ? (colorScheme == .dark ? 0.56 : 0.60) : 0.35)
-    }
-
-    public init(appState: AppState, windowState: BrowserWindowState) {
-        self.appState = appState
-        self.windowState = windowState
-    }
+    public init(appState: AppState, windowState: BrowserWindowState) { self.appState = appState; self.windowState = windowState }
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Top header matching native Safari 26 (traffic lights left + New Group & Hide Sidebar right)
             sidebarHeader
-
             if windowState.sidebarSection == .tabGroups && !isShowingSharedWithYou {
-                // Native Safari 26 root sidebar layout (no heavy segmented tab bar!)
-                rootSidebarContent
-                    .transition(.opacity.combined(with: .move(edge: .leading)))
+                rootSidebarContent.transition(.opacity.combined(with: .move(edge: .leading)))
             } else if windowState.sidebarSection == .bookmarks {
-                // Native macOS 26 Safari Bookmarks drill-down view owns its own circular "< 书签 •••" header
                 BookmarksTreeView(appState: appState, windowState: windowState) {
-                    withAnimation(SafariAnimation.sidebarToggle) {
-                        windowState.sidebarSection = .tabGroups
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
+                    withAnimation(SafariAnimation.sidebarToggle) { windowState.sidebarSection = .tabGroups }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).transition(.opacity.combined(with: .move(edge: .trailing)))
             } else {
-                // Drilled-in subview (阅读列表 / 与你共享 / 历史记录) with native Tahoe circular "<" header
                 VStack(spacing: 0) {
                     subviewNavigationHeader
                     Group {
                         if isShowingSharedWithYou && windowState.sidebarSection == .tabGroups {
-                            SharedWithYouPlaceholderView()
-                        } else {
-                            switch windowState.sidebarSection {
-                            case .readingList:
-                                ReadingListView(appState: appState, windowState: windowState)
-                            case .history:
-                                HistoryListView(appState: appState, windowState: windowState)
-                            case .bookmarks, .tabGroups:
-                                EmptyView()
-                            }
+                            VStack { Spacer(); SidebarListEmptyState(systemImage: "shared.with.you", title: "暂无共享链接", subtitle: "在“信息”中与你共享的网站链接会显示在这里。", iconSize: 32, topPadding: 0); Spacer() }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
+                        else if windowState.sidebarSection == .readingList { ReadingListView(appState: appState, windowState: windowState) }
+                        else if windowState.sidebarSection == .history { HistoryListView(appState: appState, windowState: windowState) }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }.transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
-        .frame(width: SafariMetrics.Sidebar.defaultWidth)
-        .frame(maxHeight: .infinity)
-        .safariGlassCard(
-            cornerRadius: SafariMetrics.Sidebar.cornerRadius,
-            style: .sidebar
-        )
-        .padding(.leading, SafariMetrics.Sidebar.outerInset)
-        .padding(.top, SafariMetrics.Sidebar.outerInset)
-        .padding(.bottom, SafariMetrics.Sidebar.outerInset)
-        .animation(SafariAnimation.sidebarToggle, value: windowState.sidebarSection)
-        .animation(SafariAnimation.sidebarToggle, value: isShowingSharedWithYou)
-        .animation(SafariAnimation.tabSwitch, value: expandedGroupIds)
-        .onChange(of: windowState.sidebarSection) { _, newSection in
-            if newSection != .tabGroups {
-                isShowingSharedWithYou = false
-            }
-        }
-        .onChange(of: windowState.isAddressBarFocused) { _, focused in
-            if focused {
-                isSidebarFocused = false
-            }
-        }
-        .onChange(of: windowState.isSidebarVisible) { _, visible in
-            if !visible {
-                isSidebarFocused = false
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .safariumWebViewDidReceiveFocus)) { _ in
-            isSidebarFocused = false
-        }
+        .frame(width: SafariMetrics.Sidebar.defaultWidth).frame(maxHeight: .infinity)
+        .safariGlassCard(cornerRadius: SafariMetrics.Sidebar.cornerRadius, style: .sidebar)
+        .padding(.leading, SafariMetrics.Sidebar.outerInset).padding(.top, SafariMetrics.Sidebar.outerInset).padding(.bottom, SafariMetrics.Sidebar.outerInset)
+        .animation(SafariAnimation.sidebarToggle, value: windowState.sidebarSection).animation(SafariAnimation.sidebarToggle, value: isShowingSharedWithYou).animation(SafariAnimation.tabSwitch, value: expandedGroupIds)
+        .onChange(of: windowState.sidebarSection) { _, s in if s != .tabGroups { isShowingSharedWithYou = false } }
+        .onChange(of: windowState.isAddressBarFocused) { _, f in if f { isSidebarFocused = false } }
+        .onChange(of: windowState.isSidebarVisible) { _, v in if !v { isSidebarFocused = false } }
+        .onReceive(NotificationCenter.default.publisher(for: .safariumWebViewDidReceiveFocus)) { _ in isSidebarFocused = false }
     }
 
-    // MARK: - Unified Native macOS NSAlert for Create / Rename Tab Group (matches [Sidebar | v] NSMenu 1:1)
-
-    private func presentNewTabGroupAlert() {
-        let defaultName = "标签页组 \(appState.tabGroups.count + 1)"
-        presentTabGroupAlert(
-            title: "新建标签页组",
-            informativeText: "输入新标签页组的名称：",
-            confirmTitle: "创建",
-            placeholder: defaultName,
-            initialText: ""
-        ) { rawName in
-            let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let groupName = trimmed.isEmpty ? defaultName : trimmed
-            let created = appState.createTabGroup(name: groupName)
-            expandedGroupIds.insert(created.id)
-            appState.selectTabGroup(created.id, in: windowState)
-        }
+    private func presentTabGroupAlert(title: String, prompt: String, confirm: String, placeholder: String, initial: String, onConfirm: @escaping (String) -> Void) {
+        let alert = NSAlert(); alert.messageText = title; alert.informativeText = prompt; alert.addButton(withTitle: confirm); alert.addButton(withTitle: "取消")
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24)); input.placeholderString = placeholder; input.stringValue = initial
+        alert.accessoryView = input; alert.window.initialFirstResponder = input
+        let finish: (NSApplication.ModalResponse) -> Void = { if $0 == .alertFirstButtonReturn { onConfirm(input.stringValue) } }
+        if let w = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }) { alert.beginSheetModal(for: w, completionHandler: finish) }
+        else { finish(alert.runModal()) }
     }
-
-    private func presentRenameTabGroupAlert(for group: TabGroup) {
-        presentTabGroupAlert(
-            title: "重命名标签页组",
-            informativeText: "输入新的标签页组名称：",
-            confirmTitle: "保存",
-            placeholder: group.name,
-            initialText: group.name
-        ) { rawName in
-            let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            appState.renameTabGroup(id: group.id, to: trimmed)
-        }
-    }
-
-    private func presentTabGroupAlert(
-        title: String,
-        informativeText: String,
-        confirmTitle: String,
-        placeholder: String,
-        initialText: String,
-        onConfirm: @escaping (String) -> Void
-    ) {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = informativeText
-        alert.addButton(withTitle: confirmTitle)
-        alert.addButton(withTitle: "取消")
-
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        input.placeholderString = placeholder
-        input.stringValue = initialText
-        alert.accessoryView = input
-        alert.window.initialFirstResponder = input
-
-        let finish: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .alertFirstButtonReturn else { return }
-            onConfirm(input.stringValue)
-        }
-
-        if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }) {
-            alert.beginSheetModal(for: hostWindow, completionHandler: finish)
-        } else {
-            finish(alert.runModal())
-        }
-    }
-
-    // MARK: - Top Header (Traffic Light Clearance + New Group + Hide Sidebar, 0.0pt locked at cy=25.5pt, cx=191.5/227.0pt)
 
     private var sidebarHeader: some View {
-        let headerIconColor = Color.primary.opacity(
-            isActiveWindow ? (colorScheme == .dark ? 0.90 : 0.84) : 0.40
-        )
+        let ink = Color.primary.opacity(isActiveWindow ? (colorScheme == .dark ? 0.90 : 0.84) : 0.40)
         let bottomPad: CGFloat = (windowState.sidebarSection == .tabGroups && !isShowingSharedWithYou) ? 8.75 : 8.0
-
         return HStack(spacing: 5) {
             Spacer(minLength: SafariMetrics.Window.trafficLightReservedWidth - SafariMetrics.Sidebar.outerInset)
-
             Button {
-                presentNewTabGroupAlert()
-            } label: {
-                Image(systemName: SafariSymbols.newTabGroup)
-                    .font(.system(size: SafariMetrics.ToolbarIcons.sidebarHeaderSize, weight: .regular))
-                    .foregroundStyle(headerIconColor)
-                    .frame(width: 30.5, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(SidebarIconHoverButtonStyle())
-            .help("新建标签页组")
-
-            Button {
-                withAnimation(SafariAnimation.sidebarToggle) {
-                    windowState.isSidebarVisible = false
+                let def = "标签页组 \(appState.tabGroups.count + 1)"
+                presentTabGroupAlert(title: "新建标签页组", prompt: "输入新标签页组的名称：", confirm: "创建", placeholder: def, initial: "") {
+                    let n = $0.trimmingCharacters(in: .whitespacesAndNewlines), g = appState.createTabGroup(name: n.isEmpty ? def : n)
+                    expandedGroupIds.insert(g.id); appState.selectTabGroup(g.id, in: windowState)
                 }
-            } label: {
-                Image(systemName: SafariSymbols.sidebar)
-                    .font(.system(size: SafariMetrics.ToolbarIcons.sidebarHeaderSize, weight: .regular))
-                    .foregroundStyle(headerIconColor)
-                    .frame(width: 30.5, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(SidebarIconHoverButtonStyle())
-            .help("隐藏边栏 (⇧⌘L)")
-        }
-        .padding(.trailing, 6.75)
-        .frame(height: 37)
-        .padding(.bottom, bottomPad)
+            } label: { Image(systemName: SafariSymbols.newTabGroup).font(.system(size: SafariMetrics.ToolbarIcons.sidebarHeaderSize)).foregroundStyle(ink).frame(width: 30.5, height: 28).contentShape(Rectangle()) }.buttonStyle(SidebarIconHoverButtonStyle()).help("新建标签页组")
+            Button { withAnimation(SafariAnimation.sidebarToggle) { windowState.isSidebarVisible = false } } label: {
+                Image(systemName: SafariSymbols.sidebar).font(.system(size: SafariMetrics.ToolbarIcons.sidebarHeaderSize)).foregroundStyle(ink).frame(width: 30.5, height: 28).contentShape(Rectangle())
+            }.buttonStyle(SidebarIconHoverButtonStyle()).help("隐藏边栏 (⇧⌘L)")
+        }.padding(.trailing, 6.75).frame(height: 37).padding(.bottom, bottomPad)
     }
-
-    // MARK: - Subview Back Header (Native macOS 26 Tahoe circular "<" button + 15pt Semibold title)
 
     private var subviewNavigationHeader: some View {
-        let headerTitle = (isShowingSharedWithYou && windowState.sidebarSection == .tabGroups)
-            ? "与你共享"
-            : windowState.sidebarSection.displayName
-
+        let title = (isShowingSharedWithYou && windowState.sidebarSection == .tabGroups) ? "与你共享" : windowState.sidebarSection.displayName
         return HStack(spacing: 10) {
-            Button {
-                withAnimation(SafariAnimation.sidebarToggle) {
-                    isShowingSharedWithYou = false
-                    windowState.sidebarSection = .tabGroups
-                }
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.78 : 0.45))
-                    .frame(width: 28, height: 28)
-                    .background(
-                        Circle()
-                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.065))
-                    )
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help("返回")
-
-            Text(headerTitle)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.92 : 0.58))
-                .lineLimit(1)
-
+            CircularHeaderButton("chevron.left") { withAnimation(SafariAnimation.sidebarToggle) { isShowingSharedWithYou = false; windowState.sidebarSection = .tabGroups } }.help("返回")
+            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.primary.opacity(isActiveWindow ? 0.92 : 0.58)).lineLimit(1)
             Spacer()
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 28)
-        .padding(.bottom, 10)
+        }.padding(.horizontal, 12).frame(height: 28).padding(.bottom, 10)
     }
 
-    // MARK: - Root Sidebar Content (Matches Native macOS 26 Safari 1:1)
-
     private var rootSidebarContent: some View {
-        let ungroupedTabs = windowState.tabs.filter { $0.groupId == nil }
-        let primaryRowTitle: String = {
-            if ungroupedTabs.count == 1, ungroupedTabs.first?.isStartPage == true {
-                return "起始页"
-            }
-            return "\(ungroupedTabs.count)个标签页"
-        }()
-
+        let ungrouped = windowState.tabs.filter { $0.groupId == nil }
+        let primaryTitle = (ungrouped.count == 1 && ungrouped.first?.isStartPage == true) ? "起始页" : "\(ungrouped.count)个标签页"
         return ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 1) {
-                // Primary Window / Start Page Row (30pt height, r=8pt pill, cy=67.75pt)
-                // Vivid native #007AFF solid-blue pill with white icon/text when sidebar has focus (Photo B),
-                // softening to translucent gray pill + blue text when unfocused/Start Page (`active/06-sidebar-clean.png`).
-                SidebarSelectableRow(
-                    icon: "desktopcomputer",
-                    title: primaryRowTitle,
-                    isSelected: windowState.selectedTabGroupId == nil,
-                    isEmphasized: isEmphasizedSelection,
-                    hierarchicalIcon: true
-                ) {
-                    isSidebarFocused = true
-                    appState.dismissAddressBarFocus(in: windowState)
-                    appState.selectTabGroup(nil, in: windowState)
+                SidebarSelectableRow(icon: "desktopcomputer", title: primaryTitle, isSelected: windowState.selectedTabGroupId == nil, isEmphasized: isEmphasizedSelection, hierarchicalIcon: true) {
+                    isSidebarFocused = true; appState.dismissAddressBarFocus(in: windowState); appState.selectTabGroup(nil, in: windowState)
                 }
-
-                // Indented open tabs under current window (cy=98.75pt, exact -1.0pt metrology lock!)
-                ForEach(ungroupedTabs) { tab in
-                    SidebarTabChildRow(
-                        tab: tab,
-                        favicon: appState.favicon(for: tab.urlString),
-                        isActive: windowState.activeTabId == tab.id,
-                        hasSiblings: ungroupedTabs.count > 1,
-                        onSelect: {
-                            isSidebarFocused = true
-                            appState.dismissAddressBarFocus(in: windowState)
-                            appState.selectTab(tab.id, in: windowState)
-                        },
-                        onClose: { appState.closeTab(tab.id, in: windowState) }
-                    )
-                    .onMiddleClick {
-                        withAnimation(SafariAnimation.tabSwitch) {
-                            appState.closeTab(tab.id, in: windowState)
-                        }
-                    }
-                }
-
-                // Tab Groups section — only shown once the user creates a tab group (matches native Safari 26)
+                childTabRows(ungrouped)
                 if !appState.tabGroups.isEmpty {
-                    Text("标签页组")
-                        .font(SafariTypography.sidebarSectionHeader)
-                        .foregroundStyle(sectionHeaderColor)
-                        .frame(height: SafariMetrics.Sidebar.sectionHeaderHeight, alignment: .leading)
-                        .padding(.leading, 8.5)
-                        .padding(.top, 14)
-
+                    sectionLabel("标签页组")
                     ForEach(appState.tabGroups) { group in
-                        let groupTabs = windowState.tabs.filter { $0.groupId == group.id }
-                        let isExpanded = expandedGroupIds.contains(group.id)
-
+                        let groupTabs = windowState.tabs.filter { $0.groupId == group.id }, isExpanded = expandedGroupIds.contains(group.id)
                         SidebarGroupHeaderRow(
-                            icon: group.iconName,
-                            title: group.name,
-                            count: groupTabs.count,
-                            isSelected: windowState.selectedTabGroupId == group.id,
-                            isEmphasized: isEmphasizedSelection,
-                            isExpanded: isExpanded,
-                            onSelect: {
-                                isSidebarFocused = true
-                                appState.dismissAddressBarFocus(in: windowState)
-                                appState.selectTabGroup(group.id, in: windowState)
-                                expandedGroupIds.insert(group.id)
-                            },
-                            onToggleExpand: {
-                                withAnimation(SafariAnimation.tabSwitch) {
-                                    if isExpanded {
-                                        expandedGroupIds.remove(group.id)
-                                    } else {
-                                        expandedGroupIds.insert(group.id)
-                                    }
-                                }
-                            }
-                        )
-                        .contextMenu {
-                            Button("切换到此组") {
-                                isSidebarFocused = true
-                                appState.dismissAddressBarFocus(in: windowState)
-                                appState.selectTabGroup(group.id, in: windowState)
-                            }
-                            Button("在此组中新建标签页") {
-                                _ = appState.createTab(in: windowState, groupId: group.id, select: true)
-                                expandedGroupIds.insert(group.id)
-                            }
+                            icon: group.iconName, title: group.name, count: groupTabs.count,
+                            isSelected: windowState.selectedTabGroupId == group.id, isEmphasized: isEmphasizedSelection, isExpanded: isExpanded,
+                            onSelect: { isSidebarFocused = true; appState.dismissAddressBarFocus(in: windowState); appState.selectTabGroup(group.id, in: windowState); expandedGroupIds.insert(group.id) },
+                            onToggleExpand: { withAnimation(SafariAnimation.tabSwitch) { if isExpanded { expandedGroupIds.remove(group.id) } else { expandedGroupIds.insert(group.id) } } }
+                        ).contextMenu {
+                            Button("切换到此组") { isSidebarFocused = true; appState.dismissAddressBarFocus(in: windowState); appState.selectTabGroup(group.id, in: windowState) }
+                            Button("在此组中新建标签页") { _ = appState.createTab(in: windowState, groupId: group.id, select: true); expandedGroupIds.insert(group.id) }
                             Divider()
-                            Button("重命名…") { presentRenameTabGroupAlert(for: group) }
-                            Button("删除标签页组", role: .destructive) {
-                                appState.deleteTabGroup(id: group.id)
-                            }
-                        }
-
-                        if isExpanded {
-                            ForEach(groupTabs) { tab in
-                                SidebarTabChildRow(
-                                    tab: tab,
-                                    favicon: appState.favicon(for: tab.urlString),
-                                    isActive: windowState.activeTabId == tab.id,
-                                    hasSiblings: groupTabs.count > 1,
-                                    onSelect: {
-                                        isSidebarFocused = true
-                                        appState.dismissAddressBarFocus(in: windowState)
-                                        appState.selectTab(tab.id, in: windowState)
-                                    },
-                                    onClose: { appState.closeTab(tab.id, in: windowState) }
-                                )
-                                .onMiddleClick {
-                                    withAnimation(SafariAnimation.tabSwitch) {
-                                        appState.closeTab(tab.id, in: windowState)
-                                    }
+                            Button("重命名…") {
+                                presentTabGroupAlert(title: "重命名标签页组", prompt: "输入新的标签页组名称：", confirm: "保存", placeholder: group.name, initial: group.name) {
+                                    let n = $0.trimmingCharacters(in: .whitespacesAndNewlines); if !n.isEmpty { appState.renameTabGroup(id: group.id, to: n) }
                                 }
                             }
+                            Button("删除标签页组", role: .destructive) { appState.deleteTabGroup(id: group.id) }
                         }
+                        if isExpanded { childTabRows(groupTabs) }
                     }
                 }
+                sectionLabel("已保存")
+                savedRow(SafariSymbols.bookmarks, "书签") { windowState.sidebarSection = .bookmarks }
+                savedRow(SafariSymbols.readingList, "阅读列表") { windowState.sidebarSection = .readingList }
+                savedRow("shared.with.you", "与你共享", hierarchical: true) { isShowingSharedWithYou = true }
+            }.padding(.horizontal, 11).padding(.bottom, 12)
+        }.clipped()
+    }
 
-                // "已保存" section (0.0–0.4pt metrology lock: cy=137.75, rows 163.5/195.0/226.5)
-                Text("已保存")
-                    .font(SafariTypography.sidebarSectionHeader)
-                    .foregroundStyle(sectionHeaderColor)
-                    .frame(height: SafariMetrics.Sidebar.sectionHeaderHeight, alignment: .leading)
-                    .padding(.leading, 8.5)
-                    .padding(.top, 14)
-
-                SidebarSelectableRow(
-                    icon: SafariSymbols.bookmarks,
-                    title: "书签",
-                    isSelected: false,
-                    rowHeight: 30.5
-                ) {
-                    isSidebarFocused = true
-                    appState.dismissAddressBarFocus(in: windowState)
-                    withAnimation(SafariAnimation.sidebarToggle) {
-                        windowState.sidebarSection = .bookmarks
-                    }
-                }
-
-                SidebarSelectableRow(
-                    icon: SafariSymbols.readingList,
-                    title: "阅读列表",
-                    isSelected: false,
-                    rowHeight: 30.5
-                ) {
-                    isSidebarFocused = true
-                    appState.dismissAddressBarFocus(in: windowState)
-                    withAnimation(SafariAnimation.sidebarToggle) {
-                        windowState.sidebarSection = .readingList
-                    }
-                }
-
-                SidebarSelectableRow(
-                    icon: "shared.with.you",
-                    title: "与你共享",
-                    isSelected: false,
-                    hierarchicalIcon: true,
-                    rowHeight: 30.5
-                ) {
-                    isSidebarFocused = true
-                    appState.dismissAddressBarFocus(in: windowState)
-                    withAnimation(SafariAnimation.sidebarToggle) {
-                        isShowingSharedWithYou = true
-                    }
-                }
-            }
-            .padding(.horizontal, 11)
-            .padding(.bottom, 12)
+    private func savedRow(_ icon: String, _ title: String, hierarchical: Bool = false, _ onOpen: @escaping () -> Void) -> some View {
+        SidebarSelectableRow(icon: icon, title: title, isSelected: false, hierarchicalIcon: hierarchical, rowHeight: 30.5) {
+            isSidebarFocused = true; appState.dismissAddressBarFocus(in: windowState); withAnimation(SafariAnimation.sidebarToggle, onOpen)
         }
-        .clipped()
+    }
+
+    private func sectionLabel(_ title: String) -> some View {
+        Text(title).font(SafariTypography.sidebarSectionHeader).foregroundStyle(sectionHeaderColor)
+            .frame(height: SafariMetrics.Sidebar.sectionHeaderHeight, alignment: .leading).padding(.leading, 8.5).padding(.top, 14)
+    }
+
+    private func childTabRows(_ tabs: [TabItem]) -> some View {
+        ForEach(tabs) { tab in
+            SidebarTabChildRow(tab: tab, favicon: appState.favicon(for: tab.urlString), isActive: windowState.activeTabId == tab.id, hasSiblings: tabs.count > 1,
+                onSelect: { isSidebarFocused = true; appState.dismissAddressBarFocus(in: windowState); appState.selectTab(tab.id, in: windowState) },
+                onClose: { appState.closeTab(tab.id, in: windowState) }
+            ).onMiddleClick { withAnimation(SafariAnimation.tabSwitch) { appState.closeTab(tab.id, in: windowState) } }
+        }
     }
 }
 
-// MARK: - Reusable Sidebar Row Styles
-
 struct SidebarIconHoverButtonStyle: ButtonStyle {
     @State private var isHovered = false
-
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(
-                        configuration.isPressed
-                            ? SafariColors.capsuleHoverBackground.opacity(1.6)
-                            : (isHovered ? SafariColors.capsuleHoverBackground : Color.clear)
-                    )
-            )
-            .onHover { hovering in
-                if isHovered != hovering { isHovered = hovering }
-            }
+        configuration.label.background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(
+            configuration.isPressed ? SafariColors.capsuleHoverBackground.opacity(1.6) : (isHovered ? SafariColors.capsuleHoverBackground : .clear)
+        )).onHover { if isHovered != $0 { isHovered = $0 } }
+    }
+}
+
+private struct SidebarSelectionStyle {
+    let solidBlue: Bool, pillFill: Color, iconColor: Color, labelColor: Color
+    init(isSelected: Bool, isEmphasized: Bool, isActive: Bool, scheme: ColorScheme) {
+        solidBlue = isSelected && isEmphasized && isActive
+        pillFill = solidBlue ? SafariColors.controlAccent
+            : (isActive ? (scheme == .dark ? Color.white.opacity(0.07) : Color.primary.opacity(0.048)) : (scheme == .dark ? Color.white.opacity(0.04) : Color.primary.opacity(0.025)))
+        iconColor = solidBlue ? .white
+            : (isSelected ? (isActive ? SafariColors.controlAccent : SafariColors.controlAccent.opacity(0.58)) : SafariColors.sidebarIcon(isActiveWindow: isActive, isSelected: false, colorScheme: scheme))
+        labelColor = solidBlue ? .white
+            : (isSelected ? (isActive ? SafariColors.controlAccent : SafariColors.controlAccent.opacity(0.58)) : Color.primary.opacity(isActive ? 0.92 : 0.70))
     }
 }
 
 struct SidebarSelectableRow: View {
-    let icon: String
-    let title: String
-    var badgeCount: Int? = nil
-    let isSelected: Bool
-    var isEmphasized: Bool = false
-    var hierarchicalIcon: Bool = false
-    var rowHeight: CGFloat = 30
+    let icon: String, title: String; var badgeCount: Int? = nil
+    let isSelected: Bool; var isEmphasized = false, hierarchicalIcon = false, rowHeight: CGFloat = 30
     let action: () -> Void
-
-    @Environment(\.controlActiveState) private var controlActiveState
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-
-    private var isActiveWindow: Bool {
-        controlActiveState != .inactive
-    }
-
-    private var showsSolidBlueSelection: Bool {
-        isSelected && isEmphasized && isActiveWindow
-    }
-
-    private var selectedPillFill: Color {
-        if showsSolidBlueSelection {
-            return SafariColors.controlAccent
-        }
-        if isActiveWindow {
-            return colorScheme == .dark ? Color.white.opacity(0.07) : Color.primary.opacity(0.048)
-        }
-        return colorScheme == .dark ? Color.white.opacity(0.04) : Color.primary.opacity(0.025)
-    }
-
-    private var iconColor: Color {
-        if showsSolidBlueSelection {
-            return .white
-        }
-        if isSelected {
-            return isActiveWindow ? SafariColors.controlAccent : SafariColors.controlAccent.opacity(0.58)
-        }
-        return SafariColors.sidebarIcon(
-            isActiveWindow: isActiveWindow,
-            isSelected: false,
-            colorScheme: colorScheme
-        )
-    }
-
-    private var labelColor: Color {
-        if showsSolidBlueSelection {
-            return .white
-        }
-        if isSelected {
-            return isActiveWindow ? SafariColors.controlAccent : SafariColors.controlAccent.opacity(0.58)
-        }
-        return Color.primary.opacity(isActiveWindow ? 0.92 : 0.70)
-    }
-
-    private var iconFontSize: CGFloat {
-        if icon == SafariSymbols.readingList { return SafariMetrics.ToolbarIcons.sidebarEyeglassesSize }
-        return SafariMetrics.ToolbarIcons.sidebarRowSize
-    }
-
+    @Environment(\.controlActiveState) private var controlActiveState; @Environment(\.colorScheme) private var colorScheme
     var body: some View {
-        Button(action: action) {
+        let st = SidebarSelectionStyle(isSelected: isSelected, isEmphasized: isEmphasized, isActive: controlActiveState != .inactive, scheme: colorScheme)
+        let iconSize = icon == SafariSymbols.readingList ? SafariMetrics.ToolbarIcons.sidebarEyeglassesSize : SafariMetrics.ToolbarIcons.sidebarRowSize
+        HoverActionRow(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, horizontalPadding: 12, height: rowHeight, isSelected: isSelected, selectedFill: st.pillFill, action: action) {
             HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .symbolRenderingMode(hierarchicalIcon ? .hierarchical : .monochrome)
-                    .font(.system(size: iconFontSize, weight: .regular))
-                    .foregroundStyle(iconColor)
-                    .frame(width: 18, alignment: .center)
-
-                Text(title)
-                    .font(.system(size: 13, weight: showsSolidBlueSelection ? .medium : .regular))
-                    .foregroundStyle(labelColor)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                if let badgeCount, badgeCount > 0 {
-                    Text("\(badgeCount)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(showsSolidBlueSelection ? Color.white.opacity(0.85) : SafariColors.secondaryText)
-                        .monospacedDigit()
-                }
+                Image(systemName: icon).symbolRenderingMode(hierarchicalIcon ? .hierarchical : .monochrome).font(.system(size: iconSize)).foregroundStyle(st.iconColor).frame(width: 18)
+                Text(title).font(.system(size: 13, weight: st.solidBlue ? .medium : .regular)).foregroundStyle(st.labelColor).lineLimit(1); Spacer(minLength: 4)
+                if let badgeCount, badgeCount > 0 { Text("\(badgeCount)").font(.system(size: 11)).foregroundStyle(st.solidBlue ? Color.white.opacity(0.85) : SafariColors.secondaryText).monospacedDigit() }
             }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity)
-            .frame(height: rowHeight)
-            .contentShape(RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous))
-            .background(
-                RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? selectedPillFill
-                            : (isHovered ? SafariColors.capsuleHoverBackground : Color.clear)
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-        .animation(SafariAnimation.hover, value: isHovered)
-        .animation(SafariAnimation.hover, value: showsSolidBlueSelection)
-        .onHover { hovering in
-            if isHovered != hovering { isHovered = hovering }
-        }
+        }.animation(SafariAnimation.hover, value: st.solidBlue)
     }
 }
 
 private struct SidebarGroupHeaderRow: View {
-    let icon: String
-    let title: String
-    let count: Int
-    let isSelected: Bool
-    let isEmphasized: Bool
-    let isExpanded: Bool
-    let onSelect: () -> Void
-    let onToggleExpand: () -> Void
-
-    @Environment(\.controlActiveState) private var controlActiveState
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-
-    private var isActiveWindow: Bool {
-        controlActiveState != .inactive
-    }
-
-    private var showsSolidBlueSelection: Bool {
-        isSelected && isEmphasized && isActiveWindow
-    }
-
-    private var selectedPillFill: Color {
-        if showsSolidBlueSelection {
-            return SafariColors.controlAccent
-        }
-        if isActiveWindow {
-            return colorScheme == .dark ? Color.white.opacity(0.07) : Color.primary.opacity(0.048)
-        }
-        return colorScheme == .dark ? Color.white.opacity(0.04) : Color.primary.opacity(0.025)
-    }
-
-    private var iconColor: Color {
-        if showsSolidBlueSelection {
-            return .white
-        }
-        if isSelected {
-            return isActiveWindow ? SafariColors.controlAccent : SafariColors.controlAccent.opacity(0.58)
-        }
-        return SafariColors.sidebarIcon(
-            isActiveWindow: isActiveWindow,
-            isSelected: false,
-            colorScheme: colorScheme
-        )
-    }
-
-    private var labelColor: Color {
-        if showsSolidBlueSelection {
-            return .white
-        }
-        if isSelected {
-            return isActiveWindow ? SafariColors.controlAccent : SafariColors.controlAccent.opacity(0.58)
-        }
-        return Color.primary.opacity(isActiveWindow ? 0.92 : 0.70)
-    }
-
+    let icon: String, title: String, count: Int, isSelected: Bool, isEmphasized: Bool, isExpanded: Bool, onSelect: () -> Void, onToggleExpand: () -> Void
+    @Environment(\.controlActiveState) private var controlActiveState; @Environment(\.colorScheme) private var colorScheme
     var body: some View {
-        HStack(spacing: 0) {
-            Button(action: onToggleExpand) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(
-                        showsSolidBlueSelection
-                            ? Color.white.opacity(0.90)
-                            : Color.primary.opacity(isActiveWindow ? 0.55 : 0.35)
-                    )
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .frame(width: 12, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Button(action: onSelect) {
-                HStack(spacing: 10) {
-                    Image(systemName: icon)
-                        .font(.system(size: SafariMetrics.ToolbarIcons.sidebarRowSize - 0.5, weight: .regular))
-                        .foregroundStyle(iconColor)
-                        .frame(width: 18, alignment: .center)
-
-                    Text(title)
-                        .font(.system(size: 13, weight: showsSolidBlueSelection ? .medium : .regular))
-                        .foregroundStyle(labelColor)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 4)
-
-                    if count > 0 {
-                        Text("\(count)")
-                            .font(.system(size: 11))
-                            .foregroundStyle(showsSolidBlueSelection ? Color.white.opacity(0.85) : SafariColors.secondaryText)
-                            .monospacedDigit()
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.trailing, 12)
-        .frame(height: 30)
-        .background(
-            RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
-                .fill(
-                    isSelected
-                        ? selectedPillFill
-                        : (isHovered ? SafariColors.capsuleHoverBackground : Color.clear)
-                )
-        )
-        .animation(SafariAnimation.hover, value: isHovered)
-        .animation(SafariAnimation.hover, value: showsSolidBlueSelection)
-        .onHover { hovering in
-            if isHovered != hovering { isHovered = hovering }
-        }
+        let active = controlActiveState != .inactive, st = SidebarSelectionStyle(isSelected: isSelected, isEmphasized: isEmphasized, isActive: active, scheme: colorScheme)
+        HoverActionRow(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, horizontalPadding: 0, height: 30, isSelected: isSelected, selectedFill: st.pillFill) {
+            HStack(spacing: 0) {
+                Button(action: onToggleExpand) {
+                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .semibold)).foregroundStyle(st.solidBlue ? Color.white.opacity(0.90) : Color.primary.opacity(active ? 0.55 : 0.35))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0)).frame(width: 12, height: 24).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Button(action: onSelect) {
+                    HStack(spacing: 10) {
+                        Image(systemName: icon).font(.system(size: SafariMetrics.ToolbarIcons.sidebarRowSize - 0.5)).foregroundStyle(st.iconColor).frame(width: 18)
+                        Text(title).font(.system(size: 13, weight: st.solidBlue ? .medium : .regular)).foregroundStyle(st.labelColor).lineLimit(1); Spacer(minLength: 4)
+                        if count > 0 { Text("\(count)").font(.system(size: 11)).foregroundStyle(st.solidBlue ? Color.white.opacity(0.85) : SafariColors.secondaryText).monospacedDigit() }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }.padding(.trailing, 12)
+        }.animation(SafariAnimation.hover, value: st.solidBlue)
     }
 }
 
 private struct SidebarTabChildRow: View {
-    let tab: TabItem
-    let favicon: NSImage?
-    let isActive: Bool
-    let hasSiblings: Bool
-    let onSelect: () -> Void
-    let onClose: () -> Void
-
-    @Environment(\.controlActiveState) private var controlActiveState
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-    @State private var isCloseHovered = false
-
-    private var isActiveWindow: Bool {
-        controlActiveState != .inactive
-    }
-
-    private var iconColor: Color {
-        SafariColors.sidebarIcon(
-            isActiveWindow: isActiveWindow,
-            isSelected: false,
-            colorScheme: colorScheme
-        )
-    }
-
-    private var labelColor: Color {
-        if !isActiveWindow {
-            return Color.primary.opacity(0.68)
-        }
-        return Color.primary.opacity(hasSiblings && !isActive ? 0.80 : 0.94)
-    }
-
+    let tab: TabItem, favicon: NSImage?, isActive: Bool, hasSiblings: Bool, onSelect: () -> Void, onClose: () -> Void
+    @Environment(\.controlActiveState) private var controlActiveState; @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false; @State private var isCloseHovered = false
     var body: some View {
+        let active = controlActiveState != .inactive, ink = SafariColors.sidebarIcon(isActiveWindow: active, isSelected: false, colorScheme: colorScheme)
+        let labelInk = Color.primary.opacity(active ? (hasSiblings && !isActive ? 0.80 : 0.94) : 0.68)
         HStack(spacing: 8) {
             Button(action: onSelect) {
                 HStack(spacing: 8) {
-                    if tab.isStartPage {
-                        Image(systemName: SafariSymbols.favorites)
-                            .font(.system(size: 14.5, weight: .regular))
-                            .foregroundStyle(iconColor)
-                            .frame(width: 16, height: 16)
-                    } else if let favicon {
-                        Image(nsImage: favicon)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 14, height: 14)
-                            .clipShape(RoundedRectangle(cornerRadius: 3))
-                            .frame(width: 16, height: 16)
-                            .opacity(isActiveWindow ? 1.0 : 0.72)
-                    } else {
-                        Image(systemName: SafariSymbols.globe)
-                            .font(.system(size: 14.5, weight: .regular))
-                            .foregroundStyle(iconColor)
-                            .frame(width: 16, height: 16)
-                    }
-
-                    Text(tab.displayTitle)
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(labelColor)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 4)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
+                    if tab.isStartPage { Image(systemName: SafariSymbols.favorites).font(.system(size: 14.5)).foregroundStyle(ink).frame(width: 16, height: 16) }
+                    else if let favicon { Image(nsImage: favicon).resizable().aspectRatio(contentMode: .fit).frame(width: 14, height: 14).clipShape(RoundedRectangle(cornerRadius: 3)).frame(width: 16, height: 16).opacity(active ? 1.0 : 0.72) }
+                    else { Image(systemName: SafariSymbols.globe).font(.system(size: 14.5)).foregroundStyle(ink).frame(width: 16, height: 16) }
+                    Text(tab.displayTitle).font(.system(size: 13)).foregroundStyle(labelInk).lineLimit(1); Spacer(minLength: 4)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+            }.buttonStyle(.plain)
             if isHovered {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(Color.primary.opacity(isCloseHovered ? 0.82 : 0.45))
-                        .frame(width: 16, height: 16)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    if isCloseHovered != hovering { isCloseHovered = hovering }
-                }
-                .transition(.opacity)
-                .help("关闭标签页")
-            } else if tab.isPinned {
-                Image(systemName: SafariSymbols.pinned)
-                    .font(.system(size: 9))
-                    .foregroundStyle(SafariColors.tertiaryText)
-            }
+                Button(action: onClose) { Image(systemName: "xmark").font(.system(size: 9.5, weight: .medium)).foregroundStyle(Color.primary.opacity(isCloseHovered ? 0.82 : 0.45)).frame(width: 16, height: 16).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).onHover { if isCloseHovered != $0 { isCloseHovered = $0 } }.transition(.opacity).help("关闭标签页")
+            } else if tab.isPinned { Image(systemName: SafariSymbols.pinned).font(.system(size: 9)).foregroundStyle(SafariColors.tertiaryText) }
         }
-        .padding(.leading, 32)
-        .padding(.trailing, 10)
-        .frame(height: 30)
-        .background(
-            RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous)
-                .fill(
-                    isHovered
-                        ? Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.038)
-                        : Color.clear
-                )
-        )
+        .padding(.leading, 32).padding(.trailing, 10).frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: SafariMetrics.Sidebar.rowCornerRadius, style: .continuous).fill(isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.038) : .clear))
         .animation(SafariAnimation.hover, value: isHovered)
-        .onHover { hovering in
-            if isHovered != hovering { isHovered = hovering }
-            if !hovering && isCloseHovered { isCloseHovered = false }
-        }
-        .onChange(of: tab.id) { _, _ in
-            isHovered = false
-            isCloseHovered = false
-        }
-        .onDisappear {
-            isHovered = false
-            isCloseHovered = false
-        }
-    }
-}
-
-// MARK: - Shared With You Native Empty State
-
-private struct SharedWithYouPlaceholderView: View {
-    var body: some View {
-        VStack(spacing: 10) {
-            Spacer()
-            Image(systemName: "shared.with.you")
-                .symbolRenderingMode(.hierarchical)
-                .font(.system(size: 32, weight: .regular))
-                .foregroundStyle(SafariColors.secondaryText)
-            Text("暂无共享链接")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(SafariColors.primaryText)
-            Text("在“信息”中与你共享的网站链接会显示在这里。")
-                .font(.system(size: 11.5))
-                .foregroundStyle(SafariColors.secondaryText)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onHover { h in if isHovered != h { isHovered = h }; if !h && isCloseHovered { isCloseHovered = false } }
+        .onChange(of: tab.id) { _, _ in isHovered = false; isCloseHovered = false }
+        .onDisappear { isHovered = false; isCloseHovered = false }
     }
 }

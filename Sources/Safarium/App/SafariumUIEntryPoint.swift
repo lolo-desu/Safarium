@@ -4,13 +4,22 @@ import Combine
 import Foundation
 import SwiftUI
 
+@MainActor
+private func topChromeHeight(for win: BrowserWindowState, app: AppState, includeReveal: Bool) -> CGFloat {
+    let s = app.settingsStore.settings
+    var h = SafariMetrics.Toolbar.height
+    if s.tabBarLayout == .separate && (s.alwaysShowTabBar || win.visibleTabs.count > 1) { h += SafariMetrics.TabBar.separateTotalHeight }
+    if win.isFindBarVisible { h += SafariMetrics.Overlays.findBarHeight }
+    if includeReveal && win.isWindowFullscreen && !win.isTabFullscreen && win.isFullscreenMenuBarRevealed { h += win.fullscreenMenuBarRevealOffset }
+    return h
+}
+
+private func rectMoved(_ a: CGRect, _ b: CGRect) -> Bool {
+    abs(a.origin.x - b.origin.x) > 0.5 || abs(a.origin.y - b.origin.y) > 0.5 || abs(a.size.width - b.size.width) > 0.5 || abs(a.size.height - b.size.height) > 0.5
+}
+
 // MARK: - Transparent Pass-Through Hosting View (Sits ABOVE Chromium's WebContentsViewCocoa)
 
-/// Transparent `NSHostingView` subclass that overlays Chromium's real `RenderWidgetHostViewCocoa`:
-/// - Renders macOS 26 Tahoe Liquid Glass chrome, floating Sidebar, Suggestions, Start Page,
-///   Tab Overview, and Customize Toolbar Sheet on top of live web content.
-/// - Passes mouse/scroll/right-click events inside the unobstructed web viewport (`hitTest` -> `nil`)
-///   straight through to Chromium underneath while capturing all chrome & overlay interactions.
 @MainActor
 private final class SafariumOverlayHostingView: NSHostingView<AnyView> {
     weak var windowState: BrowserWindowState?
@@ -19,83 +28,28 @@ private final class SafariumOverlayHostingView: NSHostingView<AnyView> {
 
     override var isOpaque: Bool { false }
     override var mouseDownCanMoveWindow: Bool { false }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        true
-    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let winState = windowState, let appState = appState else {
-            return super.hitTest(point)
-        }
-
-        let isShowingWebpage = !(winState.activeTab?.isStartPage ?? true)
-            && !winState.isTabOverviewVisible
-            && !winState.isCustomizeToolbarPresented
-            && !winState.isActiveTabInSeparateFullscreen
-            && winState.pendingJSDialog == nil
-            && winState.pendingHTTPAuth == nil
-
-        guard isShowingWebpage else {
-            return super.hitTest(point)
-        }
-
-        // In HTML5 video/content fullscreen, pass 100% of events straight through to Chromium's player
-        if winState.isTabFullscreen {
-            return nil
-        }
+        guard let win = windowState, let app = appState else { return super.hitTest(point) }
+        let showingWebpage = !(win.activeTab?.isStartPage ?? true) && !win.isTabOverviewVisible
+            && !win.isCustomizeToolbarPresented && !win.isActiveTabInSeparateFullscreen
+            && win.pendingJSDialog == nil && win.pendingHTTPAuth == nil
+        guard showingWebpage else { return super.hitTest(point) }
+        if win.isTabFullscreen { return nil }
 
         let localPt = convert(point, from: superview)
-        guard bounds.contains(localPt) else {
-            return nil
-        }
+        guard bounds.contains(localPt) else { return nil }
+        let pt = CGPoint(x: localPt.x, y: isFlipped ? localPt.y : (bounds.height - localPt.y))
 
-        // Convert to top-left DIP coordinates matching SwiftUI "SafariWindowRoot"
-        let topY = isFlipped ? localPt.y : (bounds.height - localPt.y)
-        let topLeftPt = CGPoint(x: localPt.x, y: topY)
-
-        // 1. Top Liquid Glass chrome (Toolbar + optional Separate Tab Bar + optional Find Bar)
-        // Skip when Browser Fullscreen toolbar is retracted so the top of the webpage stays clickable
-        if winState.shouldShowFullscreenToolbar {
-            let settings = appState.settingsStore.settings
-            let showSeparate = settings.tabBarLayout == .separate
-                && (settings.alwaysShowTabBar || winState.visibleTabs.count > 1)
-            var topChromeH = SafariMetrics.Toolbar.height
-            if showSeparate {
-                topChromeH += SafariMetrics.TabBar.separateTotalHeight
-            }
-            if winState.isFindBarVisible {
-                topChromeH += SafariMetrics.Overlays.findBarHeight
-            }
-            if winState.isWindowFullscreen && !winState.isTabFullscreen {
-                topChromeH += winState.fullscreenMenuBarRevealOffset
-            }
-            if topLeftPt.y <= topChromeH {
-                return super.hitTest(point)
-            }
-        }
-
-        // 2. Floating Liquid Glass Sidebar
-        if winState.isSidebarVisible {
-            let sidebarRight = SafariMetrics.Sidebar.defaultWidth + SafariMetrics.Sidebar.outerInset + 8
-            if topLeftPt.x <= sidebarRight {
-                return super.hitTest(point)
-            }
-        }
-
-        // 3. Floating Search Suggestions Overlay
-        if winState.isAddressBarFocused, let dropFrame = suggestionsFrameProvider?(), dropFrame.width > 10 {
-            if dropFrame.insetBy(dx: -4, dy: -4).contains(topLeftPt) {
-                return super.hitTest(point)
-            }
-        }
-
-        // 4. Inside unobstructed Chromium webpage viewport -> pass straight through to RenderWidgetHostViewCocoa!
+        if win.shouldShowFullscreenToolbar, pt.y <= topChromeHeight(for: win, app: app, includeReveal: true) { return super.hitTest(point) }
+        if win.isSidebarVisible, pt.x <= SafariMetrics.Sidebar.defaultWidth + SafariMetrics.Sidebar.outerInset + 8 { return super.hitTest(point) }
+        if win.isAddressBarFocused, let drop = suggestionsFrameProvider?(), drop.width > 10, drop.insetBy(dx: -4, dy: -4).contains(pt) { return super.hitTest(point) }
         return nil
     }
 }
 
-// MARK: - Per-Browser Host Controller (Mounts Pixel-Locked SwiftUI into Chromium's Real NSWindow)
+// MARK: - Per-Browser Host Controller
 
 @MainActor
 private final class NativeBrowserWindowHost {
@@ -112,1057 +66,464 @@ private final class NativeBrowserWindowHost {
     private var fullscreenRevealMonitor: Any?
     private var fullscreenRetractTask: Task<Void, Never>?
     private var confirmQuitHoldTask: Task<Void, Never>?
-    private var isConfirmQuitHolding: Bool = false
-    private var focusObserver: NSObjectProtocol?
-    private var reclaimFocusObserver: NSObjectProtocol?
-    private var fullscreenObserver: NSObjectProtocol?
-    private var separateFullscreenObserver: NSObjectProtocol?
-    private var windowObservers: [NSObjectProtocol] = []
-    private var trafficLightFrameObservers: [NSObjectProtocol] = []
-    private var isRepositioningTrafficLights: Bool = false
+    private var isConfirmQuitHolding = false
+    private var observers: [NSObjectProtocol] = []
     private var cancellables: Set<AnyCancellable> = []
+    private var lastViewportHiddenState: Bool?
 
-    private static let safariumFullscreenStateChanged = Notification.Name("SafariumFullscreenStateChanged")
-    private static let safariumTabSeparateFullscreenChanged = Notification.Name("SafariumTabSeparateFullscreenChanged")
-    private static let safariumSeparateFullscreenAction = Notification.Name("SafariumSeparateFullscreenAction")
+    private static let fsChangedNote = Notification.Name("SafariumFullscreenStateChanged")
+    private static let sepFsChangedNote = Notification.Name("SafariumTabSeparateFullscreenChanged")
+    private static let sepFsActionNote = Notification.Name("SafariumSeparateFullscreenAction")
 
-    init(
-        browserId: SafariumBrowserId,
-        nsWindow: NSWindow,
-        appState: AppState,
-        windowState: BrowserWindowState,
-        adapter: NativeChromiumEngineAdapter
-    ) {
-        self.browserId = browserId
-        self.nsWindow = nsWindow
-        self.appState = appState
-        self.windowState = windowState
-        self.adapter = adapter
-
-        // Style Chromium's real NativeWidgetMac NSWindow to match macOS 26 Tahoe Safari
-        nsWindow.styleMask.insert(.fullSizeContentView)
-        nsWindow.titleVisibility = .hidden
-        nsWindow.titlebarAppearsTransparent = true
-        nsWindow.titlebarSeparatorStyle = .none
-        nsWindow.isMovableByWindowBackground = false
+    init(browserId: SafariumBrowserId, nsWindow: NSWindow, appState: AppState, windowState: BrowserWindowState, adapter: NativeChromiumEngineAdapter) {
+        self.browserId = browserId; self.nsWindow = nsWindow; self.appState = appState; self.windowState = windowState; self.adapter = adapter
+        nsWindow.styleMask.insert(.fullSizeContentView); nsWindow.titleVisibility = .hidden; nsWindow.titlebarAppearsTransparent = true
+        nsWindow.titlebarSeparatorStyle = .none; nsWindow.isMovableByWindowBackground = false
         nsWindow.minSize = NSSize(width: SafariMetrics.Window.minWidth, height: SafariMetrics.Window.minHeight)
 
         var frameUpdater: ((CGRect) -> Void)?
-        let rootView = SafariRootWindowView(
-            appState: appState,
-            windowState: windowState,
-            onSuggestionsFrameChanged: { rect in
-                frameUpdater?(rect)
-            }
-        )
-        let host = SafariumOverlayHostingView(rootView: AnyView(rootView))
-        host.windowState = windowState
-        host.appState = appState
-        host.wantsLayer = true
-        host.layer?.backgroundColor = NSColor.clear.cgColor
-        host.layer?.isOpaque = false
-        host.safeAreaRegions = []
-        host.sizingOptions = []
-        host.translatesAutoresizingMaskIntoConstraints = true
-        host.autoresizingMask = [.width, .height]
-        if let contentView = nsWindow.contentView {
-            host.frame = contentView.bounds
-        }
+        let host = SafariumOverlayHostingView(rootView: AnyView(SafariRootWindowView(appState: appState, windowState: windowState, onSuggestionsFrameChanged: { frameUpdater?($0) })))
+        host.windowState = windowState; host.appState = appState; host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor; host.layer?.isOpaque = false
+        host.safeAreaRegions = []; host.sizingOptions = []; host.translatesAutoresizingMaskIntoConstraints = true; host.autoresizingMask = [.width, .height]
+        if let cv = nsWindow.contentView { host.frame = cv.bounds }
         self.hostingView = host
 
-        host.suggestionsFrameProvider = { [weak self] in
-            self?.suggestionsDropdownFrame ?? .zero
-        }
-
+        host.suggestionsFrameProvider = { [weak self] in self?.suggestionsDropdownFrame ?? .zero }
         frameUpdater = { [weak self] rect in
             guard let self else { return }
-            if rect == .zero {
-                if self.suggestionsDropdownFrame != .zero {
-                    self.suggestionsDropdownFrame = .zero
-                }
-            } else if abs(self.suggestionsDropdownFrame.origin.x - rect.origin.x) > 0.5
-                || abs(self.suggestionsDropdownFrame.origin.y - rect.origin.y) > 0.5
-                || abs(self.suggestionsDropdownFrame.size.width - rect.size.width) > 0.5
-                || abs(self.suggestionsDropdownFrame.size.height - rect.size.height) > 0.5
-            {
-                self.suggestionsDropdownFrame = rect
-            }
+            if rect == .zero { if self.suggestionsDropdownFrame != .zero { self.suggestionsDropdownFrame = .zero } }
+            else if rectMoved(self.suggestionsDropdownFrame, rect) { self.suggestionsDropdownFrame = rect }
         }
-
-        // Ask Chromium to embed our SwiftUI NSHostingView cleanly beneath WebContentsViewCocoa
-        let rawView = Unmanaged.passUnretained(host).toOpaque()
-        adapter.hostAPI.attach_ui_view?(browserId, rawView)
+        adapter.hostAPI.attach_ui_view?(browserId, Unmanaged.passUnretained(host).toOpaque())
 
         windowState.onSeparateFullscreenAction = { [weak self] action, tabUUID in
             guard let self, let win = self.nsWindow else { return }
-            let nativeTabId: SafariumTabId
-            if let tab = self.windowState.tabs.first(where: { $0.id == tabUUID }),
-               let handle = tab.engineHandle,
-               let tId = self.adapter.tabId(for: handle)
-            {
-                nativeTabId = tId
-            } else {
-                nativeTabId = 0
-            }
-            NotificationCenter.default.post(
-                name: Self.safariumSeparateFullscreenAction,
-                object: win,
-                userInfo: [
-                    "action": action,
-                    "tabId": NSNumber(value: nativeTabId)
-                ]
-            )
+            let tid = self.windowState.tabs.first(where: { $0.id == tabUUID })?.engineHandle.flatMap { self.adapter.tabId(for: $0) } ?? 0
+            NotificationCenter.default.post(name: Self.sepFsActionNote, object: win, userInfo: ["action": action, "tabId": NSNumber(value: tid)])
         }
 
-        installWindowObservers(on: nsWindow)
-        installAddressBarDismissMonitors()
-        installShortcutKeyMonitor()
-        installViewportOcclusionObservers()
-
-        DispatchQueue.main.async { [weak self] in
-            self?.positionTahoeTrafficLights()
-        }
+        installWindowObservers(on: nsWindow); installAddressBarDismissMonitors(); installShortcutKeyMonitor(); installViewportOcclusionObservers()
+        DispatchQueue.main.async { [weak self] in self?.positionTahoeTrafficLights() }
     }
 
     func positionTahoeTrafficLights() {
-        guard !isRepositioningTrafficLights, let window = nsWindow else { return }
-        if windowState.isWindowFullscreen && !windowState.isFullscreenMenuBarRevealed {
-            return
-        }
-        isRepositioningTrafficLights = true
-        defer { isRepositioningTrafficLights = false }
-
-        let buttons: [(NSWindow.ButtonType, CGFloat)] = [
-            (.closeButton, SafariMetrics.Window.trafficLightOriginX),
-            (.miniaturizeButton, SafariMetrics.Window.trafficLightOriginX + SafariMetrics.Window.trafficLightSpacing),
-            (.zoomButton, SafariMetrics.Window.trafficLightOriginX + SafariMetrics.Window.trafficLightSpacing * 2)
-        ]
-
-        let targetCenterYFromTop: CGFloat = windowState.isWindowFullscreen
-            ? SafariMetrics.Fullscreen.trafficLightHoverCenterY
-            : SafariMetrics.Window.trafficLightCenterY
-        let winHeight = window.frame.height
-
-        for (type, originX) in buttons {
-            guard let btn = window.standardWindowButton(type), let superview = btn.superview else { continue }
-            if superview.clipsToBounds { superview.clipsToBounds = false }
-            if superview.superview?.clipsToBounds == true { superview.superview?.clipsToBounds = false }
-            if windowState.isWindowFullscreen && windowState.isFullscreenMenuBarRevealed && btn.isHidden {
-                btn.isHidden = false
-            }
-
-            let btnSize = btn.frame.size
-            let targetCenterX = originX + SafariMetrics.Window.trafficLightHitSize / 2.0
-            let winRect = NSRect(
-                x: targetCenterX - btnSize.width / 2.0,
-                y: (winHeight - targetCenterYFromTop) - btnSize.height / 2.0,
-                width: btnSize.width,
-                height: btnSize.height
-            )
-            let localRect = superview.convert(winRect, from: nil)
-            if abs(btn.frame.origin.x - localRect.origin.x) > 0.5 || abs(btn.frame.origin.y - localRect.origin.y) > 0.5 {
-                btn.setFrameOrigin(localRect.origin)
-            }
-        }
+        guard let win = nsWindow, !TrafficLightLayoutHelper.isRepositioning(win) else { return }
+        if windowState.isWindowFullscreen && !windowState.isFullscreenMenuBarRevealed { return }
+        let cy = windowState.isWindowFullscreen ? SafariMetrics.Fullscreen.trafficLightHoverCenterY : SafariMetrics.TrafficLights.centerY
+        TrafficLightLayoutHelper.position(window: win, centerY: cy)
     }
 
     func handleFocusChanged(isKey: Bool) {
         if isKey {
-            appState.activeWindowId = windowState.id
-            adapter.activeBrowserId = browserId
-            positionTahoeTrafficLights()
+            appState.activeWindowId = windowState.id; adapter.activeBrowserId = browserId; positionTahoeTrafficLights()
             if windowState.isAddressBarFocused {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.windowState.isAddressBarFocused, let win = self.nsWindow else { return }
                     NotificationCenter.default.post(name: .safariumReclaimAddressBarFocus, object: win)
                 }
             }
-        } else {
-            positionTahoeTrafficLights()
-        }
+        } else { positionTahoeTrafficLights() }
     }
 
     func teardown() {
-        if let monitor = mouseEventMonitor {
-            NSEvent.removeMonitor(monitor)
-            mouseEventMonitor = nil
-        }
-        if let keyMonitor = keyEventMonitor {
-            NSEvent.removeMonitor(keyMonitor)
-            keyEventMonitor = nil
-        }
-        removeFullscreenMenuBarRevealMonitor()
-        cancelConfirmQuitHold()
-        if let obs = focusObserver {
-            NotificationCenter.default.removeObserver(obs)
-            focusObserver = nil
-        }
-        if let reclaimObs = reclaimFocusObserver {
-            NotificationCenter.default.removeObserver(reclaimObs)
-            reclaimFocusObserver = nil
-        }
-        if let fsObs = fullscreenObserver {
-            NotificationCenter.default.removeObserver(fsObs)
-            fullscreenObserver = nil
-        }
-        if let sepObs = separateFullscreenObserver {
-            NotificationCenter.default.removeObserver(sepObs)
-            separateFullscreenObserver = nil
-        }
-        windowState.onSeparateFullscreenAction = nil
-        for obs in windowObservers {
-            NotificationCenter.default.removeObserver(obs)
-        }
-        windowObservers.removeAll()
-        for obs in trafficLightFrameObservers {
-            NotificationCenter.default.removeObserver(obs)
-        }
-        trafficLightFrameObservers.removeAll()
-        cancellables.removeAll()
-        hostingView.removeFromSuperview()
+        if let m = mouseEventMonitor { NSEvent.removeMonitor(m); mouseEventMonitor = nil }
+        if let m = keyEventMonitor { NSEvent.removeMonitor(m); keyEventMonitor = nil }
+        removeFullscreenMenuBarRevealMonitor(); cancelConfirmQuitHold()
+        observers.forEach { NotificationCenter.default.removeObserver($0) }; observers.removeAll()
+        windowState.onSeparateFullscreenAction = nil; cancellables.removeAll(); hostingView.removeFromSuperview()
     }
-
-    // MARK: - Private Observers
 
     private func installWindowObservers(on window: NSWindow) {
         let nc = NotificationCenter.default
-        let geometryNames: Set<Notification.Name> = [
-            NSWindow.didResizeNotification,
-            NSWindow.didEndLiveResizeNotification,
-            NSWindow.didEnterFullScreenNotification,
-            NSWindow.didExitFullScreenNotification
+        let syncNames: Set<Notification.Name> = [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification, NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification]
+        let allNames: [Notification.Name] = [
+            NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification, NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+            NSWindow.willEnterFullScreenNotification, NSWindow.didEnterFullScreenNotification, NSWindow.willExitFullScreenNotification, NSWindow.didExitFullScreenNotification
         ]
-        let names: [Notification.Name] = [
-            NSWindow.didResizeNotification,
-            NSWindow.didEndLiveResizeNotification,
-            NSWindow.didBecomeKeyNotification,
-            NSWindow.didResignKeyNotification,
-            NSWindow.willEnterFullScreenNotification,
-            NSWindow.didEnterFullScreenNotification,
-            NSWindow.willExitFullScreenNotification,
-            NSWindow.didExitFullScreenNotification
-        ]
-        for name in names {
-            let shouldSyncViewport = geometryNames.contains(name)
-            let token = nc.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+        for name in allNames {
+            observers.append(nc.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.positionTahoeTrafficLights()
                     if name == NSWindow.willEnterFullScreenNotification || name == NSWindow.didEnterFullScreenNotification {
-                        self.windowState.isWindowFullscreen = true
-                        self.installFullscreenMenuBarRevealMonitorIfNeeded()
-                        self.syncViewportVisibilityAndRect(force: true)
+                        self.windowState.isWindowFullscreen = true; self.installFullscreenMenuBarRevealMonitorIfNeeded(); self.syncViewportVisibilityAndRect(force: true)
                     } else if name == NSWindow.willExitFullScreenNotification || name == NSWindow.didExitFullScreenNotification {
-                        self.windowState.isWindowFullscreen = false
-                        self.windowState.isTabFullscreen = false
-                        self.windowState.isFullscreenToolbarRevealed = false
-                        self.windowState.isFullscreenMenuBarRevealed = false
-                        self.windowState.fullscreenMenuBarRevealOffset = 0
-                        self.removeFullscreenMenuBarRevealMonitor()
-                        self.syncViewportVisibilityAndRect(force: true)
-                    } else if shouldSyncViewport {
-                        self.syncViewportVisibilityAndRect(force: false)
-                    }
+                        self.windowState.isWindowFullscreen = false; self.windowState.isTabFullscreen = false; self.windowState.isFullscreenToolbarRevealed = false
+                        self.windowState.isFullscreenMenuBarRevealed = false; self.windowState.fullscreenMenuBarRevealOffset = 0
+                        self.removeFullscreenMenuBarRevealMonitor(); self.syncViewportVisibilityAndRect(force: true)
+                    } else if syncNames.contains(name) { self.syncViewportVisibilityAndRect(force: false) }
                 }
-            }
-            windowObservers.append(token)
+            })
         }
 
-        // Observe Chromium's FullscreenController (HTML5 video/content fullscreen vs Browser window fullscreen)
-        fullscreenObserver = nc.addObserver(
-            forName: Self.safariumFullscreenStateChanged,
-            object: window,
-            queue: .main
-        ) { [weak self] note in
-            let isFS = (note.userInfo?["isFullscreen"] as? Bool) ?? false
-            let isTabFS = (note.userInfo?["isTabFullscreen"] as? Bool) ?? false
+        observers.append(nc.addObserver(forName: Self.fsChangedNote, object: window, queue: .main) { [weak self] note in
+            let isFS = (note.userInfo?["isFullscreen"] as? Bool) ?? false, isTabFS = (note.userInfo?["isTabFullscreen"] as? Bool) ?? false
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.windowState.isWindowFullscreen = isFS
-                self.windowState.isTabFullscreen = isFS && isTabFS
-                self.windowState.isFullscreenToolbarRevealed = false
-                if isFS && !isTabFS {
-                    self.installFullscreenMenuBarRevealMonitorIfNeeded()
-                } else {
-                    self.windowState.isFullscreenMenuBarRevealed = false
-                    self.windowState.fullscreenMenuBarRevealOffset = 0
-                    self.removeFullscreenMenuBarRevealMonitor()
-                }
+                self.windowState.isWindowFullscreen = isFS; self.windowState.isTabFullscreen = isFS && isTabFS; self.windowState.isFullscreenToolbarRevealed = false
+                if isFS && !isTabFS { self.installFullscreenMenuBarRevealMonitorIfNeeded() }
+                else { self.windowState.isFullscreenMenuBarRevealed = false; self.windowState.fullscreenMenuBarRevealOffset = 0; self.removeFullscreenMenuBarRevealMonitor() }
                 self.syncViewportVisibilityAndRect(force: true)
             }
-        }
+        })
 
-        // Observe Separate-Space HTML5 Video Fullscreen transfers (Safari-style blurred webpage placeholder)
-        separateFullscreenObserver = nc.addObserver(
-            forName: Self.safariumTabSeparateFullscreenChanged,
-            object: window,
-            queue: .main
-        ) { [weak self] note in
+        observers.append(nc.addObserver(forName: Self.sepFsChangedNote, object: window, queue: .main) { [weak self] note in
             let rawTabId = (note.userInfo?["tabId"] as? NSNumber)?.int64Value ?? 0
             let isActive = (note.userInfo?["active"] as? Bool) ?? false
             let isUnblurred = (note.userInfo?["unblurred"] as? Bool) ?? false
-            let revealViewport = (note.userInfo?["revealViewport"] as? Bool) ?? false
-            let snapshotData = note.userInfo?["snapshotPNG"] as? Data
+            let revealVP = (note.userInfo?["revealViewport"] as? Bool) ?? false
+            let snapData = note.userInfo?["snapshotPNG"] as? Data
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if rawTabId == 0 {
                     if !isActive {
-                        self.windowState.separateFullscreenTabIds.removeAll()
-                        self.windowState.unblurredSeparateFullscreenTabIds.removeAll()
-                        self.windowState.revealViewportSeparateFullscreenTabIds.removeAll()
-                        self.windowState.fadingOutSeparateFullscreenTabIds.removeAll()
-                        self.windowState.separateFullscreenSnapshots.removeAll()
+                        self.windowState.separateFullscreenTabIds.removeAll(); self.windowState.unblurredSeparateFullscreenTabIds.removeAll()
+                        self.windowState.revealViewportSeparateFullscreenTabIds.removeAll(); self.windowState.separateFullscreenSnapshots.removeAll()
                     }
-                } else if let handle = self.adapter.handle(forTabId: rawTabId),
-                          let tab = self.windowState.tabs.first(where: { $0.engineHandle == handle })
-                {
+                } else if let handle = self.adapter.handle(forTabId: rawTabId), let tab = self.windowState.tabs.first(where: { $0.engineHandle == handle }) {
                     if isActive {
-                        self.windowState.fadingOutSeparateFullscreenTabIds.remove(tab.id)
                         self.windowState.separateFullscreenTabIds.insert(tab.id)
-                        if isUnblurred {
-                            self.windowState.unblurredSeparateFullscreenTabIds.insert(tab.id)
-                        } else {
-                            self.windowState.unblurredSeparateFullscreenTabIds.remove(tab.id)
-                        }
-                        if revealViewport {
-                            self.windowState.revealViewportSeparateFullscreenTabIds.insert(tab.id)
-                        } else {
-                            self.windowState.revealViewportSeparateFullscreenTabIds.remove(tab.id)
-                        }
-                        if let data = snapshotData, let img = NSImage(data: data) {
-                            self.windowState.separateFullscreenSnapshots[tab.id] = img
-                        } else if self.windowState.separateFullscreenSnapshots[tab.id] == nil,
-                                  let cached = self.appState.tabThumbnails[tab.id]
-                        {
-                            self.windowState.separateFullscreenSnapshots[tab.id] = cached
-                        }
+                        if isUnblurred { self.windowState.unblurredSeparateFullscreenTabIds.insert(tab.id) } else { self.windowState.unblurredSeparateFullscreenTabIds.remove(tab.id) }
+                        if revealVP { self.windowState.revealViewportSeparateFullscreenTabIds.insert(tab.id) } else { self.windowState.revealViewportSeparateFullscreenTabIds.remove(tab.id) }
+                        if let snapData, let img = NSImage(data: snapData) { self.windowState.separateFullscreenSnapshots[tab.id] = img }
+                        else if self.windowState.separateFullscreenSnapshots[tab.id] == nil, let cached = self.appState.tabThumbnails[tab.id] { self.windowState.separateFullscreenSnapshots[tab.id] = cached }
                     } else {
-                        // Instant 0ms swap from crisp unblurred snapshot to already-settled live WebContents (zero white bleed)
-                        self.windowState.separateFullscreenTabIds.remove(tab.id)
-                        self.windowState.unblurredSeparateFullscreenTabIds.remove(tab.id)
-                        self.windowState.revealViewportSeparateFullscreenTabIds.remove(tab.id)
-                        self.windowState.fadingOutSeparateFullscreenTabIds.remove(tab.id)
-                        self.windowState.separateFullscreenSnapshots.removeValue(forKey: tab.id)
+                        self.windowState.separateFullscreenTabIds.remove(tab.id); self.windowState.unblurredSeparateFullscreenTabIds.remove(tab.id)
+                        self.windowState.revealViewportSeparateFullscreenTabIds.remove(tab.id); self.windowState.separateFullscreenSnapshots.removeValue(forKey: tab.id)
                     }
-                } else if !isActive {
-                    self.windowState.separateFullscreenTabIds.removeAll()
-                    self.windowState.unblurredSeparateFullscreenTabIds.removeAll()
-                    self.windowState.revealViewportSeparateFullscreenTabIds.removeAll()
-                    self.windowState.fadingOutSeparateFullscreenTabIds.removeAll()
-                    self.windowState.separateFullscreenSnapshots.removeAll()
                 }
                 self.syncViewportVisibilityAndRect(force: true)
             }
-        }
+        })
 
-        // Bulletproof traffic-light lock: observe NSView.frameDidChangeNotification on the 3 standard
-        // window buttons so whenever NSThemeFrame snaps them back to default 28pt top-left on any
-        // AppKit layout/popover/focus/titlebar event, we immediately snap them back to Tahoe 52pt center.
-        let buttonTypes: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
-        for type in buttonTypes {
+        // Traffic-light lock on NSView.frameDidChangeNotification (BUG-084)
+        for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
             guard let btn = window.standardWindowButton(type) else { continue }
             btn.postsFrameChangedNotifications = true
-            let obs = nc.addObserver(
-                forName: NSView.frameDidChangeNotification,
-                object: btn,
-                queue: .main
-            ) { [weak self] _ in
+            observers.append(nc.addObserver(forName: NSView.frameDidChangeNotification, object: btn, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self,
-                          !self.isRepositioningTrafficLights,
-                          !self.windowState.isWindowFullscreen
-                    else { return }
+                    guard let self, let win = self.nsWindow, !TrafficLightLayoutHelper.isRepositioning(win), !self.windowState.isWindowFullscreen else { return }
                     self.positionTahoeTrafficLights()
                 }
-            }
-            trafficLightFrameObservers.append(obs)
+            })
         }
     }
 
-    /// Tracks macOS fullscreen menu-bar reveal (top-edge cursor + NSTitlebarContainerView)
-    /// so our Liquid Glass toolbar smoothly shifts down below the menu bar and reveals the 3 traffic lights.
     private func installFullscreenMenuBarRevealMonitorIfNeeded() {
         guard fullscreenRevealMonitor == nil else { return }
         fullscreenRevealMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
-            guard let self,
-                  let win = self.nsWindow,
-                  self.windowState.isWindowFullscreen,
-                  !self.windowState.isTabFullscreen
-            else {
-                return event
-            }
+            guard let self, let win = self.nsWindow, self.windowState.isWindowFullscreen, !self.windowState.isTabFullscreen else { return event }
+            let winH = win.frame.height, menuBarH = SafariMetrics.Fullscreen.toolbarHoverOffsetY
+            let mouseY = event.window === win ? event.locationInWindow.y : (NSEvent.mouseLocation.y - win.frame.origin.y)
+            let titlebarRevealed = win.contentView?.superview?.subviews.contains {
+                NSStringFromClass(type(of: $0)).contains("TitlebarContainer") && !$0.isHidden && $0.frame.height > 4 && $0.frame.minY < winH - 2
+            } ?? false
 
-            let winHeight = win.frame.height
-            let menuBarH = SafariMetrics.Fullscreen.toolbarHoverOffsetY
-            let mouseY = event.window === win
-                ? event.locationInWindow.y
-                : (NSEvent.mouseLocation.y - win.frame.origin.y)
-
-            let titlebarRevealed: Bool = {
-                guard let themeFrame = win.contentView?.superview else { return false }
-                for sub in themeFrame.subviews {
-                    if NSStringFromClass(type(of: sub)).contains("TitlebarContainer") {
-                        return !sub.isHidden && sub.frame.height > 4 && sub.frame.minY < winHeight - 2
-                    }
-                }
-                return false
-            }()
-
-            if mouseY >= winHeight - 4.0 || titlebarRevealed {
-                self.fullscreenRetractTask?.cancel()
-                self.fullscreenRetractTask = nil
+            if mouseY >= winH - 4.0 || titlebarRevealed {
+                self.fullscreenRetractTask?.cancel(); self.fullscreenRetractTask = nil
                 if !self.windowState.isFullscreenMenuBarRevealed || abs(self.windowState.fullscreenMenuBarRevealOffset - menuBarH) > 0.5 {
-                    self.windowState.isFullscreenMenuBarRevealed = true
-                    self.windowState.fullscreenMenuBarRevealOffset = menuBarH
-                    self.scheduleTrafficLightReassert()
+                    self.windowState.isFullscreenMenuBarRevealed = true; self.windowState.fullscreenMenuBarRevealOffset = menuBarH; self.scheduleTrafficLightReassert()
                 }
             } else if self.windowState.isFullscreenMenuBarRevealed {
-                let settings = self.appState.settingsStore.settings
-                let showSeparate = settings.tabBarLayout == .separate
-                    && (settings.alwaysShowTabBar || self.windowState.visibleTabs.count > 1)
-                var topChromeH = SafariMetrics.Toolbar.height
-                if showSeparate { topChromeH += SafariMetrics.TabBar.separateTotalHeight }
-                if self.windowState.isFindBarVisible { topChromeH += SafariMetrics.Overlays.findBarHeight }
-
-                if mouseY < winHeight - (menuBarH + topChromeH + 20.0) {
+                let topH = topChromeHeight(for: self.windowState, app: self.appState, includeReveal: false)
+                if mouseY < winH - (menuBarH + topH + 20.0) {
                     if self.fullscreenRetractTask == nil {
                         self.fullscreenRetractTask = Task { @MainActor [weak self] in
                             try? await Task.sleep(for: .milliseconds(250))
                             guard !Task.isCancelled, let self else { return }
                             self.fullscreenRetractTask = nil
                             if self.windowState.isWindowFullscreen && !self.windowState.isTabFullscreen {
-                                self.windowState.isFullscreenMenuBarRevealed = false
-                                self.windowState.fullscreenMenuBarRevealOffset = 0
+                                self.windowState.isFullscreenMenuBarRevealed = false; self.windowState.fullscreenMenuBarRevealOffset = 0
                             }
                         }
                     }
-                } else {
-                    self.fullscreenRetractTask?.cancel()
-                    self.fullscreenRetractTask = nil
-                }
+                } else { self.fullscreenRetractTask?.cancel(); self.fullscreenRetractTask = nil }
             }
             return event
         }
     }
 
     private func removeFullscreenMenuBarRevealMonitor() {
-        fullscreenRetractTask?.cancel()
-        fullscreenRetractTask = nil
-        if let monitor = fullscreenRevealMonitor {
-            NSEvent.removeMonitor(monitor)
-            fullscreenRevealMonitor = nil
-        }
+        fullscreenRetractTask?.cancel(); fullscreenRetractTask = nil
+        if let m = fullscreenRevealMonitor { NSEvent.removeMonitor(m); fullscreenRevealMonitor = nil }
     }
 
     private func installAddressBarDismissMonitors() {
         mouseEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            guard let self,
-                  let window = self.nsWindow,
-                  self.windowState.isAddressBarFocused,
-                  event.window === window
-            else {
-                return event
-            }
-            if let contentView = window.contentView,
-               let hitView = contentView.hitTest(event.locationInWindow),
-               hitView is FocusAwareURLTextField || hitView is NSTextView
-            {
-                return event
-            }
-
-            let localInHost = self.hostingView.convert(event.locationInWindow, from: nil)
-            let hostHeight = self.hostingView.bounds.height
-            let ptInRoot = CGPoint(
-                x: localInHost.x,
-                y: self.hostingView.isFlipped ? localInHost.y : (hostHeight - localInHost.y)
-            )
+            guard let self, let win = self.nsWindow, self.windowState.isAddressBarFocused, event.window === win else { return event }
+            if let hit = win.contentView?.hitTest(event.locationInWindow), hit is FocusAwareURLTextField || hit is NSTextView { return event }
+            let loc = self.hostingView.convert(event.locationInWindow, from: nil)
+            let pt = CGPoint(x: loc.x, y: self.hostingView.isFlipped ? loc.y : (self.hostingView.bounds.height - loc.y))
             let anchor = self.windowState.addressBarAnchorRect
-            guard anchor.width > 10 && anchor.height > 10 else {
-                return event
-            }
-            let pillHit = anchor.insetBy(dx: -4, dy: -4)
-            let dropdownHit = self.suggestionsDropdownFrame.width > 10
-                ? self.suggestionsDropdownFrame.insetBy(dx: -2, dy: -2)
-                : .null
-
-            if !pillHit.contains(ptInRoot) && !dropdownHit.contains(ptInRoot) {
-                self.dismissAddressBarEditing()
-            }
+            guard anchor.width > 10 && anchor.height > 10 else { return event }
+            let dropHit = self.suggestionsDropdownFrame.width > 10 ? self.suggestionsDropdownFrame.insetBy(dx: -2, dy: -2) : .null
+            if !anchor.insetBy(dx: -4, dy: -4).contains(pt) && !dropHit.contains(pt) { self.dismissAddressBarEditing() }
             return event
         }
-
-        focusObserver = NotificationCenter.default.addObserver(
-            forName: .safariumWebViewDidReceiveFocus,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.windowState.isAddressBarFocused else { return }
-                self.dismissAddressBarEditing()
-            }
-        }
-
-        // Also listen for Chromium's BrowserView::SetFocusToLocationBar posting SafariumReclaimAddressBarFocus
-        // (e.g. menu item or Cmd+L accelerator) so unfocused URL pills immediately enter editing & claim caret.
-        reclaimFocusObserver = NotificationCenter.default.addObserver(
-            forName: .safariumReclaimAddressBarFocus,
-            object: nsWindow,
-            queue: .main
-        ) { [weak self] _ in
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: .safariumWebViewDidReceiveFocus, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in if let self, self.windowState.isAddressBarFocused { self.dismissAddressBarEditing() } }
+        })
+        observers.append(nc.addObserver(forName: .safariumReclaimAddressBarFocus, object: nsWindow, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, let win = self.nsWindow else { return }
-                if self.windowState.isTabOverviewVisible {
-                    self.windowState.isTabOverviewVisible = false
-                }
+                if self.windowState.isTabOverviewVisible { self.windowState.isTabOverviewVisible = false }
                 if !self.windowState.isAddressBarFocused {
                     self.windowState.isAddressBarFocused = true
-                    DispatchQueue.main.async {
-                        NotificationCenter.default.post(name: .safariumReclaimAddressBarFocus, object: win)
-                    }
+                    DispatchQueue.main.async { NotificationCenter.default.post(name: .safariumReclaimAddressBarFocus, object: win) }
                 }
             }
-        }
+        })
     }
 
-    /// Intercepts Safari chrome shortcuts (`Cmd+L`, `Cmd+F`, `Cmd+Shift+L`, `Shift+Cmd+\`, `Cmd+,`)
-    /// before Chromium's default menu/accelerator dispatches `IDC_FOCUS_LOCATION` (which would pop up
-    /// Chromium's hidden `OmniboxPopupView`).
     private func installShortcutKeyMonitor() {
         keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
-            guard let self, let window = self.nsWindow, event.window === window else {
-                return event
-            }
-
-            // Release hold-to-quit HUD when Q or Command is released
-            if event.type == .keyUp {
-                let upKey = event.charactersIgnoringModifiers?.lowercased() ?? ""
-                if upKey == "q" && self.isConfirmQuitHolding {
-                    self.cancelConfirmQuitHold()
-                    return nil
-                }
-                return event
-            }
+            guard let self, let win = self.nsWindow, event.window === win else { return event }
             if event.type == .flagsChanged {
-                if self.isConfirmQuitHolding && !event.modifierFlags.contains(.command) {
-                    self.cancelConfirmQuitHold()
-                }
+                if self.isConfirmQuitHolding && !event.modifierFlags.contains(.command) { self.cancelConfirmQuitHold() }
                 return event
             }
-
+            if event.type == .keyUp {
+                if (event.charactersIgnoringModifiers?.lowercased() ?? "") == "q" && self.isConfirmQuitHolding { self.cancelConfirmQuitHold(); return nil }
+                return event
+            }
+            guard event.type == .keyDown else { return event }
             let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
             let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
-            // Cmd+Q -> optional native Liquid Glass hold-to-quit HUD (off by default, quits immediately when off)
-            if mods == [.command] && key == "q" {
-                if self.appState.settingsStore.settings.confirmBeforeQuitting {
-                    if !self.isConfirmQuitHolding {
-                        self.beginConfirmQuitHold()
+            if mods == [.command] {
+                switch key {
+                case "q": guard self.appState.settingsStore.settings.confirmBeforeQuitting else { return event }
+                    if !self.isConfirmQuitHolding { self.beginConfirmQuitHold() }; return nil
+                case "l": self.windowState.isTabOverviewVisible = false; self.windowState.isAddressBarFocused = true
+                    NotificationCenter.default.post(name: .safariumReclaimAddressBarFocus, object: win); return nil
+                case "f": if self.windowState.activeTab?.isStartPage != true && !self.windowState.isTabOverviewVisible {
+                        self.windowState.isFindBarVisible = true; self.windowState.findBarFocusRequestID = UUID()
+                    }; return nil
+                case ",": self.appState.openSettings(); return nil
+                default: if let n = Int(key), (1...9).contains(n) { self.appState.selectTabByNumber(n, in: self.windowState); return nil }
+                }
+            } else if mods == [.command, .shift] {
+                if key == "l" { self.windowState.isSidebarVisible.toggle(); return nil }
+                if key == "\\" || key == "|" {
+                    if !self.windowState.isTabOverviewVisible {
+                        self.appState.dismissAddressBarFocus(in: self.windowState); self.appState.captureActiveTabThumbnail(in: self.windowState)
                     }
-                    return nil
+                    self.windowState.isTabOverviewVisible.toggle(); return nil
                 }
-                return event
-            }
-            // Cmd+L -> focus SafariumUI Address Bar (never Chromium hidden Omnibox)
-            if mods == [.command] && key == "l" {
-                self.windowState.isTabOverviewVisible = false
-                self.windowState.isAddressBarFocused = true
-                NotificationCenter.default.post(name: .safariumReclaimAddressBarFocus, object: window)
-                return nil
-            }
-            // Cmd+F -> open & focus SafariumUI Find Bar (on non-StartPage tabs)
-            if mods == [.command] && key == "f" {
-                if self.windowState.activeTab?.isStartPage != true && !self.windowState.isTabOverviewVisible {
-                    self.windowState.isFindBarVisible = true
-                    self.windowState.findBarFocusRequestID = UUID()
-                }
-                return nil
-            }
-            // Cmd+Shift+L -> toggle Floating Liquid Glass Sidebar
-            if mods == [.command, .shift] && key == "l" {
-                self.windowState.isSidebarVisible.toggle()
-                return nil
-            }
-            // Shift+Cmd+\ -> toggle Tab Overview
-            if mods == [.command, .shift] && (key == "\\" || key == "|") {
-                if !self.windowState.isTabOverviewVisible {
-                    self.appState.dismissAddressBarFocus(in: self.windowState)
-                    self.appState.captureActiveTabThumbnail(in: self.windowState)
-                }
-                self.windowState.isTabOverviewVisible.toggle()
-                return nil
-            }
-            // Cmd+, -> open Safarium Settings
-            if mods == [.command] && key == "," {
-                self.appState.openSettings()
-                return nil
-            }
-            // Cmd+1..9 -> switch tab synchronously on both SwiftUI pill & Chromium on the exact same frame
-            if mods == [.command], let num = Int(key), (1...9).contains(num) {
-                self.appState.selectTabByNumber(num, in: self.windowState)
-                return nil
             }
             return event
         }
     }
 
     private func beginConfirmQuitHold() {
-        cancelConfirmQuitHold()
-        isConfirmQuitHolding = true
-        windowState.confirmQuitProgress = 0.0
-        windowState.isConfirmQuitHUDVisible = true
-
-        let duration: TimeInterval = 0.70
-        let startTime = CACurrentMediaTime()
+        cancelConfirmQuitHold(); isConfirmQuitHolding = true; windowState.confirmQuitProgress = 0; windowState.isConfirmQuitHUDVisible = true
+        let start = CACurrentMediaTime()
         confirmQuitHoldTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self, self.isConfirmQuitHolding else { return }
-                let elapsed = CACurrentMediaTime() - startTime
-                let progress = min(1.0, max(0.0, elapsed / duration))
-                self.windowState.confirmQuitProgress = progress
-                if progress >= 1.0 {
-                    self.isConfirmQuitHolding = false
-                    self.windowState.isConfirmQuitHUDVisible = false
-                    NSApp.terminate(nil)
-                    return
-                }
+                let p = min(1.0, max(0.0, (CACurrentMediaTime() - start) / 0.70))
+                self.windowState.confirmQuitProgress = p
+                if p >= 1.0 { self.isConfirmQuitHolding = false; self.windowState.isConfirmQuitHUDVisible = false; NSApp.terminate(nil); return }
                 try? await Task.sleep(for: .milliseconds(16))
             }
         }
     }
 
     private func cancelConfirmQuitHold() {
-        confirmQuitHoldTask?.cancel()
-        confirmQuitHoldTask = nil
-        if isConfirmQuitHolding {
-            isConfirmQuitHolding = false
-        }
-        if windowState.isConfirmQuitHUDVisible {
-            windowState.isConfirmQuitHUDVisible = false
-        }
-        if windowState.confirmQuitProgress != 0 {
-            windowState.confirmQuitProgress = 0
-        }
+        confirmQuitHoldTask?.cancel(); confirmQuitHoldTask = nil
+        if isConfirmQuitHolding { isConfirmQuitHolding = false }
+        if windowState.isConfirmQuitHUDVisible { windowState.isConfirmQuitHUDVisible = false }
+        if windowState.confirmQuitProgress != 0 { windowState.confirmQuitProgress = 0 }
     }
 
     private func dismissAddressBarEditing() {
         guard windowState.isAddressBarFocused else { return }
-        appState.dismissAddressBarFocus(in: windowState)
-        suggestionsDropdownFrame = .zero
-        if let win = nsWindow, let first = win.firstResponder, first is NSTextView || first is NSTextField {
-            win.makeFirstResponder(nil)
-        }
+        appState.dismissAddressBarFocus(in: windowState); suggestionsDropdownFrame = .zero
+        if let win = nsWindow, let first = win.firstResponder, first is NSTextView || first is NSTextField { win.makeFirstResponder(nil) }
     }
 
-    /// Computes exact top-left DIP viewport bounds for Chromium's `ContentsWebView`
-    /// from the window's contentView + current Liquid Glass chrome geometry, so navigation
-    /// from Start Page (`Cmd+L` + `Return`) immediately shows the webpage without waiting
-    /// for SwiftUI to mount `CEFWebViewContainer` or for a resize/sidebar toggle.
     func computeViewportRect() -> CGRect {
-        let contentBounds = nsWindow?.contentView?.bounds ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
-        // HTML5 video/content fullscreen: 100% edge-to-edge full-bleed (0pt top inset, 0pt sidebar offset)
-        if windowState.isTabFullscreen {
-            return CGRect(x: 0, y: 0, width: max(1, contentBounds.width), height: max(1, contentBounds.height))
-        }
-        // Both windowed mode and Browser Window Fullscreen keep the toolbar always visible at the top
-        let settings = appState.settingsStore.settings
-        let showSeparate = settings.tabBarLayout == .separate
-            && (settings.alwaysShowTabBar || windowState.visibleTabs.count > 1)
-        var topChromeH = SafariMetrics.Toolbar.height
-        if showSeparate {
-            topChromeH += SafariMetrics.TabBar.separateTotalHeight
-        }
-        if windowState.isFindBarVisible {
-            topChromeH += SafariMetrics.Overlays.findBarHeight
-        }
-        let leftOffset: CGFloat = windowState.isSidebarVisible
-            ? (SafariMetrics.Sidebar.defaultWidth + SafariMetrics.Sidebar.outerInset + 8)
-            : 0
-        let width = max(1, contentBounds.width - leftOffset)
-        let height = max(1, contentBounds.height - topChromeH)
-        return CGRect(x: leftOffset, y: topChromeH, width: width, height: height)
+        let cb = nsWindow?.contentView?.bounds ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
+        if windowState.isTabFullscreen { return CGRect(x: 0, y: 0, width: max(1, cb.width), height: max(1, cb.height)) }
+        let topH = topChromeHeight(for: windowState, app: appState, includeReveal: true)
+        let leftX: CGFloat = windowState.isSidebarVisible ? (SafariMetrics.Sidebar.defaultWidth + SafariMetrics.Sidebar.outerInset + 8) : 0
+        return CGRect(x: leftX, y: topH, width: max(1, cb.width - leftX), height: max(1, cb.height - topH))
     }
-
-    private var lastViewportHiddenState: Bool?
 
     private func scheduleTrafficLightReassert() {
         positionTahoeTrafficLights()
-        DispatchQueue.main.async { [weak self] in
-            self?.positionTahoeTrafficLights()
-        }
+        DispatchQueue.main.async { [weak self] in self?.positionTahoeTrafficLights() }
     }
 
     func syncViewportVisibilityAndRect(force: Bool = false) {
-        let activeTab = windowState.activeTab
-        let activeIsStartPage = activeTab?.isStartPage ?? true
-        let activeTabReady: Bool
-        if let handle = activeTab?.engineHandle {
-            activeTabReady = adapter.isTabReadyToRevealViewport(handle)
-        } else {
-            activeTabReady = false
-        }
-        let shouldHideWebContents = activeIsStartPage
-            || !activeTabReady
-            || windowState.isTabOverviewVisible
-            || windowState.isCustomizeToolbarPresented
-            || windowState.shouldHideViewportForSeparateFullscreen
-        let visibilityChanged = (lastViewportHiddenState != shouldHideWebContents)
-        lastViewportHiddenState = shouldHideWebContents
-
-        if shouldHideWebContents {
-            adapter.setViewportForceHidden(true, for: browserId)
-        } else {
+        let tab = windowState.activeTab, ready = tab?.engineHandle.map { adapter.isTabReadyToRevealViewport($0) } ?? false
+        let hide = (tab?.isStartPage ?? true) || !ready || windowState.isTabOverviewVisible || windowState.isCustomizeToolbarPresented || windowState.shouldHideViewportForSeparateFullscreen
+        let changed = (lastViewportHiddenState != hide); lastViewportHiddenState = hide
+        if hide { adapter.setViewportForceHidden(true, for: browserId) }
+        else {
             adapter.setViewportForceHidden(false, for: browserId)
-            let targetRect: CGRect
-            if windowState.isTabFullscreen {
-                targetRect = computeViewportRect()
-            } else {
-                targetRect = adapter.currentAnchorViewportRect(for: browserId) ?? computeViewportRect()
-            }
-            adapter.pushFallbackViewportRect(targetRect, visible: true, for: browserId, force: force)
+            let useComp = windowState.isTabFullscreen || (windowState.isWindowFullscreen && windowState.isFullscreenMenuBarRevealed)
+            let rect = useComp ? computeViewportRect() : (adapter.currentAnchorViewportRect(for: browserId) ?? computeViewportRect())
+            adapter.pushFallbackViewportRect(rect, visible: true, for: browserId, force: force)
         }
-
-        // Re-assert Tahoe traffic lights whenever Start Page <-> webpage visibility transitions
-        // so NSThemeFrame subview re-ordering can never snap them back to default 28pt top-left.
-        if visibilityChanged || force {
-            scheduleTrafficLightReassert()
-        }
+        if changed || force { scheduleTrafficLightReassert() }
     }
 
-    /// Ensures Chromium's `WebContentsViewCocoa` hides cleanly whenever full-bleed SwiftUI overlays
-    /// (Start Page, Tab Overview, Customize Toolbar Sheet) take over the viewport, and immediately
-    /// reveals it with exact DIP bounds whenever a webpage becomes active.
     private func installViewportOcclusionObservers() {
-        let syncOcclusion = { [weak self] in
-            self?.syncViewportVisibilityAndRect(force: false)
-        }
-
-        windowState.$isTabOverviewVisible
-            .removeDuplicates()
-            .sink { [weak self] visible in
-                self?.syncViewportVisibilityAndRect(force: !visible)
-            }
-            .store(in: &cancellables)
-
-        windowState.$isCustomizeToolbarPresented
-            .removeDuplicates()
-            .sink { [weak self] presented in
-                self?.syncViewportVisibilityAndRect(force: !presented)
-            }
-            .store(in: &cancellables)
-
-        windowState.$isSidebarVisible
-            .removeDuplicates()
-            .sink { _ in syncOcclusion() }
-            .store(in: &cancellables)
-
-        windowState.$isWindowFullscreen
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.syncViewportVisibilityAndRect(force: true)
-            }
-            .store(in: &cancellables)
-
-        windowState.$isTabFullscreen
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.syncViewportVisibilityAndRect(force: true)
-            }
-            .store(in: &cancellables)
-
-        windowState.$separateFullscreenTabIds
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.syncViewportVisibilityAndRect(force: true)
-            }
-            .store(in: &cancellables)
-
-        windowState.$revealViewportSeparateFullscreenTabIds
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.syncViewportVisibilityAndRect(force: true)
-            }
-            .store(in: &cancellables)
-
-        windowState.$isFindBarVisible
-            .removeDuplicates()
-            .sink { _ in syncOcclusion() }
-            .store(in: &cancellables)
-
-        windowState.$activeTabId
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.syncViewportVisibilityAndRect(force: true)
-            }
-            .store(in: &cancellables)
-
-        windowState.$tabs
-            .sink { _ in syncOcclusion() }
-            .store(in: &cancellables)
-
-        appState.settingsStore.$settings
-            .sink { _ in syncOcclusion() }
-            .store(in: &cancellables)
-
-        syncOcclusion()
+        let forceSync: () -> Void = { [weak self] in self?.syncViewportVisibilityAndRect(force: true) }
+        let softSync: () -> Void = { [weak self] in self?.syncViewportVisibilityAndRect(force: false) }
+        windowState.$isTabOverviewVisible.removeDuplicates().sink { [weak self] v in self?.syncViewportVisibilityAndRect(force: !v) }.store(in: &cancellables)
+        windowState.$isCustomizeToolbarPresented.removeDuplicates().sink { [weak self] p in self?.syncViewportVisibilityAndRect(force: !p) }.store(in: &cancellables)
+        for p in [
+            windowState.$isSidebarVisible.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            windowState.$isFindBarVisible.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            windowState.$tabs.map { _ in () }.eraseToAnyPublisher(),
+            appState.settingsStore.$settings.map { _ in () }.eraseToAnyPublisher()
+        ] { p.sink { _ in softSync() }.store(in: &cancellables) }
+        for p in [
+            windowState.$isWindowFullscreen.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            windowState.$isTabFullscreen.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            windowState.$isFullscreenMenuBarRevealed.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            windowState.$fullscreenMenuBarRevealOffset.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            windowState.$separateFullscreenTabIds.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            windowState.$revealViewportSeparateFullscreenTabIds.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            windowState.$activeTabId.removeDuplicates().map { _ in () }.eraseToAnyPublisher()
+        ] { p.sink { _ in forceSync() }.store(in: &cancellables) }
+        softSync()
     }
 }
 
-// MARK: - Singleton Native UI Coordinator (Called by Chromium via SafariumUIAPI)
+// MARK: - Singleton Native UI Coordinator
 
 @MainActor
 private final class SafariumNativeUIController: NSObject {
     static var shared: SafariumNativeUIController?
-
     let settingsStore: SettingsStore
     let adapter: NativeChromiumEngineAdapter
     let appState: AppState
-
     private var hostsByBrowserId: [SafariumBrowserId: NativeBrowserWindowHost] = [:]
     private var browserIdByWindowId: [UUID: SafariumBrowserId] = [:]
     private var settingsWindowController: SettingsWindowController?
-    private let manageExtensionsMenuTag = 0x53414645 // "SAFE"
+    private var terminateObserver: NSObjectProtocol?
+    private let manageExtensionsMenuTag = 0x53414645
 
-    @objc private func handleManageExtensionsMenuAction(_ sender: Any?) {
-        appState.openExtensionsPage()
-    }
+    @objc private func handleManageExtensionsMenuAction(_ sender: Any?) { appState.openExtensionsPage() }
 
-    /// Ensures the macOS top menu bar App menu contains `管理扩展...` right below `设置...`
-    /// so users can always reach `chrome://extensions` even when no extension icon is pinned.
     private func installManageExtensionsMenuItemIfNeeded() {
-        guard let mainMenu = NSApp.mainMenu,
-              let appSubmenu = mainMenu.items.first?.submenu
-        else { return }
-        if appSubmenu.item(withTag: manageExtensionsMenuTag) != nil { return }
-        // Avoid duplicating if Chromium's native menu already added it
-        if appSubmenu.items.contains(where: { $0.title == "管理扩展..." || $0.title == "管理扩展…" || $0.title == "Manage Extensions..." }) {
-            return
-        }
-        let item = NSMenuItem(
-            title: "管理扩展...",
-            action: #selector(handleManageExtensionsMenuAction(_:)),
-            keyEquivalent: ""
-        )
-        item.target = self
-        item.tag = manageExtensionsMenuTag
-
-        // Insert directly below Settings / Preferences (Cmd+,)
-        if let settingsIdx = appSubmenu.items.firstIndex(where: { $0.keyEquivalent == "," }) {
-            appSubmenu.insertItem(item, at: settingsIdx + 1)
-        } else {
-            appSubmenu.insertItem(item, at: min(2, appSubmenu.items.count))
-        }
+        guard let sub = NSApp.mainMenu?.items.first?.submenu, sub.item(withTag: manageExtensionsMenuTag) == nil,
+              !sub.items.contains(where: { $0.title == "管理扩展..." || $0.title == "管理扩展…" || $0.title == "Manage Extensions..." }) else { return }
+        let item = NSMenuItem(title: "管理扩展...", action: #selector(handleManageExtensionsMenuAction(_:)), keyEquivalent: "")
+        item.target = self; item.tag = manageExtensionsMenuTag
+        sub.insertItem(item, at: sub.items.firstIndex(where: { $0.keyEquivalent == "," }).map { $0 + 1 } ?? min(2, sub.items.count))
     }
 
     init(hostAPI: SafariumHostAPI) {
-        self.settingsStore = SettingsStore()
-        self.adapter = NativeChromiumEngineAdapter(hostAPI: hostAPI)
-        self.appState = AppState(engine: adapter, settingsStore: settingsStore)
+        let store = SettingsStore(), eng = NativeChromiumEngineAdapter(hostAPI: hostAPI), state = AppState(engine: eng, settingsStore: store)
+        self.settingsStore = store; self.adapter = eng; self.appState = state
         super.init()
+        store.applyAppAppearance(); try? eng.initialize(configuration: store.makeEngineConfiguration())
 
-        settingsStore.applyAppAppearance()
-        try? adapter.initialize(configuration: settingsStore.makeEngineConfiguration())
-
-        appState.onOpenNewWindow = { [weak self] isPrivate, initialURL in
-            guard let self else {
-                return AppState(engine: self!.adapter, settingsStore: self!.settingsStore)
-                    .registerWindow(isPrivate: isPrivate, initialURL: initialURL)
-            }
-            if let createWin = self.adapter.hostAPI.create_browser_window {
-                let bId: SafariumBrowserId
-                if let url = initialURL, !url.isEmpty {
-                    bId = url.withCString { createWin(isPrivate, $0) }
-                } else {
-                    bId = createWin(isPrivate, nil)
-                }
-                if let existing = self.hostsByBrowserId[bId] {
-                    return existing.windowState
-                }
-            }
-            return self.appState.registerWindow(isPrivate: isPrivate, initialURL: initialURL)
+        terminateObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            PersistenceManager.shared.flushSync()
         }
 
-        appState.onOpenSettingsWindow = { [weak self] pane in
-            guard let self else { return }
-            if self.settingsWindowController == nil {
-                self.settingsWindowController = SettingsWindowController(appState: self.appState)
+        state.onOpenNewWindow = { [weak self, weak state] isPrivate, initialURL in
+            if let self {
+                if let createWin = self.adapter.hostAPI.create_browser_window {
+                    let bId = (initialURL?.isEmpty == false)
+                        ? (initialURL ?? "").withCString { createWin(isPrivate, $0) }
+                        : createWin(isPrivate, nil)
+                    if let existing = self.hostsByBrowserId[bId] { return existing.windowState }
+                }
+                return self.appState.registerWindow(isPrivate: isPrivate, initialURL: initialURL)
             }
+            return (state ?? AppState(engine: eng, settingsStore: store)).registerWindow(isPrivate: isPrivate, initialURL: initialURL)
+        }
+        state.onOpenSettingsWindow = { [weak self] pane in
+            guard let self else { return }
+            if self.settingsWindowController == nil { self.settingsWindowController = SettingsWindowController(appState: self.appState) }
             self.settingsWindowController?.show(pane: pane)
         }
-
-        appState.onWindowShouldClose = { [weak self] windowId in
-            guard let self, let bId = self.browserIdByWindowId[windowId] else { return }
+        state.onWindowShouldClose = { [weak self] winId in
+            guard let self, let bId = self.browserIdByWindowId[winId] else { return }
             self.adapter.hostAPI.close_browser_window?(bId)
         }
-
-        // Push live Chrome ToolbarActionsModel updates into AppState & BrowserWindowState
-        adapter.onExtensionsUpdated = { [weak self] browserId, actions in
+        eng.onExtensionsUpdated = { [weak self] bId, actions in
             guard let self else { return }
-            if let host = self.hostsByBrowserId[browserId] {
-                self.appState.updateNativeExtensions(actions, for: host.windowState)
-            } else if let firstHost = self.hostsByBrowserId.values.first {
-                self.appState.updateNativeExtensions(actions, for: firstHost.windowState)
-            } else {
-                self.appState.nativeExtensions = actions
-            }
+            if let host = self.hostsByBrowserId[bId] ?? self.hostsByBrowserId.values.first { self.appState.updateNativeExtensions(actions, for: host.windowState) }
+            else { self.appState.nativeExtensions = actions }
         }
-
-        // Immediately sync viewport visibility & DIP bounds when a real webpage navigation starts or tab switches
-        adapter.onActiveWebpageNavigation = { [weak self] browserId in
-            self?.hostsByBrowserId[browserId]?.syncViewportVisibilityAndRect(force: true)
+        eng.onActiveWebpageNavigation = { [weak self] bId in self?.hostsByBrowserId[bId]?.syncViewportVisibilityAndRect(force: true) }
+        state.onTriggerNativeExtensionAction = { [weak self] winId, extId, anchor in
+            guard let self, let bId = self.browserIdByWindowId[winId] else { return }
+            self.adapter.triggerExtensionAction(browserId: bId, extensionId: extId, anchorRectInWindowTopLeft: Self.clampAnchorRect(anchor, in: self.hostsByBrowserId[bId]?.nsWindow))
         }
-
-        // Trigger real chrome.action popups anchored directly underneath the clicked SwiftUI toolbar button
-        appState.onTriggerNativeExtensionAction = { [weak self] windowId, extensionId, anchorInWindow in
-            guard let self, let bId = self.browserIdByWindowId[windowId] else { return }
-            let clampedRect = Self.clampAnchorRect(anchorInWindow, in: self.hostsByBrowserId[bId]?.nsWindow)
-            self.adapter.triggerExtensionAction(
-                browserId: bId,
-                extensionId: extensionId,
-                anchorRectInWindowTopLeft: clampedRect
-            )
+        state.onOpenChromeWebStore = { [weak self] winId in
+            guard let self, let bId = self.browserIdByWindowId[winId] else { return }; self.adapter.openChromeWebStore(in: bId)
         }
-
-        appState.onOpenChromeWebStore = { [weak self] windowId in
-            guard let self, let bId = self.browserIdByWindowId[windowId] else { return }
-            self.adapter.openChromeWebStore(in: bId)
+        state.onOpenExtensionsPage = { [weak self] winId in
+            guard let self, let bId = self.browserIdByWindowId[winId] else { return }; self.adapter.openExtensionsPage(in: bId)
         }
-
-        appState.onOpenExtensionsPage = { [weak self] windowId in
-            guard let self, let bId = self.browserIdByWindowId[windowId] else { return }
-            self.adapter.openExtensionsPage(in: bId)
+        state.onSetNativeExtensionEnabled = { [weak self] winId, extId, enabled in
+            guard let self, let bId = self.browserIdByWindowId[winId] else { return }; self.adapter.setExtensionEnabled(enabled, extensionId: extId, in: bId)
         }
-
-        appState.onSetNativeExtensionEnabled = { [weak self] windowId, extensionId, enabled in
-            guard let self, let bId = self.browserIdByWindowId[windowId] else { return }
-            self.adapter.setExtensionEnabled(enabled, extensionId: extensionId, in: bId)
-        }
-
-        appState.onUninstallNativeExtension = { [weak self] windowId, extensionId in
-            guard let self, let bId = self.browserIdByWindowId[windowId] else { return }
-            self.adapter.uninstallExtension(extensionId: extensionId, in: bId)
+        state.onUninstallNativeExtension = { [weak self] winId, extId in
+            guard let self, let bId = self.browserIdByWindowId[winId] else { return }; self.adapter.uninstallExtension(extensionId: extId, in: bId)
         }
     }
 
-    /// Ensures the SwiftUI `"SafariWindowRoot"` top-left DIP anchor rect is valid and within
-    /// Chromium's window content bounds before calling `trigger_extension_action`.
-    private static func clampAnchorRect(_ rect: CGRect, in window: NSWindow?) -> CGRect {
-        let contentBounds = window?.contentView?.bounds ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
-        if rect.width <= 1 || rect.height <= 1 {
-            // Sensible top-right toolbar fallback if caller passed .zero
-            return CGRect(x: max(16, contentBounds.width - 180), y: 8, width: 36, height: 36)
-        }
-        let x = max(0, min(rect.origin.x, max(0, contentBounds.width - rect.width)))
-        let y = max(0, min(rect.origin.y, max(0, contentBounds.height - rect.height)))
-        return CGRect(x: x, y: y, width: rect.width, height: rect.height)
+    private static func clampAnchorRect(_ r: CGRect, in win: NSWindow?) -> CGRect {
+        let cb = win?.contentView?.bounds ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
+        if r.width <= 1 || r.height <= 1 { return CGRect(x: max(16, cb.width - 180), y: 8, width: 36, height: 36) }
+        return CGRect(x: max(0, min(r.origin.x, max(0, cb.width - r.width))), y: max(0, min(r.origin.y, max(0, cb.height - r.height))), width: r.width, height: r.height)
     }
 
-    // MARK: - Browser Lifecycle
-
-    func onEngineReady(_ info: SafariumEngineInfo) {
-        adapter.handleEngineReady(info)
-    }
+    func onEngineReady(_ info: SafariumEngineInfo) { adapter.handleEngineReady(info) }
 
     func onBrowserCreated(browserId: SafariumBrowserId, nsWindow: NSWindow, isPrivate: Bool) {
-        if hostsByBrowserId[browserId] != nil { return }
+        guard hostsByBrowserId[browserId] == nil else { return }
         adapter.activeBrowserId = browserId
-
-        // Create an empty windowState (tabs will populate cleanly via on_tab_inserted or default Start Page)
         let winState = BrowserWindowState(isPrivate: isPrivate, appState: appState)
-        appState.windows.append(winState)
-        appState.activeWindowId = winState.id
-        browserIdByWindowId[winState.id] = browserId
-
-        let host = NativeBrowserWindowHost(
-            browserId: browserId,
-            nsWindow: nsWindow,
-            appState: appState,
-            windowState: winState,
-            adapter: adapter
-        )
-        hostsByBrowserId[browserId] = host
-        adapter.refreshExtensions(for: browserId)
-        installManageExtensionsMenuItemIfNeeded()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.installManageExtensionsMenuItemIfNeeded()
-        }
+        appState.windows.append(winState); appState.activeWindowId = winState.id; browserIdByWindowId[winState.id] = browserId
+        hostsByBrowserId[browserId] = NativeBrowserWindowHost(browserId: browserId, nsWindow: nsWindow, appState: appState, windowState: winState, adapter: adapter)
+        adapter.refreshExtensions(for: browserId); installManageExtensionsMenuItemIfNeeded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.installManageExtensionsMenuItemIfNeeded() }
     }
 
     func onBrowserClosing(browserId: SafariumBrowserId) {
         guard let host = hostsByBrowserId.removeValue(forKey: browserId) else { return }
-        browserIdByWindowId.removeValue(forKey: host.windowState.id)
-        adapter.activeHostTabIdByBrowser.removeValue(forKey: browserId)
-        host.teardown()
-        appState.unregisterWindow(host.windowState)
-        if adapter.activeBrowserId == browserId {
-            adapter.activeBrowserId = hostsByBrowserId.keys.first ?? 0
-        }
+        browserIdByWindowId.removeValue(forKey: host.windowState.id); adapter.activeHostTabIdByBrowser.removeValue(forKey: browserId)
+        host.teardown(); appState.unregisterWindow(host.windowState)
+        if adapter.activeBrowserId == browserId { adapter.activeBrowserId = hostsByBrowserId.keys.first ?? 0 }
     }
 
-    func onBrowserFocusChanged(browserId: SafariumBrowserId, isKey: Bool) {
-        hostsByBrowserId[browserId]?.handleFocusChanged(isKey: isKey)
-    }
+    func onBrowserFocusChanged(browserId: SafariumBrowserId, isKey: Bool) { hostsByBrowserId[browserId]?.handleFocusChanged(isKey: isKey) }
 
-    // MARK: - TabStripModel Sync
-
-    func onTabInserted(
-        browserId: SafariumBrowserId,
-        tabId: SafariumTabId,
-        index: Int,
-        isActive: Bool,
-        isPinned: Bool,
-        initialURL: String
-    ) {
+    func onTabInserted(browserId: SafariumBrowserId, tabId: SafariumTabId, index: Int, isActive: Bool, isPinned: Bool, initialURL: String) {
         guard let host = hostsByBrowserId[browserId] else { return }
-        let win = host.windowState
-
-        adapter.isSyncingFromHost = true
-        defer { adapter.isSyncingFromHost = false }
-
-        let displayURL: String
-        if NativeChromiumEngineAdapter.isNativeNewTabURL(initialURL) {
-            displayURL = SafariumURL.startPage
-        } else {
-            displayURL = initialURL
-        }
-
+        let win = host.windowState; adapter.isSyncingFromHost = true; defer { adapter.isSyncingFromHost = false }
+        let displayURL = NativeChromiumEngineAdapter.isNativeNewTabURL(initialURL) ? SafariumURL.startPage : initialURL
         let reg = adapter.registerHostTab(browserId: browserId, tabId: tabId, initialURL: displayURL)
-        if isActive {
-            adapter.activeHostTabIdByBrowser[browserId] = tabId
-        }
-        // When SwiftUI (`AppState.createTab` or `AppState.navigate` on an engineHandle==nil Start Page tab)
-        // initiated `hostAPI.create_tab`, SwiftUI already owns the TabItem slot — never insert a duplicate!
-        if adapter.isCreatingEngineTabFromSwift {
+        if isActive { adapter.activeHostTabIdByBrowser[browserId] = tabId }
+        if adapter.isCreatingEngineTabFromSwift { return }
+        if let idx = win.tabs.firstIndex(where: { $0.engineHandle == reg.handle }) {
+            appState.registerNativeEngineHandle(reg.handle, windowId: win.id, tabId: win.tabs[idx].id); win.tabs[idx].isPinned = isPinned
+            if isActive { win.activeTabId = win.tabs[idx].id; win.selectedTabGroupId = win.tabs[idx].groupId }
             return
         }
-        if let existingIdx = win.tabs.firstIndex(where: { $0.engineHandle == reg.handle }) {
-            appState.registerNativeEngineHandle(reg.handle, windowId: win.id, tabId: win.tabs[existingIdx].id)
-            win.tabs[existingIdx].isPinned = isPinned
-            if isActive { win.activeTabId = win.tabs[existingIdx].id }
-            return
-        }
-
-        let tab = TabItem(
-            engineHandle: reg.handle,
-            urlString: displayURL,
-            title: SafariumURL.isStartPage(displayURL) ? "起始页" : "",
-            isPinned: isPinned,
-            isPrivate: win.isPrivate
-        )
-        let clampedIndex = max(0, min(index, win.tabs.count))
-        win.tabs.insert(tab, at: clampedIndex)
-        appState.registerNativeEngineHandle(reg.handle, windowId: win.id, tabId: tab.id)
+        let tab = TabItem(engineHandle: reg.handle, urlString: displayURL, title: SafariumURL.isStartPage(displayURL) ? "起始页" : "", isPinned: isPinned, isPrivate: win.isPrivate, groupId: win.selectedTabGroupId)
+        win.tabs.insert(tab, at: max(0, min(index, win.tabs.count))); appState.registerNativeEngineHandle(reg.handle, windowId: win.id, tabId: tab.id)
         if isActive || win.activeTabId == nil {
             win.activeTabId = tab.id
             if SafariumURL.isStartPage(displayURL) && win.tabs.count == 1 {
-                win.isAddressBarFocused = true
-                adapter.setViewportForceHidden(true, for: browserId)
+                win.isAddressBarFocused = true; adapter.setViewportForceHidden(true, for: browserId)
             } else if !SafariumURL.isStartPage(displayURL) {
-                // Direct URL launch (e.g. CLI URL): immediately unhide & push initial viewport rect
                 adapter.setViewportForceHidden(false, for: browserId)
-                if let winBounds = host.nsWindow?.contentView?.bounds, winBounds.width > 10, winBounds.height > 60 {
+                if let b = host.nsWindow?.contentView?.bounds, b.width > 10, b.height > 60 {
                     let topH = SafariMetrics.Toolbar.height
-                    let rect = CGRect(x: 0, y: topH, width: winBounds.width, height: max(1, winBounds.height - topH))
-                    adapter.pushFallbackViewportRect(rect, visible: true, for: browserId)
+                    adapter.pushFallbackViewportRect(CGRect(x: 0, y: topH, width: b.width, height: max(1, b.height - topH)), visible: true, for: browserId)
                 }
             }
         }
@@ -1170,280 +531,100 @@ private final class SafariumNativeUIController: NSObject {
 
     func onTabActivated(browserId: SafariumBrowserId, oldTabId: SafariumTabId, newTabId: SafariumTabId, newIndex: Int) {
         guard let host = hostsByBrowserId[browserId] else { return }
-        let win = host.windowState
-        adapter.activeHostTabIdByBrowser[browserId] = newTabId
-
-        adapter.isSyncingFromHost = true
-        defer { adapter.isSyncingFromHost = false }
-
-        if let handle = adapter.handle(forTabId: newTabId),
-           let tab = win.tabs.first(where: { $0.engineHandle == handle })
-        {
+        let win = host.windowState; adapter.activeHostTabIdByBrowser[browserId] = newTabId
+        adapter.isSyncingFromHost = true; defer { adapter.isSyncingFromHost = false }
+        if let handle = adapter.handle(forTabId: newTabId), let tab = win.tabs.first(where: { $0.engineHandle == handle }) {
             win.activeTabId = tab.id
-            if tab.isStartPage {
-                adapter.setViewportForceHidden(true, for: browserId)
-            } else {
-                adapter.showTab(handle)
-                host.syncViewportVisibilityAndRect(force: true)
-            }
+            if win.selectedTabGroupId != tab.groupId { win.selectedTabGroupId = tab.groupId }
+            if tab.isStartPage { adapter.setViewportForceHidden(true, for: browserId) }
+            else { adapter.showTab(handle); host.syncViewportVisibilityAndRect(force: true) }
         }
     }
 
     func onTabMoved(browserId: SafariumBrowserId, tabId: SafariumTabId, fromIndex: Int, toIndex: Int) {
         guard let host = hostsByBrowserId[browserId] else { return }
-        let win = host.windowState
-        guard fromIndex >= 0, fromIndex < win.tabs.count else { return }
-        let item = win.tabs.remove(at: fromIndex)
-        let dest = max(0, min(toIndex, win.tabs.count))
-        win.tabs.insert(item, at: dest)
+        let win = host.windowState; guard fromIndex >= 0, fromIndex < win.tabs.count else { return }
+        let item = win.tabs.remove(at: fromIndex); win.tabs.insert(item, at: max(0, min(toIndex, win.tabs.count)))
     }
 
     func onTabRemoved(browserId: SafariumBrowserId, tabId: SafariumTabId, oldIndex: Int) {
         guard let host = hostsByBrowserId[browserId] else { return }
-        let win = host.windowState
-
-        adapter.isSyncingFromHost = true
-        defer { adapter.isSyncingFromHost = false }
-
+        let win = host.windowState; adapter.isSyncingFromHost = true; defer { adapter.isSyncingFromHost = false }
         if let handle = adapter.unregisterHostTab(tabId: tabId) {
             appState.unregisterNativeEngineHandle(handle)
             if let idx = win.tabs.firstIndex(where: { $0.engineHandle == handle }) {
-                let removedId = win.tabs[idx].id
+                let removedId = win.tabs[idx].id, visPos = win.visibleTabs.firstIndex(where: { $0.id == removedId }) ?? 0
+                appState.setThumbnail(nil, for: removedId)
+                win.separateFullscreenTabIds.remove(removedId); win.unblurredSeparateFullscreenTabIds.remove(removedId)
+                win.revealViewportSeparateFullscreenTabIds.remove(removedId); win.separateFullscreenSnapshots.removeValue(forKey: removedId)
                 win.tabs.remove(at: idx)
-                if win.activeTabId == removedId {
-                    win.activeTabId = win.tabs.isEmpty ? nil : win.tabs[min(idx, win.tabs.count - 1)].id
+                if win.activeTabId == removedId || win.activeTabId == nil {
+                    let remVis = win.visibleTabs
+                    win.activeTabId = !remVis.isEmpty ? remVis[min(visPos, remVis.count - 1)].id : (win.tabs.isEmpty ? nil : win.tabs[min(idx, win.tabs.count - 1)].id)
+                    win.selectedTabGroupId = win.activeTab?.groupId
                 }
             }
         }
     }
 
     func onTabPinnedChanged(browserId: SafariumBrowserId, tabId: SafariumTabId, isPinned: Bool) {
-        guard let host = hostsByBrowserId[browserId],
-              let handle = adapter.handle(forTabId: tabId),
-              let idx = host.windowState.tabs.firstIndex(where: { $0.engineHandle == handle })
-        else { return }
+        guard let host = hostsByBrowserId[browserId], let handle = adapter.handle(forTabId: tabId),
+              let idx = host.windowState.tabs.firstIndex(where: { $0.engineHandle == handle }) else { return }
         host.windowState.tabs[idx].isPinned = isPinned
     }
 
     func onShutdown() {
-        for host in hostsByBrowserId.values {
-            host.teardown()
-        }
-        hostsByBrowserId.removeAll()
-        browserIdByWindowId.removeAll()
-        settingsWindowController?.close()
-        settingsWindowController = nil
-        adapter.shutdown()
-        Self.shared = nil
+        PersistenceManager.shared.flushSync()
+        if let obs = terminateObserver { NotificationCenter.default.removeObserver(obs); terminateObserver = nil }
+        hostsByBrowserId.values.forEach { $0.teardown() }; hostsByBrowserId.removeAll(); browserIdByWindowId.removeAll()
+        settingsWindowController?.close(); settingsWindowController = nil; adapter.shutdown(); Self.shared = nil
     }
 }
 
-// MARK: - Exported C ABI Entry Point (dlopen + dlsym("SafariumUIEntryPoint"))
+// MARK: - Exported C ABI Entry Point
+
+private func cStr(_ p: UnsafePointer<CChar>?) -> String { p.map { String(cString: $0) } ?? "" }
+private func unwrapCtrl(_ ptr: UnsafeMutableRawPointer) -> SafariumNativeUIController { Unmanaged<SafariumNativeUIController>.fromOpaque(ptr).takeUnretainedValue() }
 
 @_cdecl("SafariumUIEntryPoint")
-public func SafariumUIEntryPoint(
-    _ hostAPIPtr: UnsafePointer<SafariumHostAPI>?,
-    _ outUIAPIPtr: UnsafeMutablePointer<SafariumUIAPI>?
-) -> Bool {
-    guard let hostAPIPtr, let outUIAPIPtr else {
-        NSLog("[SafariumUI] SafariumUIEntryPoint rejected: NULL hostAPI or outUIAPI pointer")
-        return false
-    }
-
+public func SafariumUIEntryPoint(_ hostAPIPtr: UnsafePointer<SafariumHostAPI>?, _ outUIAPIPtr: UnsafeMutablePointer<SafariumUIAPI>?) -> Bool {
+    guard let hostAPIPtr, let outUIAPIPtr else { NSLog("[SafariumUI] SafariumUIEntryPoint rejected: NULL hostAPI or outUIAPI pointer"); return false }
     let hostAPI = hostAPIPtr.pointee
-    guard hostAPI.abi_version == SAFARIUM_ABI_VERSION else {
-        NSLog("[SafariumUI] ABI version mismatch: host=%u expected=%u", hostAPI.abi_version, SAFARIUM_ABI_VERSION)
-        return false
-    }
-
     return MainActor.assumeIsolated {
-        let controller = SafariumNativeUIController(hostAPI: hostAPI)
-        SafariumNativeUIController.shared = controller
-        let ctxPtr = Unmanaged.passUnretained(controller).toOpaque()
-
-        var api = SafariumUIAPI()
-        api.abi_version = SAFARIUM_ABI_VERSION
-        api.struct_size = UInt32(MemoryLayout<SafariumUIAPI>.size)
-        api.user_data = ctxPtr
-
-        api.on_engine_ready = { userData, infoPtr in
-            guard let userData, let infoPtr else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.onEngineReady(infoPtr.pointee)
-            }
+        guard NativeChromiumEngineAdapter.validateHostABI(hostAPI) else {
+            NSLog("[SafariumUI] ABI mismatch: version=%u (expected %u) size=%u (expected %zu)", hostAPI.abi_version, SAFARIUM_ABI_VERSION, hostAPI.struct_size, MemoryLayout<SafariumHostAPI>.size)
+            return false
         }
-
-        api.on_browser_created = { userData, browserId, nsWindowPtr, isPrivate in
-            guard let userData, let nsWindowPtr else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            let nsWindow = Unmanaged<NSWindow>.fromOpaque(nsWindowPtr).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.onBrowserCreated(browserId: browserId, nsWindow: nsWindow, isPrivate: isPrivate)
-            }
-        }
-
-        api.on_browser_closing = { userData, browserId in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.onBrowserClosing(browserId: browserId)
-            }
-        }
-
-        api.on_browser_focus_changed = { userData, browserId, isKey in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.onBrowserFocusChanged(browserId: browserId, isKey: isKey)
-            }
-        }
-
-        api.on_tab_inserted = { userData, browserId, tabId, index, isActive, isPinned, initialURLPtr in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            let urlStr = initialURLPtr.map { String(cString: $0) } ?? ""
-            MainActor.assumeIsolated {
-                ctrl.onTabInserted(
-                    browserId: browserId,
-                    tabId: tabId,
-                    index: Int(index),
-                    isActive: isActive,
-                    isPinned: isPinned,
-                    initialURL: urlStr
-                )
-            }
-        }
-
-        api.on_tab_activated = { userData, browserId, oldTabId, newTabId, newIndex in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.onTabActivated(browserId: browserId, oldTabId: oldTabId, newTabId: newTabId, newIndex: Int(newIndex))
-            }
-        }
-
-        api.on_tab_moved = { userData, browserId, tabId, fromIndex, toIndex in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.onTabMoved(browserId: browserId, tabId: tabId, fromIndex: Int(fromIndex), toIndex: Int(toIndex))
-            }
-        }
-
-        api.on_tab_removed = { userData, browserId, tabId, oldIndex in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.onTabRemoved(browserId: browserId, tabId: tabId, oldIndex: Int(oldIndex))
-            }
-        }
-
-        api.on_tab_pinned_changed = { userData, browserId, tabId, isPinned in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.onTabPinnedChanged(browserId: browserId, tabId: tabId, isPinned: isPinned)
-            }
-        }
-
-        api.on_tab_navigation_state_changed = { userData, browserId, statePtr in
-            guard let userData, let statePtr else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.adapter.handleTabNavigationStateChanged(browserId: browserId, state: statePtr.pointee)
-            }
-        }
-
-        api.on_tab_favicon_updated = { userData, _, tabId, faviconURLPtr, pngBytes, pngLen in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            let favURL = faviconURLPtr.map { String(cString: $0) }
-            let pngData = (pngBytes != nil && pngLen > 0) ? Data(bytes: pngBytes!, count: pngLen) : nil
-            MainActor.assumeIsolated {
-                ctrl.adapter.handleTabFaviconUpdated(tabId: tabId, faviconURL: favURL, pngData: pngData)
-            }
-        }
-
-        api.on_tab_hover_url = { userData, _, tabId, urlPtr in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            let urlStr = urlPtr.map { String(cString: $0) }
-            MainActor.assumeIsolated {
-                ctrl.adapter.handleTabHoverURL(tabId: tabId, url: urlStr)
-            }
-        }
-
-        api.on_tab_web_contents_focused = { userData, _, tabId in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.adapter.handleTabWebContentsFocused(tabId: tabId)
-            }
-        }
-
-        api.on_find_result = { userData, _, tabId, activeMatch, matchCount, isFinal in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.adapter.handleFindResult(
-                    tabId: tabId,
-                    activeMatch: Int(activeMatch),
-                    matchCount: Int(matchCount),
-                    isFinal: isFinal
-                )
-            }
-        }
-
-        api.on_extensions_changed = { userData, browserId, itemsPtr, count in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
+        let ctrl = SafariumNativeUIController(hostAPI: hostAPI); SafariumNativeUIController.shared = ctrl
+        var api = SafariumUIAPI(); api.abi_version = SAFARIUM_ABI_VERSION; api.struct_size = UInt32(MemoryLayout<SafariumUIAPI>.size); api.user_data = Unmanaged.passUnretained(ctrl).toOpaque()
+        api.on_engine_ready = { ud, p in if let ud, let p { MainActor.assumeIsolated { unwrapCtrl(ud).onEngineReady(p.pointee) } } }
+        api.on_browser_created = { ud, b, w, priv in if let ud, let w { let nw = Unmanaged<NSWindow>.fromOpaque(w).takeUnretainedValue(); MainActor.assumeIsolated { unwrapCtrl(ud).onBrowserCreated(browserId: b, nsWindow: nw, isPrivate: priv) } } }
+        api.on_browser_closing = { ud, b in if let ud { MainActor.assumeIsolated { unwrapCtrl(ud).onBrowserClosing(browserId: b) } } }
+        api.on_browser_focus_changed = { ud, b, k in if let ud { MainActor.assumeIsolated { unwrapCtrl(ud).onBrowserFocusChanged(browserId: b, isKey: k) } } }
+        api.on_tab_inserted = { ud, b, t, i, act, pin, u in if let ud { let s = cStr(u); MainActor.assumeIsolated { unwrapCtrl(ud).onTabInserted(browserId: b, tabId: t, index: Int(i), isActive: act, isPinned: pin, initialURL: s) } } }
+        api.on_tab_activated = { ud, b, o, n, i in if let ud { MainActor.assumeIsolated { unwrapCtrl(ud).onTabActivated(browserId: b, oldTabId: o, newTabId: n, newIndex: Int(i)) } } }
+        api.on_tab_moved = { ud, b, t, f, to in if let ud { MainActor.assumeIsolated { unwrapCtrl(ud).onTabMoved(browserId: b, tabId: t, fromIndex: Int(f), toIndex: Int(to)) } } }
+        api.on_tab_removed = { ud, b, t, i in if let ud { MainActor.assumeIsolated { unwrapCtrl(ud).onTabRemoved(browserId: b, tabId: t, oldIndex: Int(i)) } } }
+        api.on_tab_pinned_changed = { ud, b, t, pin in if let ud { MainActor.assumeIsolated { unwrapCtrl(ud).onTabPinnedChanged(browserId: b, tabId: t, isPinned: pin) } } }
+        api.on_tab_navigation_state_changed = { ud, b, s in if let ud, let s { MainActor.assumeIsolated { unwrapCtrl(ud).adapter.handleTabNavigationStateChanged(browserId: b, state: s.pointee) } } }
+        api.on_tab_favicon_updated = { ud, _, t, f, bytes, len in if let ud { let fav = f.map { String(cString: $0) }; let d = (bytes != nil && len > 0) ? Data(bytes: bytes!, count: len) : nil; MainActor.assumeIsolated { unwrapCtrl(ud).adapter.handleTabFaviconUpdated(tabId: t, faviconURL: fav, pngData: d) } } }
+        api.on_tab_hover_url = { ud, _, t, u in if let ud { MainActor.assumeIsolated { unwrapCtrl(ud).adapter.handleTabHoverURL(tabId: t, url: u.map { String(cString: $0) }) } } }
+        api.on_tab_web_contents_focused = { ud, _, t in if let ud { MainActor.assumeIsolated { unwrapCtrl(ud).adapter.handleTabWebContentsFocused(tabId: t) } } }
+        api.on_find_result = { ud, _, t, a, m, fin in if let ud { MainActor.assumeIsolated { unwrapCtrl(ud).adapter.handleFindResult(tabId: t, activeMatch: Int(a), matchCount: Int(m), isFinal: fin) } } }
+        api.on_extensions_changed = { ud, b, ptr, cnt in
+            guard let ud else { return }
             var actions: [NativeChromeExtensionAction] = []
-            if let itemsPtr, count > 0 {
-                let buffer = UnsafeBufferPointer(start: itemsPtr, count: count)
-                actions.reserveCapacity(count)
-                for item in buffer {
-                    let pngData = (item.icon_png_bytes != nil && item.icon_png_len > 0)
-                        ? Data(bytes: item.icon_png_bytes!, count: item.icon_png_len)
-                        : nil
-                    actions.append(
-                        NativeChromeExtensionAction(
-                            id: item.id.map { String(cString: $0) } ?? "",
-                            name: item.name.map { String(cString: $0) } ?? "",
-                            version: item.version.map { String(cString: $0) } ?? "",
-                            description: item.description.map { String(cString: $0) } ?? "",
-                            badgeText: item.badge_text.map { String(cString: $0) } ?? "",
-                            badgeBackgroundRGBA: item.badge_bg_rgba,
-                            tooltip: item.tooltip.map { String(cString: $0) } ?? "",
-                            iconPNGData: pngData,
-                            isEnabled: item.is_enabled,
-                            hasPopup: item.has_popup,
-                            isPinned: item.is_pinned
-                        )
-                    )
+            if let ptr, cnt > 0 {
+                actions.reserveCapacity(cnt)
+                for it in UnsafeBufferPointer(start: ptr, count: cnt) {
+                    let png = (it.icon_png_bytes != nil && it.icon_png_len > 0) ? Data(bytes: it.icon_png_bytes!, count: it.icon_png_len) : nil
+                    actions.append(NativeChromeExtensionAction(id: cStr(it.id), name: cStr(it.name), version: cStr(it.version), description: cStr(it.description), badgeText: cStr(it.badge_text), badgeBackgroundRGBA: it.badge_bg_rgba, tooltip: cStr(it.tooltip), iconPNGData: png, isEnabled: it.is_enabled, hasPopup: it.has_popup, isPinned: it.is_pinned))
                 }
             }
-            MainActor.assumeIsolated {
-                ctrl.adapter.handleExtensionsChanged(browserId: browserId, items: actions)
-            }
+            MainActor.assumeIsolated { unwrapCtrl(ud).adapter.handleExtensionsChanged(browserId: b, items: actions) }
         }
-
-        api.on_download_updated = { userData, infoPtr in
-            guard let userData, let infoPtr else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.adapter.handleDownloadUpdated(infoPtr.pointee)
-            }
-        }
-
-        api.on_shutdown = { userData in
-            guard let userData else { return }
-            let ctrl = Unmanaged<SafariumNativeUIController>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                ctrl.onShutdown()
-            }
-        }
-
+        api.on_download_updated = { ud, p in if let ud, let p { MainActor.assumeIsolated { unwrapCtrl(ud).adapter.handleDownloadUpdated(p.pointee) } } }
+        api.on_shutdown = { ud in if let ud { MainActor.assumeIsolated { unwrapCtrl(ud).onShutdown() } } }
         outUIAPIPtr.pointee = api
         return true
     }
