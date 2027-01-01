@@ -23,7 +23,10 @@ public final class NativeViewportAnchorView: NSView {
     fileprivate func dipRectInContent() -> CGRect? {
         guard let content = window?.contentView else { return nil }
         let r = convert(bounds, to: content)
-        let dip = CGRect(x: r.origin.x, y: content.isFlipped ? r.origin.y : (content.bounds.height - r.maxY), width: r.width, height: r.height)
+        let rawY = content.isFlipped ? r.origin.y : (content.bounds.height - r.maxY)
+        let x0 = floor(r.origin.x), y0 = floor(rawY)
+        let w = ceil(r.origin.x + r.width) - x0, h = ceil(rawY + r.height) - y0
+        let dip = CGRect(x: x0, y: y0, width: w, height: h)
         return (dip.width > 1.0 && dip.height > 1.0) ? dip : nil
     }
 

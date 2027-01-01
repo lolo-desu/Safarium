@@ -210,6 +210,7 @@ public struct SafariRootWindowView: View {
     private var topChromeHeight: CGFloat { SafariMetrics.Toolbar.height + (showSeparateTabBar ? SafariMetrics.TabBar.separateTotalHeight : 0) + (windowState.isFindBarVisible ? SafariMetrics.Overlays.findBarHeight : 0) }
     private var fullscreenRevealShift: CGFloat { (windowState.isWindowFullscreen && !windowState.isTabFullscreen && windowState.isFullscreenMenuBarRevealed) ? windowState.fullscreenMenuBarRevealOffset : 0 }
     private var effectiveTopChromeHeight: CGFloat { topChromeHeight + fullscreenRevealShift }
+    private var isWebpageTab: Bool { !(activeTab?.isStartPage ?? true) && !windowState.isTabOverviewVisible }
     private var isShowingWebpage: Bool { !(activeTab?.isStartPage ?? true) && (!windowState.isTabOverviewVisible || windowState.revealViewportForTabOverview) && !windowState.shouldHideViewportForSeparateFullscreen }
 
     #if SAFARIUM_NATIVE_FRAMEWORK
@@ -232,6 +233,8 @@ public struct SafariRootWindowView: View {
             #else
             webpageSurfaceFill
             #endif
+        } else if isWebpageTab {
+            webpageSurfaceFill
         } else { SafariColors.startPageBackground }
     }
 
@@ -256,7 +259,7 @@ public struct SafariRootWindowView: View {
                             SafariFindBarView(appState: appState, windowState: windowState).transition(.move(edge: .top).combined(with: .opacity))
                         }
                     }
-                    .background { if isShowingWebpage { webpageSurfaceFill.allowsHitTesting(false) } else { Color.clear.allowsHitTesting(false) } }
+                    .background { if isWebpageTab { webpageSurfaceFill.padding(.bottom, -1).allowsHitTesting(false) } else { Color.clear.allowsHitTesting(false) } }
                     .offset(y: showTopChrome ? fullscreenRevealShift : -(topChromeHeight + 12))
                     .opacity(showTopChrome ? 1 : 0).allowsHitTesting(showTopChrome)
                     .animation(.easeInOut(duration: 0.20), value: showTopChrome)
