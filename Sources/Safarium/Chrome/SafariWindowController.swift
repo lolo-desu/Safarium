@@ -379,6 +379,33 @@ private struct SafariSeparateFullscreenPlaceholderView: View {
     }
 }
 
+private struct SafariPromptActionButtonStyle: ButtonStyle {
+    let isProminent: Bool
+    @State private var isHovering = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12.5, weight: isProminent ? .semibold : .medium))
+            .foregroundStyle(isProminent ? Color.white : Color.primary.opacity(isHovering ? 0.96 : 0.85))
+            .padding(.horizontal, isProminent ? 14 : 12).padding(.vertical, 6)
+            .background {
+                if isProminent {
+                    Capsule().fill(SafariColors.controlAccent)
+                        .brightness(configuration.isPressed ? -0.10 : (isHovering ? 0.08 : 0.0))
+                } else {
+                    Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.18 : (isHovering ? 0.13 : 0.08)))
+                }
+            }
+            .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
+            .contentShape(Capsule())
+            .animation(.easeOut(duration: 0.12), value: isHovering)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+            .onHover { h in
+                isHovering = h
+                if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+    }
+}
+
 private struct SafariLiquidGlassPromptCard: View {
     let icon: String, title: String, message: String, cancelTitle: String, confirmTitle: String
     let onDecision: (Bool) -> Void
@@ -393,19 +420,9 @@ private struct SafariLiquidGlassPromptCard: View {
             }
             Spacer(minLength: 10)
             Button(cancelTitle) { onDecision(false) }
-                .buttonStyle(.plain)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.primary.opacity(0.85))
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(Capsule().fill(Color.primary.opacity(0.08)))
-                .contentShape(Capsule())
+                .buttonStyle(SafariPromptActionButtonStyle(isProminent: false))
             Button(confirmTitle) { onDecision(true) }
-                .buttonStyle(.plain)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14).padding(.vertical, 6)
-                .background(Capsule().fill(SafariColors.controlAccent))
-                .contentShape(Capsule())
+                .buttonStyle(SafariPromptActionButtonStyle(isProminent: true))
         }
         .padding(.horizontal, 16).padding(.vertical, 11)
         .frame(maxWidth: 480)

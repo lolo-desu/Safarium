@@ -42,7 +42,14 @@ private final class SafariumOverlayHostingView: NSHostingView<AnyView> {
         guard bounds.contains(localPt) else { return nil }
         let pt = CGPoint(x: localPt.x, y: isFlipped ? localPt.y : (bounds.height - localPt.y))
 
-        if win.shouldShowFullscreenToolbar, pt.y <= topChromeHeight(for: win, app: app, includeReveal: true) { return super.hitTest(point) }
+        let topH = topChromeHeight(for: win, app: app, includeReveal: true)
+        if win.shouldShowFullscreenToolbar, pt.y <= topH { return super.hitTest(point) }
+        if win.isSessionRestorePromptVisible || win.pendingMultipleDownloadsHost != nil {
+            let leadX: CGFloat = win.isSidebarVisible ? (SafariMetrics.Sidebar.defaultWidth + SafariMetrics.Sidebar.outerInset + 8) : 0
+            let centerX = leadX + (bounds.width - leadX) / 2.0
+            let promptRect = CGRect(x: centerX - 252, y: topH + 6, width: 504, height: 84)
+            if promptRect.contains(pt) { return super.hitTest(point) }
+        }
         if win.isSidebarVisible, pt.x <= SafariMetrics.Sidebar.defaultWidth + SafariMetrics.Sidebar.outerInset + 8 { return super.hitTest(point) }
         if win.isAddressBarFocused, let drop = suggestionsFrameProvider?(), drop.width > 10, drop.insetBy(dx: -4, dy: -4).contains(pt) { return super.hitTest(point) }
         return nil
